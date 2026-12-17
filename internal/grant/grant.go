@@ -420,6 +420,7 @@ type MemoryReplay struct {
 
 type replayEntry struct {
 	uses    int
+	max     int
 	expires time.Time
 }
 
@@ -446,10 +447,12 @@ func (m *MemoryReplay) Consume(_ context.Context, key string, maxUses int, expir
 	}
 	e := m.entries[key]
 	if e == nil {
-		e = &replayEntry{expires: expires}
+		// The limit recorded by the first use wins; a later caller cannot
+		// raise it.
+		e = &replayEntry{expires: expires, max: maxUses}
 		m.entries[key] = e
 	}
-	if e.uses >= maxUses {
+	if e.uses >= e.max {
 		return e.uses, false, nil
 	}
 	e.uses++
