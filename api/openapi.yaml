@@ -1,0 +1,3613 @@
+openapi: 3.1.0
+info:
+  title: STIT control plane API
+  version: v1
+  summary: Administrative API and instance API of the STIT control plane.
+  description: |
+    This document describes the two HTTP surfaces of the control plane as they
+    are implemented in `internal/control`. It was written from the route table
+    in `internal/control/server.go` (`Handler()` and `InstanceHandler()`) and
+    from the request and response types of each handler. Where this document
+    and the code disagree, the code is right.
+
+    ## Two surfaces
+
+    * **Administrative API** (tag `admin`, `Handler()`): bearer token
+      authentication. Used by the console, the CLI and client devices.
+    * **Instance API** (tag `instance`, `InstanceHandler()`): mutual TLS. The
+      caller is identified by the SPIFFE URI in its client certificate, never
+      by anything in the request body. Used by connectors, host agents, the
+      gateway, brokers and workloads.
+
+    The two surfaces are separate handlers and are meant to be served on
+    separate listeners. `GET /healthz` exists on both and needs no
+    credentials.
+
+    ## Behaviour shared by every administrative route
+
+    The checks below run in this order before the handler.
+
+    1. A query parameter whose name contains `token`, or is `grant`, `proof`
+       or `authorization` (case-insensitive), is refused with 400
+       `credential_in_query`.
+    2. The bearer token is verified: 401 `authentication_required` when it is
+       missing, 401 `token_rejected` when it is not accepted.
+    3. The query parameter `environment` selects the environment; the default
+       is `production`. The environment and the organisation of the token
+       must match `^[a-z0-9][a-z0-9-]{0,62}$`, otherwise 400 `invalid_name`.
+    4. If the subject of the token was revoked at or after the moment the
+       token's holder authenticated (or the authentication time is unknown),
+       the request is refused with 401 `subject_revoked`. A wildcard
+       revocation written by `POST /v1/recovery/reconcile` is stored under
+       the key `<tenant>/*`; this check looks up `<tenant>/<subject>` only.
+    5. Routes marked `x-stit-refused-while-inconsistent: true` are refused
+       with 503 `state_inconsistent` while a recovery is open for the
+       environment named by the **query** parameter (see `GET /v1/recovery`).
+    6. For every method except GET and HEAD the body is read with a limit of
+       2 MiB: 413 `body_too_large`.
+    7. Idempotency (below).
+
+    Request bodies of the administrative API are decoded strictly: an unknown
+    member is 400 `body_malformed`, an empty body where one is needed is 400
+    `body_required`.
+
+    Every administrative response carries `Stit-Request-Id`; the same value
+    is `error.requestId` in an error body and `traceId` of the audit records
+    the request wrote. Responses carry `Cache-Control: no-store`.
+
+    ## Idempotency
+
+    Any non-GET administrative request may carry `Idempotency-Key` (at most
+    128 characters, otherwise 400 `invalid_idempotency_key`). The key is
+    bound to the organisation, the subject and the method; the stored
+    fingerprint is the SHA-256 of the request URI (path and query) and the
+    body.
+
+    * Same key, same request, finished before: the stored status and body are
+      returned with `Stit-Idempotent-Replay: true`.
+    * Same key, different request: 409 `idempotency_key_reused`.
+    * Same key, same request, still running: 409 `request_in_progress`.
+    * Only outcomes with a status below 500 are remembered. After a 5xx the
+      key is forgotten and a retry runs again.
+
+    ## Roles
+
+    Administrative roles are `service-owner`, `security-reviewer`, `operator`,
+    `auditor` and `break-glass`. A route that names roles answers 403
+    `forbidden` to a caller that holds none of them. Routes marked
+    *privileged* also require a sign-in with a passkey or hardware key (403
+    `strong_authentication_required`) that is recent (403
+    `fresh_authentication_required`; the window is a configuration value,
+    15 minutes by default, and 5 minutes for device registration and
+    emergency access).
+
+    ## Proof of possession
+
+    Routes that bind something to a client key require the header
+    `Stit-Proof`: a compact JWS of type `stit-pop+jwt` (see
+    `docs/contracts.md` §3.2) with audience `stit-control`, whose `ath` is the
+    hash of the value the proof is bound to (the bearer token on the
+    administrative API, the delegation id on the instance API). It must be at
+    most 30 seconds old and is accepted once. Failures are 401
+    `proof_missing`, `proof_invalid`, `proof_stale`, `proof_replayed`, and 503
+    `replay_store_unavailable`.
+
+    ## Errors
+
+    Errors have one envelope: `{"error": {"code", "message", "status",
+    "requestId", ...}}`. `code` is the stable identifier. Some errors add
+    members to `error` (for example `issues`, `broken`, `active`, `stage`,
+    `revision`). A store error that is not mapped becomes 500 `internal`; an
+    optimistic-concurrency failure or uniqueness violation becomes 409
+    `conflict`; an unknown resource, or a resource of another organisation, is
+    404 `not_found`.
+
+    `POST /agent/v1/sync` is the one exception: its errors carry only `code`
+    and `status`.
+
+    ## Times
+
+    Members typed `date-time` are RFC 3339 strings. Members documented as
+    Unix seconds are integers. Durations inside a decision (`ttl`,
+    `retryAfter`, `elapsed`, `window`) are integers in nanoseconds.
+servers:
+  - url: "{adminUrl}"
+    description: Administrative API (bearer token).
+    variables:
+      adminUrl:
+        default: https://control.example.internal
+        description: Base URL of the administrative listener. Placeholder; set by the deployment.
+tags:
+  - name: admin
+    description: Administrative API. Bearer token.
+  - name: instance
+    description: Instance API. Mutual TLS; identity from the client certificate.
+  - name: health
+    description: Liveness.
+security:
+  - bearer: []
+
+paths:
+  /healthz:
+    servers:
+      - url: "{adminUrl}"
+        description: Administrative listener.
+        variables:
+          adminUrl: {default: "https://control.example.internal"}
+      - url: "{instanceUrl}"
+        description: Instance listener.
+        variables:
+          instanceUrl: {default: "https://control-instances.example.internal"}
+    get:
+      tags: [health]
+      operationId: healthz
+      summary: Liveness check
+      description: Registered on both handlers. No authentication. Does not touch the store.
+      security: []
+      responses:
+        '200':
+          description: The process answers.
+          content:
+            text/plain:
+              schema: {type: string, const: "ok\n"}
+
+  # ---- identity -------------------------------------------------------------
+  /v1/me:
+    get:
+      tags: [admin]
+      operationId: getMe
+      summary: The caller as the control plane sees it
+      description: No role required.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: The verified principal.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Me'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  # ---- anomalies ------------------------------------------------------------
+  /v1/anomalies:
+    get:
+      tags: [admin]
+      operationId: getAnomalies
+      summary: Anomaly findings, restrictions in force, rules and proposals
+      description: |
+        Roles: any of `service-owner`, `security-reviewer`, `operator`, `auditor`.
+
+        Restrictions and confirmed rules are read from the store. `incident`,
+        `findings` (the last 100) and `proposals` come from the memory of the
+        replica that answers.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: Detector state of the environment.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/AnomalyState'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/anomalies/incident:
+    post:
+      tags: [admin]
+      operationId: declareAnomalyIncident
+      summary: Declare an incident and stop learning
+      description: |
+        Privileged. Roles: `operator` or `security-reviewer`. Writes audit
+        action `anomaly.incident`, then freezes learning in the detector.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AnomalyBody'}}}
+      responses:
+        '200':
+          description: Learning is stopped.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [incident]
+                properties:
+                  incident: {$ref: '#/components/schemas/LearningState'}
+        '400':
+          description: Shared 400 codes, and `reason_required` when `reason` is blank.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PrivilegedForbidden'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/anomalies/learning/resume:
+    post:
+      tags: [admin]
+      operationId: resumeAnomalyLearning
+      summary: Confirm the end of an incident and resume learning
+      description: |
+        Privileged. Roles: `operator` or `security-reviewer`. Writes audit
+        action `anomaly.learning_resumed`. Windows that passed during the
+        incident are not learned afterwards.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AnomalyBody'}}}
+      responses:
+        '200':
+          description: Learning continues.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [incident]
+                properties:
+                  incident: {$ref: '#/components/schemas/LearningState'}
+        '400':
+          description: Shared 400 codes, and `reason_required` when `reason` is blank.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PrivilegedForbidden'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/anomalies/restrictions/{id}/lift:
+    post:
+      tags: [admin]
+      operationId: liftAnomalyRestriction
+      summary: Lift an automatic restriction before it ends
+      description: |
+        Privileged. Role: `operator`. Writes audit action
+        `anomaly.restriction_lifted`. Lifting a restriction that is already
+        lifted changes nothing and returns it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+          description: Restriction id.
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AnomalyBody'}}}
+      responses:
+        '200':
+          description: The restriction, with `liftedBy` set.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Restriction'}}}
+        '400':
+          description: Shared 400 codes, and `reason_required` when `reason` is blank.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PrivilegedForbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/anomalies/rules:
+    post:
+      tags: [admin]
+      operationId: proposeAnomalyRules
+      summary: Propose a new rule set
+      description: |
+        Privileged. Roles: `operator` or `security-reviewer`. The proposal
+        takes effect only when a second person confirms it. Writes audit
+        action `anomaly.rules_proposed`. The proposal itself is held in the
+        memory of the replica that received it.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AnomalyBody'}}}
+      responses:
+        '201':
+          description: The proposal.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/RuleProposal'}}}
+        '400':
+          description: Shared 400 codes, and `reason_required` when `reason` is blank.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PrivilegedForbidden'}
+        '409':
+          description: "`incident_open`: rules do not change while an incident is open. Also the shared idempotency conflicts."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '422':
+          description: "`rules_invalid`: the rule set was refused by the detector (empty, malformed rule, or a reaction wider than the fixed limits)."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/anomalies/rules/{id}/confirm:
+    post:
+      tags: [admin]
+      operationId: confirmAnomalyRules
+      summary: Confirm a proposed rule set as a second person
+      description: |
+        Privileged. Roles: `operator` or `security-reviewer`. The proposer
+        cannot confirm their own proposal. The handler does not read a body.
+        The confirmed rules are stored, then applied in memory. Writes audit
+        action `anomaly.rules_confirmed` (outcome `deny`, reason
+        `self_approval` for a refused self-confirmation).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+          description: Proposal id.
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The rules now in force.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rules]
+                properties:
+                  rules:
+                    type: array
+                    items: {$ref: '#/components/schemas/AnomalyRule'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: "`forbidden`, `strong_authentication_required`, `fresh_authentication_required`, or `self_approval`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '404':
+          description: "`not_found`: no pending proposal with this id on this replica."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '409':
+          description: "`incident_open`. Also the shared idempotency conflicts."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  # ---- views ----------------------------------------------------------------
+  /v1/overview:
+    get:
+      tags: [admin]
+      operationId: getOverview
+      summary: Home screen figures of an environment
+      description: |
+        Roles: any of `service-owner`, `security-reviewer`, `operator`,
+        `auditor`. Also advances the rollout of the environment (one tick)
+        before answering.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: Coverage, largest risks, rollout and counts.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Overview'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/services:
+    get:
+      tags: [admin]
+      operationId: listServices
+      summary: Services of the released policy with protection level
+      description: |
+        Roles: any of `service-owner`, `security-reviewer`, `operator`,
+        `auditor`. Lists the services of the released (stable) policy,
+        ordered by name. With no released policy the list is empty and
+        `revision` is absent.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - name: site
+          in: query
+          schema: {type: string}
+          description: Only services of this site.
+        - name: cursor
+          in: query
+          schema: {type: string}
+          description: Return services whose name sorts after this value (the `next` of the previous page).
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+          description: Page size. A value outside 1..200 is replaced by 50.
+      responses:
+        '200':
+          description: One page of services.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, services]
+                properties:
+                  environment: {type: string}
+                  services:
+                    type: array
+                    items: {$ref: '#/components/schemas/ServiceView'}
+                  revision: {type: integer, format: int64, description: "Number of the released policy revision. Absent when nothing is released."}
+                  next: {type: string, description: "Cursor of the next page. Absent on the last page."}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/exposure/{service}:
+    get:
+      tags: [admin]
+      operationId: getExposure
+      summary: What remains possible after a takeover of this service
+      description: |
+        Roles: any of `service-owner`, `security-reviewer`, `operator`,
+        `auditor`. Computed from the policy revision, the stored evidence,
+        the findings and the sites that reported an inventory in the last
+        24 hours. Nothing is probed.
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema: {type: string}
+          description: Name of a service or a workload of the revision.
+        - $ref: '#/components/parameters/Environment'
+        - name: revision
+          in: query
+          schema: {type: integer, format: int64, minimum: 1}
+          description: Policy revision number. Default is the released revision.
+        - name: scenario
+          in: query
+          schema: {type: string, enum: [process-takeover, stolen-account], default: process-takeover}
+        - name: principal
+          in: query
+          schema: {type: string}
+          description: Principal selector the scenario is computed for (optional).
+      responses:
+        '200':
+          description: The exposure report.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/ExposureReport'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          description: "`not_found`: no released policy, unknown revision, the name is neither a service nor a workload of the revision, or the scenario is not known."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  # ---- policies -------------------------------------------------------------
+  /v1/policies/validate:
+    post:
+      tags: [admin]
+      operationId: validatePolicy
+      summary: Validate policy source without storing it
+      description: |
+        Roles: any of `service-owner`, `security-reviewer`, `operator`,
+        `auditor`. An invalid policy is a 200 with `valid: false`.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PolicyBody'}}}
+      responses:
+        '200':
+          description: The result of parsing and compiling.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [valid, hash, issues, summary]
+                properties:
+                  valid: {type: boolean}
+                  hash: {type: string, description: "Content hash of the compiled policy set. Empty when the policy is invalid."}
+                  issues:
+                    type: array
+                    items: {$ref: '#/components/schemas/PolicyIssue'}
+                  summary: {$ref: '#/components/schemas/PolicySummary'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/policies:
+    post:
+      tags: [admin]
+      operationId: createPolicyRevision
+      summary: Store an immutable policy revision
+      description: |
+        Role: `service-owner`. A revision grants nothing; it takes effect only
+        through an approved release. Submitting source whose compiled hash
+        already exists in the environment returns the existing revision with
+        200 and `existed: true`. Writes audit action `policy.propose`.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PolicyBody'}}}
+      responses:
+        '200':
+          description: A revision with this hash already existed.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/RevisionCreated'}}}
+        '201':
+          description: The revision was stored.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/RevisionCreated'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '422':
+          description: "`policy_invalid`. `error.issues` lists the problems."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '500': {$ref: '#/components/responses/Internal'}
+    get:
+      tags: [admin]
+      operationId: listPolicyRevisions
+      summary: List policy revisions of an environment
+      description: |
+        Roles: any of `service-owner`, `security-reviewer`, `operator`,
+        `auditor`. At most 100 revisions; `source` and `issues` are omitted.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: Revisions with their approvals and state.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, revisions]
+                properties:
+                  environment: {type: string}
+                  revisions:
+                    type: array
+                    items: {$ref: '#/components/schemas/RevisionView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/policies/{number}:
+    get:
+      tags: [admin]
+      operationId: getPolicyRevision
+      summary: One policy revision with source and issues
+      description: "Roles: any of `service-owner`, `security-reviewer`, `operator`, `auditor`."
+      parameters:
+        - $ref: '#/components/parameters/RevisionNumber'
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: The revision.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/RevisionView'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/policies/{number}/approvals:
+    post:
+      tags: [admin]
+      operationId: approvePolicyRevision
+      summary: Approve exactly one revision hash
+      description: |
+        Privileged. Role: `security-reviewer`. The reviewer names the hash they
+        reviewed; the author of a revision cannot approve it. Writes audit
+        action `policy.approve`. An optional `signature` is stored and later
+        handed to the independent signer with the bundle.
+      x-stit-refused-while-inconsistent: true
+      parameters:
+        - $ref: '#/components/parameters/RevisionNumber'
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                hash: {type: string, description: "Hash of the revision that was reviewed. Must equal the hash of the revision."}
+                comment: {type: string}
+                signature: {type: string, description: "Optional signature of the reviewer over the approved hash. Stored as given."}
+      responses:
+        '201':
+          description: The approval was recorded. `source` and `issues` are omitted.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/RevisionView'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: "`forbidden`, `strong_authentication_required`, `fresh_authentication_required`, or `self_approval`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: "`hash_mismatch` or `already_approved`. Also the shared idempotency conflicts."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/StateInconsistent'}
+
+  /v1/drafts/{environment}:
+    parameters:
+      - name: environment
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$'}
+        description: Environment the draft belongs to. A name that does not match the pattern is 404.
+    get:
+      tags: [admin]
+      operationId: getDraft
+      summary: The editable working copy of an environment's policy
+      description: "Roles: any of `service-owner`, `security-reviewer`, `operator`, `auditor`."
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: The draft and its version.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, source, updatedBy, version]
+                properties:
+                  environment: {type: string}
+                  source: {type: string}
+                  updatedBy: {type: string}
+                  version: {type: integer, format: int64}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+    put:
+      tags: [admin]
+      operationId: putDraft
+      summary: Write the draft under an optimistic precondition
+      description: |
+        Role: `service-owner`. Send `If-Match` with the version that was
+        edited, or `If-None-Match: *` to create. No audit record is written
+        for a draft.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IfNoneMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                source: {type: string}
+      responses:
+        '200':
+          description: The draft was written.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            ETag: {$ref: '#/components/headers/ETag'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/VersionAck'}}}
+        '400':
+          description: Shared 400 codes, and `invalid_precondition` when `If-Match` is not a positive version.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/management:
+    get:
+      tags: [admin]
+      operationId: getManagement
+      summary: Access that every release must preserve
+      description: |
+        Roles: any of `service-owner`, `security-reviewer`, `operator`,
+        `auditor`. When nothing was declared, `invariants` is null and
+        `version` is 0.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: The management invariants.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, invariants, version]
+                properties:
+                  environment: {type: string}
+                  invariants:
+                    type: [array, 'null']
+                    items: {$ref: '#/components/schemas/Invariant'}
+                  version: {type: integer, format: int64}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+    put:
+      tags: [admin]
+      operationId: putManagement
+      summary: Declare the management invariants
+      description: |
+        Privileged. Role: `security-reviewer`. Send `If-Match` with the version
+        that was read, or `If-None-Match: *` to create. Writes audit action
+        `management.update`.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IfNoneMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/Management'}}}
+      responses:
+        '200':
+          description: The invariants were written.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            ETag: {$ref: '#/components/headers/ETag'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/VersionAck'}}}
+        '400':
+          description: Shared 400 codes, `invalid_precondition`, and `invalid_invariant` when an invariant lacks a valid service name or principal.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PrivilegedForbidden'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  # ---- simulation and releases ----------------------------------------------
+  /v1/simulations:
+    post:
+      tags: [admin]
+      operationId: simulate
+      summary: Replay decisions against a candidate policy
+      description: |
+        Roles: any of `service-owner`, `security-reviewer`, `operator`,
+        `auditor`. The candidate is `source` when it is not empty, otherwise
+        the stored revision `revision`. It is compared with the released
+        policy (or with an empty policy when nothing is released) over
+        `samples`, or, when none are given, over the decisions recorded in the
+        audit trail (`decision.*` actions) during the last `sinceMinutes`.
+        The management invariants of the environment are checked against the
+        candidate. Nothing is stored.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SimulationBody'}}}
+      responses:
+        '200':
+          description: The simulation report.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, candidate, report]
+                properties:
+                  environment: {type: string}
+                  candidate: {type: string, description: "Hash of the candidate policy."}
+                  report: {$ref: '#/components/schemas/SimulationReport'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          description: "`not_found`: the named revision does not exist."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '422':
+          description: "`policy_invalid`: the candidate source has errors. `error.issues` lists them."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/releases:
+    post:
+      tags: [admin]
+      operationId: createRelease
+      summary: Start a staged rollout of an approved revision
+      description: |
+        Privileged. Role: `operator`. The revision needs at least one approval
+        from somebody other than its author. A release that removes access
+        named by a management invariant is refused before any instance sees
+        it. Writes audit action `release.start`; a refusal with
+        `release_breaks_management` or `approval_required` writes
+        `release.refuse`.
+
+        A rollback is a release of an older revision with `rollbackOf` set;
+        it is delivered as a new signed bundle revision and carries the
+        current revocation list.
+
+        The answer is 202: the rollout advances as targeted instances confirm
+        the bundle (see `GET /v1/releases/{id}`). It halts when a targeted
+        instance rejects the bundle or stops reporting after receiving it.
+      x-stit-refused-while-inconsistent: true
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ReleaseBody'}}}
+      responses:
+        '202':
+          description: The rollout started.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Release'}}}
+        '400':
+          description: Shared 400 codes, and `invalid_stages` (stages must be increasing percentages 1..100 ending at 100).
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PrivilegedForbidden'}
+        '404':
+          description: "`not_found`: the revision does not exist."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '409':
+          description: "`hash_mismatch`, `approval_required`, `release_in_progress`, `already_active`, or `conflict`. Also the shared idempotency conflicts."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '412':
+          description: "`stale_revision`: `expectedStable` is not the active revision. `error.active` is the active revision number."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '422':
+          description: "`policy_invalid` (the revision no longer compiles) or `release_breaks_management` (`error.broken` lists the broken invariants)."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/StateInconsistent'}
+    get:
+      tags: [admin]
+      operationId: listReleases
+      summary: Releases of an environment, newest first
+      description: "Roles: any of `service-owner`, `security-reviewer`, `operator`, `auditor`."
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: The rollout state and all releases.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, rollout, releases]
+                properties:
+                  environment: {type: string}
+                  rollout: {$ref: '#/components/schemas/Rollout'}
+                  releases:
+                    type: array
+                    items: {$ref: '#/components/schemas/Release'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/releases/{id}:
+    get:
+      tags: [admin]
+      operationId: getRelease
+      summary: A release with the status of every instance
+      description: |
+        Roles: any of `service-owner`, `security-reviewer`, `operator`,
+        `auditor`. Also advances the rollout of the environment (one tick)
+        before answering.
+      parameters:
+        - $ref: '#/components/parameters/ReleaseId'
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: The release and per-instance confirmation.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/ReleaseView'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/releases/{id}/halt:
+    post:
+      tags: [admin]
+      operationId: haltRelease
+      summary: Halt a rolling release
+      description: |
+        Privileged. Role: `operator`. The candidate is withdrawn; instances
+        that received it get the previous policy back as a new signed bundle
+        revision. Writes audit action `release.halt`.
+      parameters:
+        - $ref: '#/components/parameters/ReleaseId'
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: {type: string}
+      responses:
+        '200':
+          description: The halted release.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Release'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PrivilegedForbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: "`release_not_rolling` or `conflict`. Also the shared idempotency conflicts."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  # ---- devices, sessions, revocation ----------------------------------------
+  /v1/devices:
+    post:
+      tags: [admin]
+      operationId: registerDevice
+      summary: Bind a client key to the signed-in user
+      description: |
+        No administrative role. Requires a passkey or hardware-key sign-in not
+        older than 5 minutes, and `Stit-Proof` made with the key being
+        registered and bound to the bearer token. The device id is the
+        thumbprint of that key. Writes audit action `device.register`.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/StitProof'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: {type: string, description: "Display name of the device."}
+      responses:
+        '201':
+          description: The registered device.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Device'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/UnauthorizedOrProof'}
+        '403':
+          description: "`strong_authentication_required` or `fresh_authentication_required`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/ReplayStoreUnavailable'}
+    get:
+      tags: [admin]
+      operationId: listDevices
+      summary: Devices of the caller
+      description: No role required. Only the caller's own devices are returned.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: The caller's devices.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [devices]
+                properties:
+                  devices:
+                    type: array
+                    items: {$ref: '#/components/schemas/Device'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/devices/{id}:
+    delete:
+      tags: [admin]
+      operationId: removeDevice
+      summary: Remove one of the caller's devices
+      description: No role required. Only the caller's own device can be removed. Writes audit action `device.remove`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+          description: Device id (key thumbprint).
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The device was removed.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [removed]
+                properties:
+                  removed: {type: string, description: "The removed device id."}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/sessions:
+    post:
+      tags: [admin]
+      operationId: openSession
+      summary: Ask for access to a private service
+      description: |
+        No administrative role; the released policy decides. Requires
+        `Stit-Proof` bound to the bearer token; the grant is bound to the key
+        that made the proof. The device counts as verified only when that key
+        is one of the caller's registered devices. The client names a service,
+        never an address.
+
+        On allow, the session record and the audit record (`decision.access`)
+        are written in one transaction before the grant is returned; if that
+        fails, no grant is handed out (503 `audit_unavailable`). A denial is
+        recorded with the same action and outcome `deny`.
+
+        A frozen service (see incident containment) is refused with
+        `service_frozen`.
+      x-stit-refused-while-inconsistent: true
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/StitProof'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                environment: {type: string, description: "Overrides the `environment` query parameter for the decision."}
+                service: {type: string}
+                purpose: {type: string}
+      responses:
+        '201':
+          description: The session and its grant.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/SessionGrant'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/UnauthorizedOrProof'}
+        '403': {$ref: '#/components/responses/DecisionDenied'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/BudgetExhausted'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503':
+          description: "`state_inconsistent`, `dependency_unavailable` (a decision dependency such as the budget ledger is not available), `audit_unavailable` (the decision could not be recorded, so no grant was issued), or `replay_store_unavailable`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    get:
+      tags: [admin]
+      operationId: listSessions
+      summary: Sessions of an environment, newest first
+      description: |
+        No role required. A caller with `operator`, `auditor` or
+        `security-reviewer` sees all sessions; everybody else sees their own.
+        At most 500 sessions are returned.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - name: state
+          in: query
+          schema: {type: string, enum: [active, expired, revoked]}
+          description: Only sessions in this state.
+      responses:
+        '200':
+          description: Sessions with their computed state.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, sessions]
+                properties:
+                  environment: {type: string}
+                  sessions:
+                    type: array
+                    items: {$ref: '#/components/schemas/SessionWithState'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/sessions/{id}/revoke:
+    post:
+      tags: [admin]
+      operationId: revokeSession
+      summary: End a session
+      description: |
+        The subject of the session may end it; an `operator` may end any
+        session. Somebody else's session is 404 for a caller without the
+        role. Adds the session id to the revocation list under a new epoch,
+        wakes waiting instances and writes audit action `session.revoke`.
+        The answer is 202: the revocation is complete when every enforcement
+        point holds the epoch (follow `confirmations`).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+          description: Session id (`ses-…`).
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RevokeBody'}}}
+      responses:
+        '202':
+          description: The revocation was published.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session, epoch, confirmations]
+                properties:
+                  session: {type: string}
+                  epoch: {type: integer, format: int64}
+                  confirmations: {type: string, description: "Relative URL of the confirmation status: `/v1/revocations?epoch=<epoch>`."}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/subjects/{subject}/revoke:
+    post:
+      tags: [admin]
+      operationId: revokeSubject
+      summary: Void everything issued to a subject up to now
+      description: |
+        Privileged. Role: `operator`. Records the cut-off
+        `<tenant>/<subject> → now` in the revocation list: enforcement points
+        refuse every grant of the subject issued at or before that instant,
+        and the administrative API answers 401 `subject_revoked` to a token
+        whose holder authenticated at or before it. Signing in again restores
+        access. Writes audit action `subject.revoke`. The subject is not
+        checked for existence.
+      parameters:
+        - name: subject
+          in: path
+          required: true
+          schema: {type: string}
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RevokeBody'}}}
+      responses:
+        '202':
+          description: The revocation was published.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subject, epoch, confirmations]
+                properties:
+                  subject: {type: string}
+                  epoch: {type: integer, format: int64}
+                  confirmations: {type: string, description: "`/v1/revocations?epoch=<epoch>`."}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PrivilegedForbidden'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/revocations:
+    get:
+      tags: [admin]
+      operationId: getRevocationStatus
+      summary: Which instances have confirmed a revocation epoch
+      description: "Roles: any of `service-owner`, `security-reviewer`, `operator`, `auditor`."
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - name: epoch
+          in: query
+          schema: {type: integer, format: int64, minimum: 1}
+          description: Epoch to report on. Default is the current epoch.
+      responses:
+        '200':
+          description: Confirmation status.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/RevocationStatus'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/recovery:
+    get:
+      tags: [admin]
+      operationId: getRecovery
+      summary: Whether the control plane state is consistent
+      description: |
+        Roles: any of `service-owner`, `security-reviewer`, `operator`,
+        `auditor`. A recovery is opened when an instance reports, through
+        sync, a revocation epoch higher than the one in the database (the
+        database was restored from a backup older than a revocation). While
+        it is open, the calls marked `x-stit-refused-while-inconsistent` and
+        the instance calls that issue grants or tasks answer 503
+        `state_inconsistent`. Reading, revoking, freezing and reconciling
+        stay available.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: Consistency state.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [consistent, recovery]
+                properties:
+                  consistent: {type: boolean}
+                  recovery:
+                    oneOf:
+                      - {$ref: '#/components/schemas/Recovery'}
+                      - {type: 'null'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/recovery/reconcile:
+    post:
+      tags: [admin]
+      operationId: reconcileRecovery
+      summary: Close a recovery by voiding everything issued so far
+      description: |
+        Privileged. Role: `operator`. Appends a revocation with the wildcard
+        subject `<tenant>/*` cut off at now, under an epoch of at least
+        `reported + 1`, deletes the recovery record and wakes waiting
+        instances. Every grant of the organisation issued up to now is void;
+        people sign in again. Writes audit action `control.reconcile`.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RevokeBody'}}}
+      responses:
+        '202':
+          description: The reconciling revocation was published.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [epoch, confirmations]
+                properties:
+                  epoch: {type: integer, format: int64}
+                  confirmations: {type: string, description: "`/v1/revocations?epoch=<epoch>`."}
+        '400':
+          description: Shared 400 codes, and `reason_required` when `reason` is empty.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PrivilegedForbidden'}
+        '404':
+          description: "`not_found`: no recovery is open for the environment."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/break-glass:
+    post:
+      tags: [admin]
+      operationId: breakGlass
+      summary: Emergency access to one private service
+      description: |
+        Role: `break-glass`. Requires a passkey or hardware-key sign-in within
+        the last 5 minutes (both failures answer
+        `fresh_authentication_required`), `Stit-Proof` bound to the bearer
+        token, and a registered device. Grants time-limited access (at most
+        30 minutes) to one private service without a matching access rule.
+        Mandatory denies still apply. The grant carries the reserved rule
+        name `break-glass` and at most 16 uses.
+
+        The session, the audit record (`breakglass.open`) and an outbox
+        message on topic `breakglass` are written in one transaction.
+      x-stit-refused-while-inconsistent: true
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/StitProof'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                environment: {type: string, description: "Overrides the `environment` query parameter."}
+                service: {type: string}
+                reason: {type: string, minLength: 10, description: "At least 10 characters after trimming."}
+                incident: {type: string}
+                minutes: {type: integer, minimum: 1, maximum: 30, default: 30, description: "A value outside 1..30 is replaced by 30."}
+      responses:
+        '201':
+          description: The emergency session and its grant.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/SessionGrant'}}}
+        '400':
+          description: Shared 400 codes, and `reason_required`.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/UnauthorizedOrProof'}
+        '403':
+          description: "`forbidden`, `fresh_authentication_required`, `device_not_verified` (the proof key is not a registered device), or `mandatory_deny`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '404':
+          description: "`not_found`: no released policy, or the service is unknown or not private."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503':
+          description: "`state_inconsistent` or `replay_store_unavailable`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+
+  # ---- operations and delegations (administrative side) ---------------------
+  /v1/operations/{name}/approvals:
+    post:
+      tags: [admin]
+      operationId: approveOperation
+      summary: Approve one business operation with its exact object, parameters and amount
+      description: |
+        No administrative role; the caller must match the `approver` principal
+        of an operation rule that has an approval threshold. Requires a
+        passkey or hardware-key sign-in that is recent, and `Stit-Proof` bound
+        to the bearer token. The requester cannot approve their own
+        operation.
+
+        The approval token is a signed statement bound to the workload,
+        operation, resource id, canonical parameter hash, amount, intent and
+        requester. It expires after 10 minutes. The operation broker verifies
+        it. Writes audit action `operation.approve` (also for refusals
+        `self_approval` and `not_an_approver`).
+      x-stit-refused-while-inconsistent: true
+      parameters:
+        - $ref: '#/components/parameters/OperationName'
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/StitProof'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ApproveBody'}}}
+      responses:
+        '201':
+          description: The approval token and its claims.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [approval, claims]
+                properties:
+                  approval: {type: string, description: "The signed approval token (compact JWS)."}
+                  claims: {$ref: '#/components/schemas/ApprovalClaims'}
+        '400':
+          description: Shared 400 codes; `body_malformed` also when `workload`, `resource.id`, `intent`, `requester` or a positive `amount` is missing; `params_malformed` when `params` cannot be canonicalised.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/UnauthorizedOrProof'}
+        '403':
+          description: "`strong_authentication_required`, `fresh_authentication_required`, `self_approval`, or `not_an_approver`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '404':
+          description: "`not_found`: no operation rule with an approval threshold matches the operation, workload and resource type."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '409':
+          description: "`no_policy`: no policy is released in the environment. Also the shared idempotency conflicts."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '422':
+          description: "`amount_exceeds_limit`: the amount is above the rule's `maxAmount`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503':
+          description: "`state_inconsistent` or `replay_store_unavailable`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+
+  /v1/delegations:
+    post:
+      tags: [admin]
+      operationId: createDelegation
+      summary: Hand a bounded task to an AI agent
+      description: |
+        No administrative role. The task acts as the caller, with the
+        caller's groups and roles at the time of creation, limited to the
+        named tools, a spend ceiling and a deadline of at most 24 hours. The
+        task authenticates later with the key given in `jwk`. Writes audit
+        action `delegation.create`.
+
+        A tool is the name of an operation, or `connect:<service>` to allow
+        the task to open sessions to a private service.
+      x-stit-refused-while-inconsistent: true
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DelegationBody'}}}
+      responses:
+        '201':
+          description: The task.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Delegation'}}}
+        '400':
+          description: Shared 400 codes, `invalid_delegation`, and `key_required`.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/StateInconsistent'}
+    get:
+      tags: [admin]
+      operationId: listDelegations
+      summary: Delegated tasks of an environment, newest first
+      description: |
+        No role required. A caller with `operator`, `auditor` or
+        `security-reviewer` sees all tasks; everybody else sees the tasks
+        they own.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: Tasks.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, delegations]
+                properties:
+                  environment: {type: string}
+                  delegations:
+                    type: array
+                    items: {$ref: '#/components/schemas/Delegation'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/delegations/{id}/revoke:
+    post:
+      tags: [admin]
+      operationId: revokeDelegation
+      summary: End a task and every task derived from it
+      description: |
+        The owner of the task may end it; an `operator` may end any task.
+        Somebody else's task is 404 for a caller without the role. The ids of
+        the task and all its descendants are added to the revocation list as
+        sessions; grants carry the task as `sid` or `par`, so their flows
+        close. Writes audit action `delegation.revoke`.
+      parameters:
+        - $ref: '#/components/parameters/DelegationId'
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RevokeBody'}}}
+      responses:
+        '202':
+          description: The revocation was published.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [delegation, ended, epoch]
+                properties:
+                  delegation: {type: string}
+                  ended:
+                    type: array
+                    items: {type: string}
+                    description: Ids of the task and all of its descendants, sorted.
+                  epoch: {type: integer, format: int64}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  # ---- instances, findings, evidence, incidents -----------------------------
+  /v1/instances:
+    get:
+      tags: [admin]
+      operationId: listInstances
+      summary: Enforcement points known to the control plane
+      description: "Roles: any of `service-owner`, `security-reviewer`, `operator`, `auditor`. Sorted by name."
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: Instances with their reported and issued state.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, revocationEpoch, instances]
+                properties:
+                  environment: {type: string}
+                  revocationEpoch: {type: integer, format: int64, description: "Current revocation epoch of the environment."}
+                  instances:
+                    type: array
+                    items: {$ref: '#/components/schemas/InstanceSummary'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/findings:
+    get:
+      tags: [admin]
+      operationId: listFindings
+      summary: Open findings of an environment
+      description: "Roles: any of `service-owner`, `security-reviewer`, `operator`, `auditor`."
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: Findings.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, findings]
+                properties:
+                  environment: {type: string}
+                  findings:
+                    type: array
+                    items: {$ref: '#/components/schemas/Finding'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/evidence:
+    post:
+      tags: [admin]
+      operationId: submitEvidence
+      summary: Record evidence collected by people or by a test run
+      description: |
+        The required role depends on `claim`:
+
+        * `independent-review`: privileged, role `security-reviewer`. The
+          owner of the service or of its workload cannot be the reviewer
+          (`self_review`).
+        * `recovery-test`, or any claim starting with `path-closed:` (for
+          example `path-closed:ipv4`, `path-closed:ipv6`,
+          `path-closed:segment`): role `operator`.
+        * anything else: 400 `unknown_claim`.
+
+        The record is pinned to the hash of the released policy (and, for a
+        service, to its network fingerprint; for an independent review, to
+        the image digest of its workload) and expires after `validDays`.
+        Writes audit action `evidence.submit`.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/EvidenceBody'}}}
+      responses:
+        '201':
+          description: The stored evidence.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Evidence'}}}
+        '400':
+          description: Shared 400 codes, and `unknown_claim`.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: "`forbidden`, `strong_authentication_required`, `fresh_authentication_required` (independent review), or `self_review`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '404':
+          description: "`not_found`: no released policy, or `subject` is neither a service nor a workload of it."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+    get:
+      tags: [admin]
+      operationId: listEvidence
+      summary: Stored evidence of an environment
+      description: |
+        Roles: any of `service-owner`, `security-reviewer`, `operator`,
+        `auditor`. Includes evidence derived from agent inventories
+        (`inventory:<instance>`), from isolation probes (`probe:<instance>`)
+        and submitted by people (`submitted:<subject>`).
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: Evidence records.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, evidence]
+                properties:
+                  environment: {type: string}
+                  evidence:
+                    type: array
+                    items: {$ref: '#/components/schemas/Evidence'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/incidents:
+    post:
+      tags: [admin]
+      operationId: openIncident
+      summary: Open an incident
+      description: "Roles: `operator` or `security-reviewer`. Writes audit action `incident.open`."
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title: {type: string, description: "Required."}
+                service: {type: string}
+                severity: {type: string, default: high, description: "Free text; `high` when empty."}
+      responses:
+        '201':
+          description: The incident.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Incident'}}}
+        '400':
+          description: Shared 400 codes, and `title_required`.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+    get:
+      tags: [admin]
+      operationId: listIncidents
+      summary: Incidents of an environment, newest first
+      description: "Roles: any of `service-owner`, `security-reviewer`, `operator`, `auditor`."
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: Incidents.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, incidents]
+                properties:
+                  environment: {type: string}
+                  incidents:
+                    type: array
+                    items: {$ref: '#/components/schemas/Incident'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/incidents/{id}:
+    get:
+      tags: [admin]
+      operationId: getIncident
+      summary: An incident with its timeline
+      description: |
+        Roles: any of `service-owner`, `security-reviewer`, `operator`,
+        `auditor`. The timeline is assembled from the audit trail: events
+        whose resource is the incident or whose detail names it, starting one
+        minute before the incident was opened (at most 20000 events are
+        scanned). Credentials in event details are redacted.
+      parameters:
+        - $ref: '#/components/parameters/IncidentId'
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: The incident, its timeline, and whether its service is frozen.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [incident, timeline, serviceFrozen]
+                properties:
+                  incident: {$ref: '#/components/schemas/Incident'}
+                  timeline:
+                    type: array
+                    items: {$ref: '#/components/schemas/AuditEvent'}
+                  serviceFrozen: {type: boolean}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/incidents/{id}/contain:
+    post:
+      tags: [admin]
+      operationId: containIncident
+      summary: Apply a containment action
+      description: |
+        Privileged. Role: `operator`. Actions:
+
+        * `freeze-service`: new sessions to the service are refused
+          (`service_frozen`) and its active sessions are ended.
+        * `end-sessions`: active sessions of the service are revoked.
+        * `unfreeze-service`: removes the freeze.
+
+        Policy is not changed. Ended sessions are added to the revocation
+        list. Writes audit action `incident.contain`.
+      parameters:
+        - $ref: '#/components/parameters/IncidentId'
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                action: {type: string, enum: [freeze-service, end-sessions, unfreeze-service]}
+                service: {type: string, description: "Default is the service of the incident."}
+                reason: {type: string}
+      responses:
+        '202':
+          description: The action was applied.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [incident, action, service, endedSessions, epoch]
+                properties:
+                  incident: {type: string}
+                  action: {type: string}
+                  service: {type: string}
+                  endedSessions:
+                    type: [array, 'null']
+                    items: {type: string}
+                  epoch: {type: integer, format: int64, description: "Revocation epoch of the ended sessions; 0 when none were ended."}
+        '400':
+          description: Shared 400 codes, and `unknown_action`.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PrivilegedForbidden'}
+        '404':
+          description: "`not_found`: unknown incident, no released policy, or the service is not in the released policy."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/incidents/{id}/close:
+    post:
+      tags: [admin]
+      operationId: closeIncident
+      summary: Close an incident
+      description: "Roles: `operator` or `security-reviewer`. Writes audit action `incident.close`. Closing does not unfreeze a service."
+      parameters:
+        - $ref: '#/components/parameters/IncidentId'
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                summary: {type: string}
+                recovered:
+                  type: array
+                  items: {type: string}
+      responses:
+        '200':
+          description: The closed incident.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Incident'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  # ---- audit ----------------------------------------------------------------
+  /v1/audit:
+    get:
+      tags: [admin]
+      operationId: listAudit
+      summary: Audit events of the organisation
+      description: |
+        Roles: `auditor`, `security-reviewer` or `operator`. The trail is per
+        organisation, not per environment. Credentials in event details
+        (members named `token`, `subjectToken`, `proof`, `authorization`,
+        `password`, `secret`, `jwk`, or whose name contains `token` or
+        `secret`) are replaced by `[redacted]`. For a caller that is only an
+        `auditor`, the members `client`, `device` and `ip` are redacted too.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - name: after
+          in: query
+          schema: {type: integer, format: int64}
+          description: Only events with a sequence number above this value.
+        - name: before
+          in: query
+          schema: {type: integer, format: int64}
+          description: Only events with a sequence number below this value.
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+          description: Page size. A value outside 1..500 is replaced by 100.
+        - name: order
+          in: query
+          schema: {type: string, enum: [asc, desc], default: desc}
+          description: "`asc` returns the oldest events first. Any other value returns the newest first."
+        - name: action
+          in: query
+          schema: {type: string}
+        - name: actionPrefix
+          in: query
+          schema: {type: string}
+          description: Every action that starts with this value, for example `decision.`.
+        - name: actor
+          in: query
+          schema: {type: string}
+        - name: resource
+          in: query
+          schema: {type: string}
+        - name: outcome
+          in: query
+          schema: {type: string, enum: [ok, deny]}
+        - name: source
+          in: query
+          schema: {type: string}
+          description: "`control`, or the name of the instance that reported the event."
+        - name: from
+          in: query
+          schema: {type: string, format: date-time}
+          description: RFC 3339. A value that does not parse is ignored.
+        - name: to
+          in: query
+          schema: {type: string, format: date-time}
+          description: RFC 3339. A value that does not parse is ignored.
+      responses:
+        '200':
+          description: One page of events.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events]
+                properties:
+                  events:
+                    type: array
+                    items: {$ref: '#/components/schemas/AuditEvent'}
+                  next: {type: integer, format: int64, description: "Sequence number of the last event of this page; pass it as `before` (descending) or `after` (ascending). Absent on the last page."}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/audit/verify:
+    get:
+      tags: [admin]
+      operationId: verifyAudit
+      summary: Verify the hash chain against itself and the anchored checkpoints
+      description: |
+        Roles: `auditor`, `security-reviewer` or `operator`. Reads the whole
+        trail of the organisation. A broken chain is a 200 with
+        `result.ok: false`.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: The verification result.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result, anchored]
+                properties:
+                  result: {$ref: '#/components/schemas/AuditVerifyResult'}
+                  anchored: {type: boolean, description: "Whether an independent checkpoint store and an audit key are configured."}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503':
+          description: "`anchor_unavailable`: the independent checkpoint store cannot be read."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+
+  /v1/audit/checkpoint:
+    post:
+      tags: [admin]
+      operationId: checkpointAudit
+      summary: Anchor the head of the audit chain in the independent store
+      description: |
+        Roles: `operator` or `auditor`. The handler does not read a body.
+        The checkpoint is a signed DSSE envelope
+        (`application/vnd.stit.audit-checkpoint.v1+json`) appended to the
+        anchor. With an empty trail nothing is anchored and `checkpoint` is
+        null.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The anchored checkpoint.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [checkpoint]
+                properties:
+                  checkpoint:
+                    oneOf:
+                      - {$ref: '#/components/schemas/AuditCheckpoint'}
+                      - {type: 'null'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503':
+          description: "`anchor_unavailable`: no anchor or audit key is configured, or the checkpoint could not be read, signed or appended."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+
+  # ---- instance API ---------------------------------------------------------
+  /agent/v1/sync:
+    servers:
+      - url: "{instanceUrl}"
+        description: Instance API (mutual TLS).
+        variables:
+          instanceUrl:
+            default: https://control-instances.example.internal
+            description: Base URL of the instance listener. Placeholder; set by the deployment.
+    post:
+      tags: [instance]
+      operationId: sync
+      summary: Control channel of enforcement points
+      description: |
+        Called in a loop by connectors, host agents, the gateway and brokers.
+        The caller's certificate must carry the role `connector`, `agent`,
+        `gateway` or `broker`; organisation, environment, site and instance
+        name come from the certificate. `instance` in the body must equal the
+        name in the certificate, and a name already registered under another
+        identity is refused.
+
+        In one transaction the control plane records what the instance
+        reports: version, held revision and revocation epoch, bundle
+        acknowledgements, events, inventory and probe evidence.
+
+        * An instance that reports a lower revision or revocation epoch than
+          before is recorded (`instance.regressed`) and loses its confirmed
+          policy.
+        * An acknowledgement that is not about the bundle last issued to the
+          instance changes nothing and is recorded as `bundle.foreign`. A
+          rejection with revision 0 (a bundle the instance could not read),
+          received while a bundle other than the confirmed one is issued to
+          the instance, counts against the issued bundle.
+        * A gap in the event sequence is recorded as `audit.gap`.
+        * A reported revocation epoch above the one in the database opens a
+          recovery (`control.state_regressed`, see `GET /v1/recovery`).
+
+        The answer carries a new bundle when the instance should run another
+        policy or its bundle is past half of its lifetime, and a revocation
+        notice when the epoch in the database is above the reported one.
+        Otherwise the request is held for up to `wait` seconds (at most a
+        third of the lease lifetime) and answered early when a release,
+        halt or revocation wakes it. A lease is always returned. Sync is not
+        refused while the state is inconsistent.
+
+        The body limit is 8 MiB. The body is decoded leniently (unknown
+        members are ignored). Errors use the reduced envelope
+        `InstanceError`. No `Stit-Request-Id` header is set.
+      security:
+        - mutualTLS: []
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SyncRequest'}}}
+      responses:
+        '200':
+          description: Bundle, revocation notice, lease and event acknowledgement.
+          content: {application/json: {schema: {$ref: '#/components/schemas/SyncResponse'}}}
+        '400':
+          description: "`body_malformed`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/InstanceError'}}}
+        '401':
+          description: "`identity_required`: no verified client certificate with a workload identity of the trust domain."
+          content: {application/json: {schema: {$ref: '#/components/schemas/InstanceError'}}}
+        '403':
+          description: "`role_not_allowed` or `instance_mismatch`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/InstanceError'}}}
+        '413':
+          description: "`body_too_large`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/InstanceError'}}}
+        '503':
+          description: "`control_unavailable`: the report could not be stored, or the lease could not be signed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/InstanceError'}}}
+
+  /v1/operations/{name}/authorize:
+    servers:
+      - url: "{instanceUrl}"
+        description: Instance API (mutual TLS).
+        variables:
+          instanceUrl: {default: "https://control-instances.example.internal"}
+    post:
+      tags: [instance]
+      operationId: authorizeOperation
+      summary: Ask for a grant for one named operation on one object
+      description: |
+        Called by a workload (certificate role `workload`); the workload name,
+        organisation and environment come from the certificate. The issuer
+        decides what can be decided without the object; the broker that
+        receives the grant decides on the object itself.
+
+        Two modes:
+
+        * **On behalf of a user**: `subjectToken` is the end user's token. A
+          token that is not accepted, belongs to another organisation, or
+          whose subject is revoked answers 403 `identity_unverified`, and the
+          attempt is recorded.
+        * **Delegated task**: `delegation` names the task. `Stit-Proof` must
+          be made with the task's key and bound to the delegation id; `jwk`
+          must be that same key. The operation name must be among the task's
+          tools, the task and all its parents must be alive, and the cost of
+          the operation is charged to the task and to every parent.
+
+        The grant is bound to `jwk`, to the canonical hash of `params` (or
+        `paramsHash`), to `intent`, the resource id and the amount. The
+        decision is recorded (`decision.operation`); if the record of an
+        allow cannot be written, no grant is returned.
+
+        The body limit is 256 KiB and decoding is lenient. Errors use the
+        standard envelope with a fresh `requestId`; no `Stit-Request-Id`
+        header is set.
+      security:
+        - mutualTLS: []
+      parameters:
+        - $ref: '#/components/parameters/OperationName'
+        - $ref: '#/components/parameters/StitProofDelegated'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AuthorizeRequest'}}}
+      responses:
+        '200':
+          description: The grant.
+          content: {application/json: {schema: {$ref: '#/components/schemas/AuthorizeResponse'}}}
+        '400':
+          description: "`body_malformed`, `key_required`, or `params_malformed`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401':
+          description: "`identity_required` (no workload certificate), or for a delegated task `proof_missing`, `proof_invalid`, `proof_stale`, `proof_replayed`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '403':
+          description: "`identity_unverified`, `proof_key_mismatch`, `delegation_invalid`, `delegation_ended`, `tool_not_delegated`, or a decision reason (see `DecisionDenied`)."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '413':
+          description: "`body_too_large`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '429':
+          description: "`delegation_budget_exhausted`, or `budget_exhausted` with `Retry-After`."
+          headers: {Retry-After: {$ref: '#/components/headers/RetryAfter'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503':
+          description: "`state_inconsistent`, `dependency_unavailable`, `audit_unavailable`, or `replay_store_unavailable`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+
+  /v1/delegations/{id}/children:
+    servers:
+      - url: "{instanceUrl}"
+        description: Instance API (mutual TLS).
+        variables:
+          instanceUrl: {default: "https://control-instances.example.internal"}
+    post:
+      tags: [instance]
+      operationId: delegateChild
+      summary: Hand part of a task to a sub-agent
+      description: |
+        Called by a workload (certificate role `workload`). `Stit-Proof` must
+        be made with the **parent** task's key and bound to the parent's
+        delegation id; `jwk` is the key of the child.
+
+        The child gets the intersection of the requested tools and the
+        parent's tools, at most the budget the parent has left, a deadline
+        not after the parent's, and the owner, groups and roles of the
+        parent. The depth of a chain is bounded by configuration (3 by
+        default). Writes audit action `delegation.child`.
+
+        The body limit is 64 KiB and decoding is lenient; `environment` in
+        the body is ignored (the certificate decides).
+      security:
+        - mutualTLS: []
+      parameters:
+        - $ref: '#/components/parameters/DelegationId'
+        - $ref: '#/components/parameters/StitProofDelegated'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DelegationBody'}}}
+      responses:
+        '201':
+          description: The child task.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Delegation'}}}
+        '400':
+          description: "`body_malformed`, `invalid_delegation`, or `key_required`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401':
+          description: "`identity_required`, `proof_missing`, `proof_invalid`, `proof_stale`, or `proof_replayed`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '403':
+          description: "`delegation_invalid`, `proof_key_mismatch`, `delegation_ended`, `delegation_too_deep`, or `tool_not_delegated`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '429':
+          description: "`delegation_budget_exhausted`: the parent has no budget left."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503':
+          description: "`state_inconsistent` or `replay_store_unavailable`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+
+  /v1/delegations/{id}/sessions:
+    servers:
+      - url: "{instanceUrl}"
+        description: Instance API (mutual TLS).
+        variables:
+          instanceUrl: {default: "https://control-instances.example.internal"}
+    post:
+      tags: [instance]
+      operationId: delegateSession
+      summary: Open a session to a private service for a delegated task
+      description: |
+        Called by a workload (certificate role `workload`). `Stit-Proof` must
+        be made with the task's key and bound to the delegation id; `jwk`
+        must be that same key. The tool `connect:<service>` must be among the
+        task's tools, the task and all its parents must be alive and have
+        budget left, and the access rule must allow the owner of the task (or
+        name the agent). One unit is charged to the task and to every parent.
+
+        The session cannot outlive the task. The grant carries the session as
+        `sid` and the task as `par`, so ending the task or any ancestor
+        closes its flows. The decision is recorded (`decision.access`, actor
+        `agent:<agent>`).
+
+        The body limit is 64 KiB and decoding is lenient.
+      security:
+        - mutualTLS: []
+      parameters:
+        - $ref: '#/components/parameters/DelegationId'
+        - $ref: '#/components/parameters/StitProofDelegated'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DelegatedSessionBody'}}}
+      responses:
+        '201':
+          description: The session and its grant. `decision` is not included.
+          content: {application/json: {schema: {$ref: '#/components/schemas/SessionGrant'}}}
+        '400':
+          description: "`body_malformed` (also when `service` is empty) or `key_required`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401':
+          description: "`identity_required`, `proof_missing`, `proof_invalid`, `proof_stale`, or `proof_replayed`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '403':
+          description: "`proof_key_mismatch`, `delegation_invalid`, `delegation_ended`, `tool_not_delegated`, `no_matching_policy` (also when no policy is released), `service_frozen`, or another decision reason (see `DecisionDenied`)."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '429':
+          description: "`delegation_budget_exhausted`, or `budget_exhausted` with `Retry-After`."
+          headers: {Retry-After: {$ref: '#/components/headers/RetryAfter'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503':
+          description: "`state_inconsistent`, `dependency_unavailable`, or `replay_store_unavailable`."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: |
+        Token of the organisation's identity provider, verified by the
+        configured authenticator (`internal/authn`). The organisation,
+        subject, groups, roles, authentication methods and authentication
+        time come from the token.
+    mutualTLS:
+      type: mutualTLS
+      description: |
+        TLS client certificate issued by the organisation CA. The identity is
+        the SPIFFE URI SAN (`docs/contracts.md` §6.1); the role in it decides
+        which instance routes the caller may use.
+
+  parameters:
+    Environment:
+      name: environment
+      in: query
+      schema: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$', default: production}
+      description: Environment the request applies to.
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      schema: {type: string, maxLength: 128}
+      description: Optional. Makes the request safe to retry; see "Idempotency" in the introduction.
+    IfMatch:
+      name: If-Match
+      in: header
+      schema: {type: string}
+      description: Version of the document that was edited, as returned in `ETag` (quotes optional).
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      schema: {type: string, const: '*'}
+      description: "`*` to create the document; the write fails with 412 if it exists."
+    StitProof:
+      name: Stit-Proof
+      in: header
+      required: true
+      schema: {type: string}
+      description: Proof of possession of the client key (`stit-pop+jwt`), audience `stit-control`, bound to the bearer token.
+    StitProofDelegated:
+      name: Stit-Proof
+      in: header
+      schema: {type: string}
+      description: Proof of possession made with the task's key, audience `stit-control`, bound to the delegation id. Required whenever the request acts for a delegated task.
+    RevisionNumber:
+      name: number
+      in: path
+      required: true
+      schema: {type: integer, format: int64, minimum: 1}
+      description: Policy revision number within the environment. A value that is not a number is treated as 0 and answers 404.
+    ReleaseId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+      description: Release id (`rel-…`).
+    IncidentId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+      description: Incident id (`inc-…`).
+    DelegationId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+      description: Delegation id (`dlg-…`).
+    OperationName:
+      name: name
+      in: path
+      required: true
+      schema: {type: string}
+      description: Name of the operation, as declared by an operation policy (for example `order.read`).
+
+  headers:
+    StitRequestId:
+      description: Id of the request; equals `error.requestId` and the `traceId` of audit records written by the request.
+      schema: {type: string}
+    StitIdempotentReplay:
+      description: "`true` when the response is the stored outcome of an earlier request with the same `Idempotency-Key`."
+      schema: {type: string, const: 'true'}
+    RetryAfter:
+      description: Seconds until a retry can succeed (rounded up). Set when the refusing decision carries a retry time.
+      schema: {type: integer, minimum: 1}
+    ETag:
+      description: Version of the document, as a quoted integer.
+      schema: {type: string, examples: ['"7"']}
+
+  responses:
+    BadRequest:
+      description: |
+        Shared 400 codes: `credential_in_query`, `invalid_name`,
+        `invalid_idempotency_key`, `body_required`, `body_malformed`.
+      headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unauthorized:
+      description: "`authentication_required`, `token_rejected`, or `subject_revoked`."
+      headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    UnauthorizedOrProof:
+      description: "`authentication_required`, `token_rejected`, `subject_revoked`, or a proof failure: `proof_missing`, `proof_invalid`, `proof_stale`, `proof_replayed`."
+      headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Forbidden:
+      description: "`forbidden`: the caller holds none of the roles the route requires."
+      headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    PrivilegedForbidden:
+      description: "`forbidden`, `strong_authentication_required`, or `fresh_authentication_required`."
+      headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    DecisionDenied:
+      description: |
+        The decision engine refused. `error.code` is the reason, `error.stage`
+        the stage that refused (`identity`, `mandatory`, `environment`,
+        `service`, `object`, `quota`) and `error.revision` the policy revision.
+        Reasons include `identity_unverified`, `tenant_mismatch`,
+        `mandatory_deny`, `environment_mismatch`, `policy_expired`,
+        `no_matching_policy`, `service_unknown`,
+        `caller_not_declared_workload`, `device_not_verified`,
+        `authentication_too_old`, `risk_too_high`, `outside_time_window`,
+        `purpose_not_allowed`, `object_not_accessible`,
+        `business_condition_not_met`, `amount_exceeds_limit`,
+        `evaluation_timeout`, and `service_frozen`.
+      headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    BudgetExhausted:
+      description: "`budget_exhausted`: a budget of the matching rule has no room. `error.stage` and `error.revision` are set."
+      headers:
+        Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    NotFound:
+      description: "`not_found`: no such resource in the caller's organisation and environment."
+      headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    IdempotencyConflict:
+      description: "`idempotency_key_reused`, `request_in_progress`, or `conflict` (the resource changed or already exists)."
+      headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    PreconditionFailed:
+      description: "`precondition_failed`: the document changed since it was read, or it already exists and `If-None-Match: *` was sent."
+      headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    PreconditionRequired:
+      description: "`precondition_required`: neither `If-Match` nor `If-None-Match: *` was sent."
+      headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    PayloadTooLarge:
+      description: "`body_too_large`: the body is larger than 2 MiB."
+      headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Internal:
+      description: "`internal`: the request could not be completed. Not remembered for idempotency."
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    StateInconsistent:
+      description: "`state_inconsistent`: the control plane was restored to a state older than what it had published; an operator must reconcile before new access is issued."
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    ReplayStoreUnavailable:
+      description: "`replay_store_unavailable`: the proof could not be checked for reuse."
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+
+  schemas:
+    # ---- errors -------------------------------------------------------------
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, status, requestId]
+          additionalProperties: true
+          properties:
+            code: {type: string, description: "Stable identifier of the failure."}
+            message: {type: string, description: "Human-readable text. Not stable."}
+            status: {type: integer, description: "The HTTP status."}
+            requestId: {type: string, description: "Id to quote when investigating."}
+            issues:
+              type: array
+              items: {$ref: '#/components/schemas/PolicyIssue'}
+              description: With `policy_invalid`.
+            broken:
+              type: array
+              items: {type: string}
+              description: With `release_breaks_management`. Broken management invariants.
+            active: {type: integer, format: int64, description: "With `stale_revision`. The active revision number."}
+            stage: {type: string, description: "With a decision denial. The stage that refused."}
+            revision: {type: integer, format: int64, description: "With a decision denial. The policy revision that decided."}
+    InstanceError:
+      type: object
+      description: Reduced error envelope of `POST /agent/v1/sync`.
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, status]
+          properties:
+            code: {type: string}
+            status: {type: integer}
+
+    # ---- identity -----------------------------------------------------------
+    Me:
+      type: object
+      required: [tenant, subject, name, groups, roles, stitRoles, strongAuth, authTime, environment]
+      properties:
+        tenant: {type: string, description: "Organisation of the token."}
+        subject: {type: string}
+        name: {type: string}
+        groups:
+          type: [array, 'null']
+          items: {type: string}
+        roles:
+          type: [array, 'null']
+          items: {type: string}
+          description: Business roles from the identity provider.
+        stitRoles:
+          type: [array, 'null']
+          items: {type: string, enum: [service-owner, security-reviewer, operator, auditor, break-glass]}
+          description: Administrative roles.
+        strongAuth: {type: boolean, description: "Whether the sign-in used a phishing-resistant method (`amr` contains `hwk`, `fido`, `webauthn`, `swk` or `pop`)."}
+        authTime: {type: string, format: date-time, description: "When the holder authenticated. `0001-01-01T00:00:00Z` when unknown."}
+        environment: {type: string}
+    JWK:
+      type: object
+      description: Ed25519 public key.
+      required: [kty, crv, x]
+      properties:
+        kty: {type: string, const: OKP}
+        crv: {type: string, const: Ed25519}
+        x: {type: string, description: "Unpadded base64url of the 32-byte public key."}
+
+    # ---- policy -------------------------------------------------------------
+    PolicyRef:
+      type: object
+      required: [number, hash]
+      properties:
+        number: {type: integer, format: int64}
+        hash: {type: string, description: "`sha256:<hex>` of the compiled policy set."}
+    PolicyIssue:
+      type: object
+      required: [severity, code, message]
+      properties:
+        severity: {type: string, enum: [error, warning]}
+        code: {type: string}
+        ref: {type: string, description: "The document the issue is about."}
+        message: {type: string}
+    PolicySummary:
+      type: object
+      description: Document counts by kind. Empty when the policy is invalid.
+      properties:
+        services: {type: integer}
+        workloads: {type: integer}
+        accessPolicies: {type: integer}
+        operationPolicies: {type: integer}
+        routePolicies: {type: integer}
+        egressPolicies: {type: integer}
+        mandatoryDenies: {type: integer}
+    PolicyBody:
+      type: object
+      additionalProperties: false
+      properties:
+        environment: {type: string, description: "Overrides the `environment` query parameter."}
+        source: {type: string, description: "Policy source, a stream of YAML documents (at most 1 MiB and 2000 documents)."}
+        summary: {type: string, description: "Free-text summary of the change. Ignored by validate."}
+    RevisionCreated:
+      type: object
+      required: [environment, number, hash, author, issues, summary, existed]
+      properties:
+        environment: {type: string}
+        number: {type: integer, format: int64}
+        hash: {type: string}
+        author: {type: string}
+        issues:
+          type: array
+          items: {$ref: '#/components/schemas/PolicyIssue'}
+          description: Warnings of the submitted source.
+        summary: {$ref: '#/components/schemas/PolicySummary'}
+        existed: {type: boolean}
+    Approval:
+      type: object
+      required: [environment, hash, approver, role, at]
+      properties:
+        environment: {type: string}
+        hash: {type: string}
+        approver: {type: string}
+        role: {type: string}
+        comment: {type: string}
+        at: {type: string, format: date-time}
+    RevisionView:
+      type: object
+      required: [environment, number, hash, author, createdAt, approvals, state]
+      properties:
+        environment: {type: string}
+        number: {type: integer, format: int64}
+        hash: {type: string}
+        author: {type: string}
+        summary: {type: string}
+        createdAt: {type: string, format: date-time}
+        approvals:
+          type: array
+          items: {$ref: '#/components/schemas/Approval'}
+        state:
+          type: string
+          enum: [proposed, approved, rolling, active]
+          description: "`approved` once it has any approval, `rolling` while it is the candidate of a release, `active` when it is the released policy."
+        source: {type: string, description: "Only on `GET /v1/policies/{number}`."}
+        issues:
+          type: array
+          items: {$ref: '#/components/schemas/PolicyIssue'}
+          description: Only on `GET /v1/policies/{number}`.
+    VersionAck:
+      type: object
+      required: [environment, version]
+      properties:
+        environment: {type: string}
+        version: {type: integer, format: int64}
+    Invariant:
+      type: object
+      description: Access that must survive every policy change.
+      required: [service, principal]
+      properties:
+        service: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$'}
+        principal: {type: string, description: "A principal selector as used in policy."}
+    Management:
+      type: object
+      additionalProperties: false
+      properties:
+        invariants:
+          type: array
+          items: {$ref: '#/components/schemas/Invariant'}
+
+    # ---- simulation ---------------------------------------------------------
+    SimulationBody:
+      type: object
+      additionalProperties: false
+      properties:
+        environment: {type: string, description: "Overrides the `environment` query parameter."}
+        revision: {type: integer, format: int64, description: "Stored revision to use as the candidate when `source` is empty."}
+        source: {type: string, description: "Candidate policy source."}
+        sinceMinutes: {type: integer, default: 10080, description: "How far back recorded decisions are read. A value of 0 or less means 7 days."}
+        limit: {type: integer, default: 5000, maximum: 50000, description: "Maximum number of recorded decisions. A value outside 1..50000 is replaced by 5000."}
+        samples:
+          type: array
+          items: {$ref: '#/components/schemas/Sample'}
+          description: Requests to replay instead of the recorded ones.
+    Sample:
+      type: object
+      description: One request to evaluate (Go type `simulate.Sample`). Exactly one of the request members is set.
+      properties:
+        at: {type: string, format: date-time}
+        operation:
+          type: object
+          description: Go type `decision.OperationRequest`.
+          properties:
+            identity: {$ref: '#/components/schemas/DecisionIdentity'}
+            workload: {type: string}
+            operation: {type: string}
+            resource: {type: object, description: "Go type `decision.Resource` (`type`, `id`, `found`, `tenant`, `owner`, `attrs`)."}
+            amount: {type: integer, format: int64}
+        access:
+          type: object
+          description: Go type `decision.AccessRequest`.
+          properties:
+            identity: {$ref: '#/components/schemas/DecisionIdentity'}
+            service: {type: string}
+            purpose: {type: string}
+        route:
+          type: object
+          description: Go type `decision.RouteRequest` (`identity`, `host`, `method`, `path`, …).
+        egress:
+          type: object
+          description: Go type `decision.EgressRequest` (`workload`, `service`, `host`, `ip`, `port`, `method`, `path`).
+    DecisionIdentity:
+      type: object
+      description: What authentication established (Go type `decision.Identity`).
+      properties:
+        verified: {type: boolean}
+        tenant: {type: string}
+        environment: {type: string}
+        subject: {type: string}
+        groups:
+          type: array
+          items: {type: string}
+        roles:
+          type: array
+          items: {type: string}
+        agent: {type: string}
+        workload: {type: string}
+        device:
+          type: object
+          properties:
+            id: {type: string}
+            verified: {type: boolean}
+        authTime: {type: string, format: date-time}
+        risk: {type: string}
+    SimulationReport:
+      type: object
+      description: Go type `simulate.Report`.
+      required: [samples, unchanged, newAllows, newDenials, changes, affected, blindSpots, rights, breaksManagement]
+      properties:
+        samples: {type: integer}
+        from: {type: string, format: date-time}
+        to: {type: string, format: date-time}
+        unchanged: {type: integer}
+        newAllows: {type: integer}
+        newDenials: {type: integer}
+        changes:
+          type: [array, 'null']
+          items:
+            type: object
+            required: [kind, subject, action, resource, before, after, count]
+            properties:
+              kind: {type: string}
+              subject: {type: string}
+              action: {type: string}
+              resource: {type: string}
+              before: {type: string}
+              after: {type: string}
+              count: {type: integer}
+        affected:
+          type: [array, 'null']
+          items: {type: string}
+        blindSpots:
+          type: [array, 'null']
+          items: {type: string}
+        rights:
+          type: object
+          description: Static difference between the two policy sets.
+          properties:
+            added:
+              type: [array, 'null']
+              items: {type: string}
+            removed:
+              type: [array, 'null']
+              items: {type: string}
+        breaksManagement:
+          type: [array, 'null']
+          items: {type: string}
+          description: Management invariants the candidate would break.
+
+    # ---- releases -----------------------------------------------------------
+    ReleaseBody:
+      type: object
+      additionalProperties: false
+      properties:
+        environment: {type: string, description: "Overrides the `environment` query parameter."}
+        revision: {type: integer, format: int64, description: "Number of the revision to release."}
+        hash: {type: string, description: "When set, must equal the hash of the revision."}
+        expectedStable: {type: [integer, 'null'], format: int64, description: "The revision the operator believes is active (0: nothing released). A mismatch answers 412."}
+        stages:
+          type: array
+          items: {type: integer, minimum: 1, maximum: 100}
+          description: Increasing percentages ending at 100. Default from configuration (5, 25, 100).
+        rollbackOf: {type: integer, format: int64, description: "Marks the release as a rollback of this revision; written into the bundles."}
+        note: {type: string}
+    Release:
+      type: object
+      required: [id, environment, policy, state, stages, stage, stageSince, createdBy, createdAt]
+      properties:
+        id: {type: string}
+        environment: {type: string}
+        policy: {$ref: '#/components/schemas/PolicyRef'}
+        previous: {$ref: '#/components/schemas/PolicyRef'}
+        rollbackOf: {type: integer, format: int64}
+        state: {type: string, enum: [rolling, completed, halted]}
+        stages:
+          type: array
+          items: {type: integer}
+        stage: {type: integer, description: "Index into `stages`."}
+        stageSince: {type: string, format: date-time}
+        reason: {type: string, description: "Why the release was halted."}
+        note: {type: string}
+        createdBy: {type: string}
+        createdAt: {type: string, format: date-time}
+        finishedAt: {type: string, format: date-time}
+    Rollout:
+      type: object
+      description: Release state of one environment.
+      properties:
+        stable: {$ref: '#/components/schemas/PolicyRef'}
+        candidate: {$ref: '#/components/schemas/PolicyRef'}
+        releaseId: {type: string}
+    InstanceStatus:
+      type: object
+      required: [name, kind, targeted, status, lastSeen]
+      properties:
+        name: {type: string}
+        kind: {type: string}
+        site: {type: string}
+        targeted: {type: boolean}
+        status:
+          type: string
+          enum: [confirmed, pending, rejected, silent, not-targeted]
+        reason: {type: string, description: "Bundle rejection reason (`bundle_…`)."}
+        policy: {$ref: '#/components/schemas/PolicyRef'}
+        lastSeen: {type: string, format: date-time}
+    ReleaseView:
+      type: object
+      required: [release, percent, instances, counts]
+      properties:
+        release: {$ref: '#/components/schemas/Release'}
+        percent: {type: integer, description: "Share of instances the current stage targets."}
+        instances:
+          type: array
+          items: {$ref: '#/components/schemas/InstanceStatus'}
+        counts:
+          type: object
+          description: Number of instances per status.
+          additionalProperties: {type: integer}
+
+    # ---- devices, sessions, grants -------------------------------------------
+    Device:
+      type: object
+      required: [id, subject, name, createdAt]
+      properties:
+        id: {type: string, description: "Thumbprint of the device key."}
+        subject: {type: string}
+        name: {type: string}
+        createdAt: {type: string, format: date-time}
+    Session:
+      type: object
+      required: [id, environment, subject, service, site, policy, device, grant, startedAt, expiresAt]
+      properties:
+        id: {type: string}
+        environment: {type: string}
+        subject: {type: string}
+        service: {type: string}
+        site: {type: string}
+        purpose: {type: string}
+        policy: {type: string, description: "Name of the access rule that allowed the session, or `break-glass`."}
+        device: {type: string, description: "Thumbprint of the key the grant is bound to."}
+        grant: {type: string, description: "Grant id. Never the grant itself."}
+        critical: {type: boolean}
+        breakGlass: {type: boolean}
+        startedAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+        revokedAt: {type: string, format: date-time}
+        revokedBy: {type: string}
+        reason: {type: string}
+        incident: {type: string}
+    SessionWithState:
+      allOf:
+        - $ref: '#/components/schemas/Session'
+        - type: object
+          required: [state]
+          properties:
+            state: {type: string, enum: [active, expired, revoked]}
+    SessionGrant:
+      type: object
+      required: [session, grant, audience, expiresAt, relays]
+      properties:
+        session: {$ref: '#/components/schemas/Session'}
+        grant: {type: string, description: "The grant, a compact JWS of type `stit-grant+jwt` (`docs/contracts.md` §3.1)."}
+        audience: {type: string, description: "The enforcement point the grant is for, `connector:<site>`."}
+        expiresAt: {type: string, format: date-time}
+        relays:
+          type: [array, 'null']
+          items: {type: string}
+          description: Relay addresses from the control plane configuration.
+        decision:
+          $ref: '#/components/schemas/Decision'
+          description: Only on `POST /v1/sessions`.
+    Decision:
+      type: object
+      description: Outcome of the decision engine (Go type `decision.Decision`).
+      required: [allow, reason, stage, revision, trace]
+      properties:
+        allow: {type: boolean}
+        reason: {type: string}
+        stage: {type: string, enum: [identity, mandatory, environment, service, object, quota]}
+        policy: {type: string, description: "Name of the rule that matched."}
+        revision: {type: integer, format: int64}
+        trace:
+          type: [array, 'null']
+          items: {$ref: '#/components/schemas/DecisionStep'}
+        needsApproval: {type: boolean}
+        binding: {type: boolean}
+        grant:
+          type: object
+          description: Go type `decision.GrantTemplate`.
+          properties:
+            audience: {type: string}
+            ttl: {type: integer, format: int64, description: "Nanoseconds."}
+            maxUses: {type: integer}
+            critical: {type: boolean}
+            limits: {$ref: '#/components/schemas/GrantLimits'}
+        reservations:
+          type: array
+          items:
+            type: object
+            description: Go type `budget.Reservation`.
+            properties:
+              key: {type: string}
+              limit: {type: integer, format: int64}
+              cost: {type: integer, format: int64}
+              window: {type: integer, format: int64, description: "Nanoseconds."}
+        retryAfter: {type: integer, format: int64, description: "Nanoseconds."}
+        elapsed: {type: integer, format: int64, description: "Nanoseconds."}
+    DecisionStep:
+      type: object
+      required: [stage, outcome]
+      properties:
+        stage: {type: string}
+        outcome: {type: string}
+        detail: {type: string}
+    GrantLimits:
+      type: object
+      description: Result limits carried in a grant (`lim`).
+      properties:
+        maxRows: {type: integer}
+        fields:
+          type: array
+          items: {type: string}
+        maxBytes: {type: integer, format: int64}
+    RevokeBody:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: {type: string}
+        incident: {type: string, description: "Incident id the action belongs to."}
+    RevocationStatus:
+      type: object
+      required: [environment, epoch, current, confirmed, pending, complete, revoked]
+      properties:
+        environment: {type: string}
+        epoch: {type: integer, format: int64, description: "The epoch reported on."}
+        current: {type: integer, format: int64, description: "The current epoch."}
+        confirmed:
+          type: array
+          items: {type: string}
+          description: Instances whose reported epoch is at least `epoch`.
+        pending:
+          type: array
+          items: {type: string}
+        complete: {type: boolean}
+        revoked:
+          type: object
+          description: Size of the revocation list.
+          properties:
+            sessions: {type: integer}
+            grants: {type: integer}
+            keys: {type: integer}
+            subjects: {type: integer}
+    Recovery:
+      type: object
+      required: [environment, detectedAt, instance, held, reported]
+      properties:
+        environment: {type: string}
+        detectedAt: {type: string, format: date-time}
+        instance: {type: string, description: "Instance that reported the newer state first."}
+        held: {type: integer, format: int64, description: "Revocation epoch in the database when the regression was detected."}
+        reported: {type: integer, format: int64, description: "Highest epoch any instance has reported since."}
+
+    # ---- operations and delegations -------------------------------------------
+    ResourceRef:
+      type: object
+      properties:
+        type: {type: string}
+        id: {type: string}
+    ApproveBody:
+      type: object
+      additionalProperties: false
+      properties:
+        environment: {type: string, description: "Overrides the `environment` query parameter."}
+        workload: {type: string, description: "The application that will execute the operation. Required."}
+        resource: {$ref: '#/components/schemas/ResourceRef'}
+        params: {description: "Exact parameters of the operation; any JSON value that can be canonicalised (integers only). Hashed into `phash`."}
+        paramsHash: {type: string, description: "Canonical hash of the parameters, used when `params` is not sent."}
+        amount: {type: integer, format: int64, minimum: 1, description: "Required."}
+        intent: {type: string, description: "Intent id of the business effect. Required."}
+        requester: {type: string, description: "The person the operation runs for. Required; must differ from the approver."}
+    ApprovalClaims:
+      type: object
+      description: Claims of the approval token (Go type `approval.Claims`).
+      required: [jti, iss, aud, tnt, env, svc, op, res, amt, intent, sub, apr, iat, exp]
+      properties:
+        jti: {type: string}
+        iss: {type: string}
+        aud: {type: string, description: "Audience of the matching operation rule (the broker)."}
+        tnt: {type: string, description: "Organisation."}
+        env: {type: string}
+        svc: {type: string, description: "Workload."}
+        op: {type: string}
+        res: {type: string, description: "Resource id."}
+        phash: {type: string}
+        amt: {type: integer, format: int64}
+        intent: {type: string}
+        sub: {type: string, description: "Requester."}
+        apr: {type: string, description: "Approver."}
+        iat: {type: integer, format: int64, description: "Unix seconds."}
+        exp: {type: integer, format: int64, description: "Unix seconds; `iat` + 10 minutes."}
+    DelegationBody:
+      type: object
+      description: |
+        Strict (`additionalProperties: false`) on `POST /v1/delegations`;
+        decoded leniently on `POST /v1/delegations/{id}/children`, where
+        `environment` is ignored.
+      properties:
+        environment: {type: string, description: "Overrides the `environment` query parameter (administrative API only)."}
+        agent: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$'}
+        task: {type: string, description: "Description of the task. Required."}
+        tools:
+          type: array
+          minItems: 1
+          items: {type: string}
+          description: Operation names, or `connect:<service>`.
+        budget: {type: integer, format: int64, minimum: 1}
+        minutes: {type: integer, minimum: 1, maximum: 1440}
+        jwk: {$ref: '#/components/schemas/JWK'}
+    Delegation:
+      type: object
+      required: [id, environment, owner, agent, task, root, depth, tools, budget, spent, key, createdAt, expiresAt]
+      properties:
+        id: {type: string}
+        environment: {type: string}
+        owner: {type: string, description: "The person the task acts for."}
+        agent: {type: string}
+        task: {type: string}
+        parent: {type: string}
+        root: {type: string, description: "Id of the first task of the chain."}
+        depth: {type: integer}
+        tools:
+          type: array
+          items: {type: string}
+        budget: {type: integer, format: int64}
+        spent: {type: integer, format: int64}
+        key: {type: string, description: "Thumbprint of the agent's key."}
+        groups:
+          type: array
+          items: {type: string}
+        roles:
+          type: array
+          items: {type: string}
+        createdAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+        revokedAt: {type: string, format: date-time}
+    AuthorizeRequest:
+      type: object
+      properties:
+        subjectToken: {type: string, description: "The end user's token as the workload received it. Not used for delegated tasks."}
+        delegation: {type: string, description: "Id of the task an AI agent acts under."}
+        resource: {$ref: '#/components/schemas/ResourceRef'}
+        intent: {type: string, description: "Identifies the business effect; the same intent never produces two effects."}
+        params: {description: "Exact parameters of the operation; any JSON value that can be canonicalised. The grant is bound to their canonical hash."}
+        paramsHash: {type: string, description: "Used when `params` is not sent."}
+        amount: {type: integer, format: int64}
+        jwk: {$ref: '#/components/schemas/JWK'}
+      required: [jwk]
+    AuthorizeResponse:
+      type: object
+      required: [grant, audience, expiresAt, policy, revision, trace]
+      properties:
+        grant: {type: string, description: "Compact JWS of type `stit-grant+jwt`."}
+        audience: {type: string, description: "The broker the grant is for."}
+        expiresAt: {type: integer, format: int64, description: "Unix seconds."}
+        policy: {type: string, description: "Name of the operation rule that matched."}
+        revision: {type: integer, format: int64}
+        trace:
+          type: [array, 'null']
+          items: {$ref: '#/components/schemas/DecisionStep'}
+        limits: {$ref: '#/components/schemas/GrantLimits'}
+    DelegatedSessionBody:
+      type: object
+      required: [service, jwk]
+      properties:
+        service: {type: string}
+        purpose: {type: string}
+        jwk: {$ref: '#/components/schemas/JWK'}
+
+    # ---- instances ------------------------------------------------------------
+    BundleAck:
+      type: object
+      description: What an instance reports after trying to activate a bundle (`docs/contracts.md` §4.1).
+      required: [instance, revision, status, at]
+      properties:
+        instance: {type: string}
+        revision: {type: integer, format: int64}
+        hash: {type: string}
+        status: {type: string, enum: [active, rejected]}
+        reason: {type: string, description: "Rejection code (`bundle_…`)."}
+        at: {type: integer, format: int64, description: "Unix seconds."}
+    Issued:
+      type: object
+      description: The last bundle handed to an instance.
+      required: [revision, hash, policy, target, at, notAfter, epoch]
+      properties:
+        revision: {type: integer, format: int64, description: "Bundle revision (per target, monotonic)."}
+        hash: {type: string, description: "Envelope hash."}
+        policy: {$ref: '#/components/schemas/PolicyRef'}
+        target: {type: string}
+        at: {type: string, format: date-time}
+        notAfter: {type: string, format: date-time}
+        epoch: {type: integer, format: int64, description: "Revocation epoch the bundle carried."}
+    InstanceSummary:
+      type: object
+      required: [name, kind, site, version, identity, lastSeen, firstSeen, revision, bundleHash, revocationEpoch, issued, ack, active, eventsAcked, eventGaps, health, hasInventory]
+      properties:
+        name: {type: string}
+        kind: {type: string, enum: [connector, agent, gateway, broker]}
+        site: {type: string}
+        version: {type: string}
+        identity: {type: string, description: "SPIFFE URI of the instance."}
+        lastSeen: {type: string, format: date-time}
+        firstSeen: {type: string, format: date-time}
+        revision: {type: integer, format: int64, description: "Bundle revision the instance reports."}
+        bundleHash: {type: string}
+        revocationEpoch: {type: integer, format: int64, description: "Epoch the instance reports."}
+        issued:
+          oneOf:
+            - {$ref: '#/components/schemas/Issued'}
+            - {type: 'null'}
+        ack:
+          oneOf:
+            - {$ref: '#/components/schemas/BundleAck'}
+            - {type: 'null'}
+        active:
+          oneOf:
+            - {$ref: '#/components/schemas/PolicyRef'}
+            - {type: 'null'}
+          description: Policy of the last bundle the instance confirmed.
+        eventsAcked: {type: integer, format: int64, description: "Highest contiguous event sequence stored."}
+        eventGaps: {type: integer, description: "Number of gaps seen in the instance's event sequence."}
+        health:
+          type: string
+          enum: [healthy, silent, revocations-behind, bundle-rejected, pending]
+          description: "`silent` when the instance has not synced for longer than the lease lifetime."
+        hasInventory: {type: boolean}
+    DsseEnvelope:
+      type: object
+      description: DSSE envelope (`docs/contracts.md` §4).
+      required: [payloadType, payload, signatures]
+      properties:
+        payloadType: {type: string}
+        payload: {type: string, description: "Unpadded base64url."}
+        signatures:
+          type: array
+          items:
+            type: object
+            required: [keyid, sig]
+            properties:
+              keyid: {type: string}
+              sig: {type: string}
+    InstanceEvent:
+      type: object
+      description: Event of an enforcement point (Go type `audit.Event`, `docs/contracts.md` §8).
+      required: [seq, id, time, type]
+      properties:
+        seq: {type: integer, format: int64, description: "Gap-free sequence number of the source, starting at 1."}
+        id: {type: string}
+        time: {type: integer, format: int64, description: "Unix seconds."}
+        type: {type: string}
+        tenant: {type: string}
+        service: {type: string}
+        subject: {type: string}
+        session: {type: string}
+        grant: {type: string}
+        reason: {type: string}
+        flow: {type: string}
+        bytesIn: {type: integer, format: int64}
+        bytesOut: {type: integer, format: int64}
+        detail:
+          type: object
+          additionalProperties: true
+    ProbeEvidence:
+      type: object
+      description: Result of isolation probes run inside a sandbox (`docs/contracts.md` §7.2). Absorbed only from instances of kind `agent` that have been issued a bundle.
+      properties:
+        workload: {type: string}
+        profile: {type: string}
+        imageDigest: {type: string}
+        revision: {type: integer, format: int64}
+        bundleHash: {type: string}
+        instance: {type: string}
+        collectedAt: {type: integer, format: int64, description: "Unix seconds."}
+        active: {type: boolean}
+        passed: {type: boolean}
+        results: {description: "Probe results as produced by the sandbox launcher; stored as given."}
+    SyncRequest:
+      type: object
+      required: [instance]
+      properties:
+        instance: {type: string, description: "Must equal the instance name in the certificate."}
+        kind: {type: string, description: "Informational; the role in the certificate decides."}
+        version: {type: string}
+        revision: {type: integer, format: int64, description: "Bundle revision the instance holds now."}
+        bundleHash: {type: string}
+        revocationEpoch: {type: integer, format: int64, description: "Revocation epoch the instance holds now."}
+        wait: {type: integer, description: "Long-poll time in seconds. Clamped to a third of the lease lifetime."}
+        acks:
+          type: array
+          items: {$ref: '#/components/schemas/BundleAck'}
+        events:
+          type: array
+          items: {$ref: '#/components/schemas/InstanceEvent'}
+        inventory:
+          type: object
+          description: Read-only discovery report (`docs/contracts.md` §9). Used only from instances of kind `agent`.
+        evidence:
+          type: array
+          items: {$ref: '#/components/schemas/ProbeEvidence'}
+    SyncResponse:
+      type: object
+      required: [bundle, revocations, lease, eventsAcked]
+      properties:
+        bundle:
+          oneOf:
+            - {$ref: '#/components/schemas/DsseEnvelope'}
+            - {type: 'null'}
+          description: Bundle envelope (`application/vnd.stit.bundle.v1+json`) to activate, or null.
+        revocations:
+          oneOf:
+            - {$ref: '#/components/schemas/DsseEnvelope'}
+            - {type: 'null'}
+          description: Revocation notice (`application/vnd.stit.revocations.v1+json`) with the full set, or null.
+        lease: {type: string, description: "Lease, a compact JWS of type `stit-lease+jwt` (`docs/contracts.md` §5)."}
+        eventsAcked: {type: integer, format: int64, description: "Highest contiguous event `seq` stored; events above it are sent again."}
+
+    # ---- exposure, findings, evidence ----------------------------------------
+    Coverage:
+      type: object
+      description: Protection level of a service (Go type `exposure.Coverage`).
+      required: [level, name, checks, residual]
+      properties:
+        level: {type: integer, minimum: 0, maximum: 4}
+        name: {type: string}
+        checks:
+          type: [array, 'null']
+          items:
+            type: object
+            required: [level, name, status]
+            properties:
+              level: {type: integer}
+              name: {type: string}
+              status: {type: string, enum: [ok, missing, stale, unknown]}
+              detail: {type: string}
+        residual: {type: string, description: "What remains possible at this level."}
+        evidenceAge: {type: string}
+        oldestProof: {type: string, format: date-time}
+    ServiceView:
+      type: object
+      required: [name, kind, site, owner, coverage, worst, unknown, findings]
+      properties:
+        name: {type: string}
+        kind: {type: string, description: "Always `service`."}
+        site: {type: string}
+        owner: {type: string}
+        protocol: {type: string}
+        exposure: {type: string, enum: [private, public]}
+        classification: {type: string}
+        critical: {type: boolean}
+        workload: {type: string}
+        coverage: {$ref: '#/components/schemas/Coverage'}
+        worst: {type: string, description: "Worst confirmed remaining effect under the process-takeover scenario."}
+        worstSeverity: {type: string}
+        unknown: {type: integer, description: "Number of unknown links."}
+        findings: {type: integer}
+        frozen: {type: boolean}
+    ExposureReport:
+      type: object
+      description: Go type `exposure.Report`.
+      required: [service, scenario, revision, policyHash, coverage, paths, unknown, worst, cutOff]
+      properties:
+        service: {type: string}
+        workload: {type: string}
+        scenario: {type: string, enum: [process-takeover, stolen-account]}
+        principal: {type: string}
+        revision: {type: integer, format: int64}
+        policyHash: {type: string}
+        coverage: {$ref: '#/components/schemas/Coverage'}
+        paths:
+          type: array
+          items: {$ref: '#/components/schemas/ExposurePath'}
+          description: Sorted by severity, then target.
+        unknown:
+          type: array
+          items:
+            type: object
+            required: [what, why, resolve]
+            properties:
+              what: {type: string}
+              why: {type: string}
+              resolve: {type: string}
+        worst: {type: string}
+        cutOff: {type: string, description: "How fast access can be cut."}
+    ExposurePath:
+      type: object
+      description: One path from the compromised identity to a resource (Go type `exposure.Path`).
+      required: [target, kind, access, scope, hops, bound, grantedBy, confirmed, severity]
+      properties:
+        target: {type: string}
+        kind: {type: string, description: "`data`, `secret`, `service`, `external` or `files`."}
+        access:
+          type: [array, 'null']
+          items: {type: string}
+        scope: {type: string}
+        hops:
+          type: [array, 'null']
+          items:
+            type: object
+            required: [from, to, via]
+            properties:
+              from: {type: string}
+              to: {type: string}
+              via: {type: string, description: "`holds`, `operation`, `egress`, `access` or `listener`."}
+              detail: {type: string}
+        bound:
+          type: object
+          description: Upper bound of the damage (Go type `exposure.Bound`).
+          required: [summary]
+          properties:
+            maxRows: {type: integer}
+            fields:
+              type: array
+              items: {type: string}
+            perPrincipalPerMinute: {type: integer, format: int64}
+            perTenantPerMinute: {type: integer, format: int64}
+            maxAmount: {type: integer, format: int64}
+            amountPerDay: {type: integer, format: int64}
+            sessionSeconds: {type: integer}
+            unbounded: {type: boolean}
+            summary: {type: string}
+        grantedBy:
+          type: [array, 'null']
+          items: {type: string}
+          description: Policy documents that grant the path.
+        confirmed: {type: boolean, description: "False for a possible link that depends on unknown application logic."}
+        condition: {type: string}
+        severity: {type: string}
+    Finding:
+      type: object
+      required: [id, kind, subject, detail, severity, seenAt]
+      properties:
+        id: {type: string}
+        kind: {type: string, description: "`direct-listener`, `unapproved-dependency` or `unverified-segment`."}
+        subject: {type: string, description: "Service or workload name."}
+        detail: {type: string}
+        severity: {type: string}
+        seenAt: {type: string, format: date-time}
+    EvidenceBody:
+      type: object
+      additionalProperties: false
+      properties:
+        environment: {type: string, description: "Overrides the `environment` query parameter."}
+        subject: {type: string, description: "Service or workload of the released policy."}
+        claim: {type: string, description: "`independent-review`, `recovery-test`, or `path-closed:<kind>`."}
+        passed: {type: boolean}
+        reference: {type: string, description: "Where the supporting material is kept."}
+        detail: {type: string}
+        validDays: {type: integer, minimum: 1, maximum: 90, default: 30, description: "A value outside 1..90 is replaced by 30."}
+        results: {description: "Any JSON; stored as given."}
+    Evidence:
+      type: object
+      description: Stored evidence (Go types `exposure.Evidence` and `control.evidenceDoc`).
+      required: [subject, claim, passed, active, policyHash, source, collectedAt, expiresAt, id]
+      properties:
+        id: {type: string}
+        subject: {type: string}
+        claim: {type: string, description: "`path-closed:ipv4`, `path-closed:ipv6`, `path-closed:segment`, `sandbox-isolation`, `recovery-test` or `independent-review`."}
+        passed: {type: boolean}
+        active: {type: boolean, description: "For sandbox evidence, whether the profile was active on the host."}
+        policyHash: {type: string, description: "Hash of the policy the evidence was collected on."}
+        imageDigest: {type: string}
+        network: {type: string, description: "Fingerprint of the network layout of the service."}
+        source: {type: string, description: "`inventory:<instance>`, `probe:<instance>` or `submitted:<subject>`."}
+        reference: {type: string}
+        collectedAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+        detail: {type: string}
+        instance: {type: string}
+        results: {description: "Raw results, as submitted or reported."}
+        by: {type: string, description: "Subject that submitted the evidence."}
+
+    # ---- incidents ------------------------------------------------------------
+    Incident:
+      type: object
+      required: [id, title, severity, openedBy, openedAt]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        service: {type: string}
+        severity: {type: string}
+        openedBy: {type: string}
+        openedAt: {type: string, format: date-time}
+        closedAt: {type: string, format: date-time}
+        closedBy: {type: string}
+        summary: {type: string}
+        recovered:
+          type: array
+          items: {type: string}
+
+    # ---- overview -------------------------------------------------------------
+    Overview:
+      type: object
+      required: [environment, levels, services, risks, unknown, findings, nextStep, rollout, instances, activeSessions, openIncidents, revocationEpoch]
+      properties:
+        environment: {type: string}
+        levels:
+          type: array
+          minItems: 5
+          maxItems: 5
+          items: {type: integer}
+          description: Number of services at each protection level; the index is the level (0..4).
+        services: {type: integer, description: "Number of services in the released policy."}
+        risks:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            required: [service, severity, worst, level]
+            properties:
+              service: {type: string}
+              severity: {type: string}
+              worst: {type: string}
+              level: {type: integer}
+          description: Up to five services with a confirmed path, most severe first.
+        unknown: {type: integer}
+        findings: {type: integer}
+        nextStep: {type: string, description: "The suggested next action, as text (Serbian)."}
+        rollout: {$ref: '#/components/schemas/Rollout'}
+        instances:
+          type: object
+          required: [total, silent, revocationsBehind]
+          properties:
+            total: {type: integer}
+            silent: {type: integer}
+            revocationsBehind: {type: integer}
+        activeSessions: {type: integer}
+        openIncidents: {type: integer}
+        revocationEpoch: {type: integer, format: int64}
+        revision: {type: integer, format: int64, description: "Released revision number. Absent when nothing is released."}
+
+    # ---- audit ----------------------------------------------------------------
+    AuditEvent:
+      type: object
+      description: One entry of the hash-chained audit log of an organisation (Go type `store.AuditEvent`).
+      required: [tenant, seq, id, time, source, action, outcome, prevHash, hash]
+      properties:
+        tenant: {type: string}
+        seq: {type: integer, format: int64, description: "Gap-free sequence number within the organisation."}
+        id: {type: string}
+        time: {type: string, format: date-time}
+        source: {type: string, description: "`control`, or the instance that reported the event."}
+        sourceSeq: {type: integer, format: int64, description: "Sequence number at the source, for instance events."}
+        actor: {type: string}
+        action: {type: string}
+        resource: {type: string}
+        outcome: {type: string, enum: [ok, deny]}
+        reason: {type: string}
+        traceId: {type: string}
+        detail: {description: "Action-specific JSON, redacted."}
+        prevHash: {type: string}
+        hash: {type: string}
+    AuditVerifyResult:
+      type: object
+      description: Go type `audit.Result`.
+      required: [events, checkpoints, lastSeq, ok]
+      properties:
+        events: {type: integer}
+        checkpoints: {type: integer}
+        lastSeq: {type: integer, format: int64}
+        ok: {type: boolean}
+        problem: {type: string}
+    AuditCheckpoint:
+      type: object
+      description: Commitment to the head of an organisation's chain (Go type `audit.Checkpoint`).
+      required: [tenant, seq, hash, time]
+      properties:
+        tenant: {type: string}
+        seq: {type: integer, format: int64}
+        hash: {type: string}
+        time: {type: integer, format: int64, description: "Unix seconds."}
+
+    # ---- anomalies ------------------------------------------------------------
+    AnomalyRule:
+      type: object
+      description: One threshold on one metric (Go type `anomaly.Rule`).
+      required: [name, scope, metric, percent, minutes]
+      properties:
+        name: {type: string}
+        scope: {type: string, enum: [identity, process]}
+        metric: {type: string}
+        absolute: {type: integer, format: int64, description: "Fires when one one-minute window reaches this value. 0 disables it."}
+        factor: {type: number, description: "Fires when one window reaches `factor` times the profile's average. 0 disables it."}
+        minWindows: {type: integer, description: "Windows the profile must hold before `factor` applies."}
+        floor: {type: integer, format: int64, description: "Least value at which `factor` applies."}
+        percent: {type: integer, description: "Budgets of the key are cut to this percentage of their limit."}
+        minutes: {type: integer, description: "Duration of the reaction."}
+    Restriction:
+      type: object
+      description: A time-limited budget reduction for one identity or process (Go type `anomaly.Restriction`).
+      required: [id, scope, key, percent, from, until, rule, finding]
+      properties:
+        id: {type: string}
+        scope: {type: string, enum: [identity, process]}
+        key: {type: string}
+        percent: {type: integer}
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        rule: {type: string}
+        finding: {type: string}
+        liftedBy: {type: string}
+    AnomalyFinding:
+      type: object
+      description: Go type `anomaly.Finding`.
+      required: [id, at, rule, scope, key, metric, value, baseline, threshold]
+      properties:
+        id: {type: string}
+        at: {type: string, format: date-time}
+        rule: {type: string}
+        scope: {type: string, enum: [identity, process]}
+        key: {type: string}
+        metric: {type: string}
+        value: {type: integer, format: int64}
+        baseline: {type: number}
+        threshold: {type: number}
+        restriction: {$ref: '#/components/schemas/Restriction'}
+        recommendation: {type: string}
+    RuleProposal:
+      type: object
+      description: Go type `anomaly.Proposal`.
+      required: [id, rules, proposedBy, reason, at]
+      properties:
+        id: {type: string}
+        rules:
+          type: array
+          items: {$ref: '#/components/schemas/AnomalyRule'}
+        proposedBy: {type: string}
+        reason: {type: string}
+        at: {type: string, format: date-time}
+    LearningState:
+      type: object
+      description: The state learning is in (Go type `anomaly.Incident`). Unset times are `0001-01-01T00:00:00Z`.
+      required: [open]
+      properties:
+        open: {type: boolean}
+        since: {type: string, format: date-time, description: "When learning stopped."}
+        finding: {type: string, description: "What stopped it."}
+        resumedBy: {type: string}
+        resumedAt: {type: string, format: date-time}
+    AnomalyBody:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {type: string, description: "Required, not blank."}
+        rules:
+          type: array
+          items: {$ref: '#/components/schemas/AnomalyRule'}
+          description: Used only by `POST /v1/anomalies/rules`.
+    AnomalyState:
+      type: object
+      required: [incident, findings, restrictions, rules, proposals, limits]
+      properties:
+        incident: {$ref: '#/components/schemas/LearningState'}
+        findings:
+          type: [array, 'null']
+          items: {$ref: '#/components/schemas/AnomalyFinding'}
+        restrictions:
+          type: array
+          items: {$ref: '#/components/schemas/Restriction'}
+          description: Restrictions in force now, for the whole organisation.
+        rules:
+          type: [array, 'null']
+          items: {$ref: '#/components/schemas/AnomalyRule'}
+        proposals:
+          type: [array, 'null']
+          items: {$ref: '#/components/schemas/RuleProposal'}
+        limits:
+          type: object
+          description: Fixed limits of the automatic reaction. Constants, not configuration.
+          required: [maxRestrictionSeconds, minPercent, automaticScopes]
+          properties:
+            maxRestrictionSeconds: {type: integer, const: 3600}
+            minPercent: {type: integer, const: 10}
+            automaticScopes:
+              type: array
+              items: {type: string, enum: [identity, process]}

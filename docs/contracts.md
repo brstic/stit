@@ -54,18 +54,34 @@ Thumbprint (RFC 7638) = `b64url(SHA-256({"crv":"Ed25519","kty":"OKP","x":"…"})
 | `op` | string | `connect` for private access, otherwise the named operation |
 | `res` | string? | resource id |
 | `phash` | string? | canonical hash of the operation parameters |
-| `intent` | string? | intent id (idempotency of the business effect) |
+| `intent` | string? | intent id (idempotency of the business effect, §11.3) |
 | `iat`, `exp` | int | issued / expires; `exp − iat` ≤ 12 h |
 | `jti` | string | grant id |
-| `rev` | int | policy revision that produced the decision |
+| `rev` | int | policy revision number that produced the decision |
 | `cnf.jkt` | string | thumbprint of the client key the grant is bound to |
 | `uses` | int ≥ 1 | maximum number of uses |
-| `sid` | string? | session id |
-| `par` | string? | parent session id (delegation) |
+| `sid` | string? | session id; for an operation grant of a delegated task, the id of the task |
+| `par` | string? | parent for revocation: the delegation (task) id on a delegated session grant (§10.3), the root task id on an operation grant of a child task |
 | `critical` | bool? | the target is a critical service |
 | `lim` | object? | `maxRows`, `fields`, `maxBytes` result limits |
+| `pol` | string? | name of the rule the issuer matched (an `AccessPolicy` for `connect`, an `OperationPolicy` otherwise). A pointer, not an authority: the enforcement point looks the name up in its own bundle (§4.2, §11.2). The reserved value `break-glass` marks an emergency grant |
+| `amt` | int? | business amount the decision was made for; the broker requires it to equal the request's `amount` |
+| `grp`, `rol` | string[]? | verified groups and roles the decision used, so that the broker can evaluate prohibitions that name them |
+| `bud` | int? | remaining spend of the delegated task after this grant (informational) |
+| `tools` | string[]? | tools of the delegated task; when present, the broker refuses an operation that is not listed (`tool_not_delegated`) |
 
-Unknown claims are tolerated (the signer is trusted), duplicates are not.
+Unknown claims are tolerated (the signer is trusted), duplicates are not. The
+Rust verifier decodes the claims a connector needs (everything above up to and
+including `pol`) and ignores the rest.
+
+Which claims the control plane sets:
+
+| Grant for | `op` | `aud` | Set besides the required claims |
+|---|---|---|---|
+| private session (`POST /v1/sessions`) | `connect` | `connector:<site>` | `sid`, `pol`, `critical` |
+| emergency session (`POST /v1/break-glass`) | `connect` | `connector:<site>` | `sid`, `pol = break-glass`, `critical`, `uses = 16` |
+| delegated session (§10.3) | `connect` | `connector:<site>` | `sid`, `par` = task id, `pol`, `critical` |
+| operation (`POST /v1/operations/{name}/authorize`) | operation name | audience of the rule's `grant.audience` | `res`, `phash`, `intent`, `amt`, `pol`, `lim`, `grp`, `rol`; for a task also `sid`, `par`, `bud`, `tools` |
 
 ### 3.2 Proof — `typ: stit-pop+jwt`, header has `jwk`, never `kid`
 
@@ -80,13 +96,23 @@ Claims (strict, no others): `ath` = `b64url(SHA-256(grant compact string))`,
 4. `now ≥ exp` → `grant_expired`; `now + skew < iat` → `grant_not_yet_valid` (skew 5 s)
 5. `aud` equals verifier audience (`grant_wrong_audience`)
 6. required claims present, `uses ≥ 1` (`grant_malformed`)
-7. expected tenant / service / operation / resource / phash (`grant_scope_mismatch`)
-8. revocation list: `jti`, `sid`, `par`, `kid`, or subject cut-off `"<ten>/<sub>" → t` with `iat ≤ t` (`grant_revoked`)
+7. expected tenant / environment / service / operation / resource / phash, each only when the verifier sets it (`grant_scope_mismatch`)
+8. revocation list: `jti`, `sid`, `par` (looked up among revoked sessions), `kid`, subject cut-off `"<ten>/<sub>" → t` with `iat ≤ t`, or organisation-wide cut-off `"<ten>/*" → t` with `iat ≤ t` (`grant_revoked`, §4.3)
 9. proof empty → `proof_missing`; parse / `jwk` missing / bad key / bad signature / unknown claim / `ath` mismatch → `proof_invalid`; thumbprint ≠ `cnf.jkt` → `proof_key_mismatch` (checked before the signature); `aud` mismatch → `grant_wrong_audience`; `now − iat > maxAge` (30 s) or `iat − now > skew` → `proof_stale`
 10. consume proof id once: key `pop:<aud>:<jti>` (`grant_replayed`)
 11. consume one use: key `use:<grant jti>` up to `uses` (`grant_uses_exhausted`)
 
 A missing or failing replay store denies (`replay_store_unavailable`).
+
+Steps 1–8 are `Inspect`, step 9 is `CheckProof`; neither consumes anything. A
+relay runs both to turn away what no connector would accept and leaves steps
+10–11 to the connector (§6.3). A connector runs its own check between steps 8
+and 9: the rule named by `pol` must still open the service (`policy_withdrawn`,
+§6.2).
+
+The replay store of a connector is in process memory (one connector, one
+store). A broker counts uses in the shared database, so one grant presented to
+several broker replicas at once is accepted by one.
 
 Vectors: `testdata/vectors/grant.json`. Each negative case gives `grant`,
 `proof`, `now`, `audience` and the expected `reason`; verify each with a fresh
@@ -128,12 +154,43 @@ Activation checks, in order, with rejection codes:
 `bundle_revocation_regression` (`revocations.epoch` must not be lower than the
 held epoch), `bundle_not_yet_active`, `bundle_expired` (`now ≥ notAfter`).
 
+`bundle_wrong_tenant` also covers a different `environment`. An instance that
+verified a bundle but could not write it reports `bundle_activation_failed`
+(Rust agents only). A Go enforcement point additionally re-compiles
+`content.source` before switching and reports `bundle_malformed` if that fails.
+
+`revision` is a counter per target kept by the control plane; it is not the
+policy revision number, which travels in `content.policy`. Targets are
+`site:<site>` for connectors and host agents and `edge` for the Go enforcement
+points (gateway, broker, egress proxy). The control plane mints a new bundle
+for an instance when the policy for it changed, when the revocation epoch
+moved, or when the bundle it holds is past half of its lifetime (default
+lifetime 15 min, `notBefore` = issue time − 30 s). An issued bundle that was
+not acknowledged is sent again unchanged instead of consuming a revision.
+
+The control plane signs with its release key and then asks the independent
+signer for the second signature. The signer re-compiles the approved policy
+source and refuses with one of `request_malformed`, `not_signed_by_control`,
+`validity_out_of_bounds`, `revision_not_increasing`, `revocations_regress`,
+`source_invalid`, `content_differs_from_approved_policy`,
+`approvals_insufficient`, `state_unavailable`. A refusal is recorded as
+`bundle.refuse` and nothing is distributed.
+
 Activation is atomic: write a temporary file in the state directory, fsync,
 rename over `active.json`. After every attempt the instance reports an **ack**:
 
 ```json
 {"instance": "…", "revision": 42, "hash": "sha256:…", "status": "active|rejected", "reason": "bundle_…", "at": 0}
 ```
+
+A bundle that cannot be parsed at all is acknowledged with `revision: 0`. An
+identical rejection (same envelope hash, same reason) is acknowledged at most
+once per 60 s by a Rust agent. How the control plane reads acknowledgements is
+in §10.5.
+
+State read from disk after a process start is verified like a bundle from the
+network, but it authorises nothing new until the control plane has answered
+one sync in this process lifetime (`state_unconfirmed`, §6.2 and §7).
 
 An active bundle stops authorising anything once `now ≥ notAfter`, even if no
 newer bundle can be fetched.
@@ -145,10 +202,13 @@ enforcement points).
 
 ```json
 {
+  "policy": {"number": 7, "hash": "sha256:…"},
+  "source": "… policy source, target `edge` only …",
   "services": [
     {"name": "db-admin", "site": "belgrade-dc", "protocol": "tcp",
      "destination": "10.0.4.12:5432", "critical": true,
-     "limits": {"maxFlowsPerSession": 8, "idleTimeoutSeconds": 300, "connectTimeoutSeconds": 5}}
+     "limits": {"maxFlowsPerSession": 8, "idleTimeoutSeconds": 300, "connectTimeoutSeconds": 5},
+     "policies": ["dba-on-call", "ops-read"]}
   ],
   "workloads": [
     {"name": "shop-web", "site": "belgrade-dc", "imageDigest": "sha256:…", "profile": "isolated",
@@ -157,6 +217,27 @@ enforcement points).
 }
 ```
 
+- `policy` identifies the policy revision the content was compiled from.
+- `source` is the policy source. Only the `edge` target receives it; a site
+  bundle carries only the services and workloads of that site.
+- `services` lists services with `exposure: private`. The compiler fills in
+  limits a policy leaves out: 8 flows per session, 600 s idle, 5 s connect. A
+  zero in the bundle means "use the connector's default" (8 / 300 s / 5 s).
+- `policies` is the sorted list of names of the `AccessPolicy` documents that
+  open the service. It is always emitted (an empty list when no rule opens the
+  service). A grant whose `pol` is not in the list opens nothing, so a release
+  that withdraws a rule also ends what was issued under it.
+- The rule name `break-glass` is reserved. It is never in `policies`; the
+  connector admits it for every service, so an emergency grant is not withdrawn
+  by a release. Policy validation rejects an `AccessPolicy` with that name
+  (`reserved_name`).
+- `protocol` is a label. The connector accepts ``, `tcp`, `http`, `https`,
+  `ssh`, `postgres`, `mysql` and `redis` (all carried as TCP byte streams) and
+  treats a service with any other label, or with an empty `destination`, as
+  unknown.
+- Two services with the same name at one site, or two workloads with the same
+  name at one site, make the content invalid (`bundle_malformed`).
+
 ### 4.3 Revocation notice — `application/vnd.stit.revocations.v1+json`
 
 Payload (strict): `{"tenant", "environment", "issuedAt", "set": {epoch, grants, sessions, keys, subjects}}`.
@@ -164,19 +245,47 @@ Verified against the *revocation* trust root (threshold normally 1) and the
 instance's tenant/environment. Merging is monotonic: entries are only added,
 subject cut-offs only move forward, the epoch only increases.
 
+`subjects` maps `"<tenant>/<subject>"` to a Unix time; grants of that subject
+issued at or before it are void. The subject name `*` (`"<tenant>/*"`) is a
+wildcard: everything issued to anyone in the organisation at or before the
+instant is void. The control plane writes it when an operator reconciles after
+a restore (§10.2).
+
+Epoch rules on the issuing side (the store): every change takes the next
+epoch. A change may carry its own `epoch`; the store then uses
+`max(current + 1, epoch)`, so the value is a floor and never moves the epoch
+back. Entries are never deleted (in PostgreSQL a trigger rejects `DELETE`).
+
+The newest accepted notice is kept, still signed, as `revocations.json` in the
+state directory and merged again at start.
+
 Vectors: `testdata/vectors/bundle.json`, `testdata/vectors/revocation.json`.
 
 ## 5. Lease — `typ: stit-lease+jwt`
 
 Claims (strict): `iss`, `sub` (instance), `ten`, `env`, `iat`, `exp`, `rev`
-(latest released revision), `epoch` (latest revocation epoch). Signed with a
-pinned lease key selected by `kid`. Invalid when the signature fails, `sub` /
-`ten` / `env` differ, `now ≥ exp`, or `iat > now + 5`.
+(revision of the bundle last issued to the instance), `epoch` (latest
+revocation epoch). Signed with a pinned lease key selected by `kid`. Invalid
+when the signature fails, `sub` / `ten` / `env` differ, `now ≥ exp`,
+`iat > now + 5`, or `exp − iat > 60`.
+
+The maximum lifetime of a lease is **60 s** and it is enforced on both sides:
+the issuer clamps a longer request to 60 s, and the verifier (Go and Rust)
+rejects a lease that claims more, whoever signed it. No configuration can
+stretch the time a critical service runs without the control plane beyond it.
+A lease is returned with every sync answer; a holder never replaces a lease
+with one that expires earlier.
 
 A **critical** service is served only while the instance holds a valid lease
 **and** its merged revocation epoch is ≥ the lease's `epoch`. When the lease
 expires, new critical flows are refused and existing critical flows are closed
-(reason `lease_expired`). Vectors: `testdata/vectors/lease.json`.
+(reason `lease_expired`; `revocations_behind` when the lease is valid but names
+a newer epoch than the instance holds). A flow counts as critical when the
+bundle marks the service critical **or** the grant carries `critical: true`.
+The connector reports the loss once as a `lease.lost` event. A Go enforcement
+point stores a lease only if its revocation epoch is at least the lease's; a
+broker configured as critical answers `lease_expired` (503) without one.
+Vectors: `testdata/vectors/lease.json`.
 
 ## 6. Identities and transport
 
@@ -191,6 +300,9 @@ X.509, ECDSA P-256, issued by the organisation CA, identity in a URI SAN:
 | connector | `spiffe://<trust-domain>/tenant/<tenant>/env/<env>/site/<site>/connector/<instance>` |
 | host agent | `spiffe://<trust-domain>/tenant/<tenant>/env/<env>/site/<site>/agent/<instance>` |
 | workload | `spiffe://<trust-domain>/tenant/<tenant>/env/<env>/workload/<name>` |
+| broker | `spiffe://<trust-domain>/tenant/<tenant>/env/<env>/broker/<name>` |
+| gateway | `spiffe://<trust-domain>/tenant/<tenant>/env/<env>/gateway/<name>` |
+| signer | `spiffe://<trust-domain>/signer/<name>` |
 
 Peers verify the chain to the pinned CA **and** the URI SAN; the hostname in
 the certificate is not an identity. TLS 1.3 only.
@@ -214,33 +326,137 @@ Requests the relay sends:
 | `POST /stit/v1/revocations` body = notice envelope | `204` merged, `400` + `stit-reason` otherwise |
 | `CONNECT` with headers `stit-service`, `stit-grant`, `stit-proof`, `stit-flow`; `:authority` is `<service>.stit.invalid:443` and carries no meaning | `200` then raw bytes both ways; otherwise a status with `stit-reason` |
 
+Any other path answers `404 not_found`; another method on the two paths
+answers `405 method_not_allowed`. A notice body above 4 MiB, or one that does
+not parse, is refused with `revocation_malformed`. "Merged" (`204`) means the
+live flows covered by the notice are already being closed. The relay offers
+`Relay.Broadcast` to push a notice to every connector of an organisation; at
+the time of writing no component in the tree calls it, so connectors learn
+about revocations from the control channel (§7), which wakes waiting long
+polls on every change.
+
 CONNECT checks on the connector, in order:
 
 | Check | Status | `stit-reason` |
 |---|---|---|
+| the connector is not shutting down | 503 | `shutting_down` |
+| the control plane has answered one sync since the process started | 503 | `state_unconfirmed` |
 | an active bundle exists and has not expired | 503 | `no_policy` / `bundle_expired` |
-| `stit-service` exists in `content.services` with this site | 403 | `service_unknown` |
+| `stit-service` exists in `content.services` with this site, has a TCP protocol label and a destination | 403 | `service_unknown` |
 | critical service: valid lease, revocation epoch ≥ lease epoch | 503 | `lease_expired` / `revocations_behind` |
-| grant + proof (audience `connector:<site>`, expect tenant, service, `op = connect`), §3.3 | 403 | the grant reason code |
-| concurrent flows for the session `sid` below `limits.maxFlowsPerSession` | 429 | `flow_limit` |
+| grant (audience `connector:<site>`, expect tenant, environment, service, `op = connect`), §3.3 steps 1–8 | 403 | the grant reason code |
+| the grant's `pol` is in the service's `policies`, or is `break-glass` | 403 | `policy_withdrawn` |
+| the grant says `critical` but the bundle does not: the lease rule applies anyway | 503 | `lease_expired` / `revocations_behind` |
+| proof, proof replay, one use, §3.3 steps 9–11 | 403 | the grant reason code |
+| concurrent flows for the session `sid` below `limits.maxFlowsPerSession` (a grant without `sid` is counted per `<ten>/<sub>`) | 429 | `flow_limit` |
 | TCP connect to `destination` **from the bundle** within `connectTimeoutSeconds` | 502 | `destination_unreachable` |
+| nothing changed while the destination was dialled (the live-flow conditions below are evaluated once more) | 403 / 503 | the reason of the condition |
+| the `flow.open` event can be queued | 503 | `audit_unavailable` |
+
+`state_unconfirmed` exists because state read from disk may be a restored
+backup, older than a revocation the instance once knew about. It ends with the
+first successful sync and is not persisted: every process start begins
+unconfirmed. `GET /stit/v1/hello` reports a service as `available: false` with
+the same reason while the second or third row (or, for a critical service, the
+lease row) fails.
+
+`audit_unavailable` is returned when the local event queue is full (default
+capacity 10 000 events) or the event counter cannot be persisted: a flow that
+cannot be put on the record is not opened. Routine events (`flow.deny`,
+`flow.close`, `bundle.ack`) are dropped instead, without consuming a sequence
+number, and the next event that fits carries the count (§8).
+
+A use of the grant is consumed before the destination is dialled. A failed
+dial (`destination_unreachable`) therefore still costs one use.
 
 The client never supplies a destination. Once established:
 
 - bytes are relayed transparently with HTTP/2 flow control as backpressure;
 - half-close is preserved in both directions (END_STREAM ⇄ TCP FIN);
-- the flow is closed when the grant `exp` passes, when its grant/session/parent
-  is revoked, when a critical service loses its lease, when the bundle expires,
-  or after `idleTimeoutSeconds` without traffic in either direction;
+- the flow is closed when the grant `exp` passes (`grant_expired`), when its
+  grant, session, parent, key or subject is revoked (`grant_revoked`), when a
+  critical service loses its lease (`lease_expired` / `revocations_behind`),
+  when the bundle expires (`bundle_expired`), when a newer bundle no longer
+  lists the service (`service_unknown`), lists it with another destination
+  (`service_changed`) or no longer lists the rule the grant was issued under
+  (`policy_withdrawn`), after `idleTimeoutSeconds` without traffic in either
+  direction (`idle_timeout`), or when the connector shuts down (`shutdown`);
+- conditions are re-evaluated on every change of bundle, lease or revocation
+  list and every 250 ms for the ones that depend on time;
+- a forced close resets the HTTP/2 stream; the reason is in the `flow.close`
+  event (`closed`, `relay_reset` and `destination_error` are the unforced
+  endings);
 - the connector never retries or replays application bytes.
 
 ### 6.3 Client → relay
 
-TLS 1.3 (server authenticated by the CA), HTTP/2, `CONNECT` with `:authority`
-= `<service>:443` and headers `stit-grant`, `stit-proof`. The relay inspects
-the grant and proof without consuming them, picks a connector for the service's
-site and forwards. Status codes and `stit-reason` are passed through; the relay
-adds `relay_no_connector` (503) and `relay_overloaded` (429).
+TLS 1.3, ALPN `http/1.1`. The client presents no certificate; it verifies the
+relay's chain to the pinned CA and a `spiffe://<trust-domain>/relay/…` URI
+SAN. One TLS connection carries one flow:
+
+```
+CONNECT <service>:443 HTTP/1.1
+Host: <service>:443
+Stit-Grant: <grant>
+Stit-Proof: <proof, audience = the grant's aud>
+
+```
+
+The listener speaks HTTP/1.1 only (HTTP/2 is switched off on it), so the
+half-close of a flow is the TLS `close_notify`. `<service>` must match
+`[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?`, the port must be `443`, and each of the
+two headers must appear exactly once. The request head is limited to 32 KiB.
+
+The relay parses the grant only far enough to route: `aud` must be
+`connector:<site>`. It then runs `Inspect` and `CheckProof` (§3.3 steps 1–9)
+with the pinned grant keys, expecting the service and `op = connect`, without
+consuming the proof or a use and without a revocation list. It picks a
+connector of the grant's tenant, environment and site, preferring those whose
+last hello reports the service available and spreading flows between them, and
+forwards the CONNECT of §6.2 with a new `stit-flow` id.
+
+Success: `HTTP/1.1 200 Connection Established` with a `Stit-Flow` header, then
+raw bytes both ways. A clean end of the service's side is passed on as
+`close_notify`; a forced end (revocation, expiry, lost lease) closes the
+connection abruptly, so the client can tell the two apart.
+
+Refusal: a status, `Stit-Reason`, `Connection: close`, no body.
+
+| Status | `Stit-Reason` | Raised by |
+|---|---|---|
+| 405 | `relay_bad_request` | relay: method is not CONNECT |
+| 400 | `relay_bad_request` | relay: bad authority, port, service name or header count |
+| 403 | `grant_malformed` | relay: grant unparsable or `aud` not `connector:<site>` |
+| 403 | a grant or proof code of §3.3 | relay (steps 1–9) or connector |
+| 429 | `relay_overloaded` | relay: flow limit of the relay or of every eligible connector reached |
+| 503 | `relay_no_connector` | relay: no connector of that site attached, or the connector did not answer within the setup timeout (15 s) |
+| any | the connector's code | connector (§6.2), passed on unchanged; `connector_refused` if the connector gave none |
+
+`GET /healthz` on the same listener answers `{"zone", "connectors"}`.
+
+A relay closing (`Relay.Close`, the way a lost zone looks) detaches every
+connector and cuts every flow. Flows do not survive their relay.
+
+#### Zone failover (`tunnel.Pool`)
+
+The client library holds one dialer per relay (zone). `Pool.Dial` tries the
+relays in random order, each attempt bounded (default 3 s), and makes a fresh
+proof for every attempt. It moves on to the next relay when the failure is a
+state of one relay or one connector, and returns at once when it is a
+decision:
+
+| Outcome of an attempt | Next relay tried |
+|---|---|
+| transport error (connect, TLS, reset, timeout) | yes |
+| 503, 502, 504 or 429 with any reason except the two below | yes |
+| 503 `lease_expired`, 503 `bundle_expired` | no |
+| any other status (400, 403, 405, …) | no |
+
+So `relay_no_connector`, `relay_overloaded`, `shutting_down`,
+`state_unconfirmed`, `no_policy`, `revocations_behind`, `audit_unavailable`,
+`flow_limit` and `destination_unreachable` are retried through another zone;
+grant, proof and policy refusals are not. The last error is returned when
+every relay failed.
 
 ## 7. Control channel (`/agent/v1/sync`)
 
@@ -262,11 +478,45 @@ Response:
  "lease": "<jws>", "eventsAcked": 123}
 ```
 
-The server answers immediately when it has a bundle with a higher revision or
-a revocation epoch above the reported one, otherwise it holds the request for
-up to `wait` seconds (long poll). A lease is always returned. Instances sync in
-a loop; `wait` must stay below a third of the lease lifetime. `eventsAcked` is
-the highest contiguous event `seq` stored; events above it are re-sent.
+The server answers immediately when it has a bundle for the instance or a
+revocation epoch above the reported one, otherwise it holds the request for up
+to `wait` seconds (long poll); it wakes early on any revocation, release step
+or reconciliation of the environment. The server clamps `wait` to a third of
+the configured lease lifetime (20 s with the 60 s default). A lease is always
+returned. Instances sync in a loop. `eventsAcked` is the highest contiguous event `seq` stored; events above
+it are re-sent.
+
+The identity of the caller is the client certificate. Roles `connector`,
+`agent`, `gateway` and `broker` may sync (`role_not_allowed` otherwise);
+`instance` must equal the name in the certificate, and a name that was first
+seen with another identity is refused (`instance_mismatch`). `kind` is
+informational: the role recorded is the certificate's. `inventory` is taken
+only from an agent. The body is limited to 8 MiB. The server decodes it
+leniently: unknown members are ignored.
+
+A bundle is returned when the policy meant for the instance differs from the
+one it confirmed, when the bundle it holds is past half of its lifetime, or
+as a repeat of a bundle that was issued and not yet acknowledged.
+
+Errors use `{"error": {"code", "status"}}`: `identity_required` (401),
+`role_not_allowed` (403), `instance_mismatch` (403), `body_too_large` (413),
+`body_malformed` (400), `control_unavailable` (503).
+
+An instance applies an answer in this order: revocations, bundle, lease,
+event acknowledgement. The first answer that parses marks the instance
+**confirmed** for this process lifetime (§6.2 `state_unconfirmed`). The Go
+enforcement points follow the same rule through `enforce.Runner`: until the
+first successful sync `Current()` returns no policy, and the gateway and
+broker answer `policy_unavailable` (503), the egress proxy `no_policy` (503).
+
+What the control plane derives from a sync besides storing the report:
+
+- reported `revision` or `revocationEpoch` lower than the previous report →
+  audit `instance.regressed`; the instance is treated as running nothing;
+- reported `revocationEpoch` higher than the one in the database → the
+  environment becomes inconsistent (§10.2);
+- acknowledgements → §10.5;
+- a gap in event `seq` → audit `audit.gap` (`events_missing`).
 
 ### 7.1 Sandbox profile
 
@@ -327,10 +577,23 @@ lost event from a quiet period.
 ```json
 {"seq": 17, "id": "<128 bit hex>", "time": 0, "type": "flow.open|flow.deny|flow.close|bundle.ack|lease.lost|sandbox.inactive",
  "tenant": "…", "service": "…", "subject": "…", "session": "…", "grant": "…",
- "reason": "…", "flow": "…", "bytesIn": 0, "bytesOut": 0}
+ "reason": "…", "flow": "…", "bytesIn": 0, "bytesOut": 0, "detail": {}}
 ```
 
-Events never contain payload bytes, tokens or credentials.
+Events never contain payload bytes, tokens or credentials. `grant` is the
+grant id (`jti`), never the token.
+
+`detail` is a free-form object. Instances set one member themselves:
+`eventsLostBefore`, the number of routine events dropped (without consuming a
+`seq`) because the local queue was full. Go enforcement points use the same
+envelope with their own types and details: `broker.operation`,
+`broker.refused`, `gateway.request`, `gateway.refused`, `egress.connect`,
+`egress.request`, `egress.deny`.
+
+The control plane stores every event in the audit chain with the instance as
+`source` and the event's `seq` as `sourceSeq`; an event id seen before is not
+stored twice. An instance whose counter is behind the acknowledged `seq`
+(state directory lost) moves its counter forward to it.
 
 ## 9. Inventory (host agent, read only)
 
@@ -345,3 +608,503 @@ Events never contain payload bytes, tokens or credentials.
 
 The agent only reads (`/proc`, `/sys`); discovery never opens connections to
 other hosts.
+
+## 10. Control API: recovery, delegation, revocation, rollout, anomalies
+
+The full route list with request and response shapes is in
+[`api/openapi.yaml`](../api/openapi.yaml). This section fixes the behaviour
+other components depend on.
+
+### 10.1 Envelope and proofs
+
+Errors of the administrative API and of the workload calls of the instance API
+(`/v1/operations/{name}/authorize`, `/v1/delegations/{id}/children`,
+`/v1/delegations/{id}/sessions`):
+
+```json
+{"error": {"code": "…", "message": "…", "status": 403, "requestId": "<128 bit hex>"}}
+```
+
+Some codes add members (`stage` and `revision` on a denied decision, `active`
+on `stale_revision`, `broken` on `release_breaks_management`). `Retry-After`
+is set when a budget refusal knows when to retry. `/agent/v1/sync` uses the
+shorter form of §7.
+
+Calls that bind something to a client key carry a proof of possession in the
+`Stit-Proof` header. It is the proof of §3.2 with audience `stit-control` and
+`ath` = `b64url(SHA-256(x))`, where `x` is the caller's bearer token (device
+registration, opening a session, break-glass, approving an operation) or the
+delegation id (calls of a delegated task). The window is 30 s old, 5 s ahead.
+Each proof is accepted once. Codes, all 401: `proof_missing`, `proof_invalid`,
+`proof_stale`, `proof_replayed`; `replay_store_unavailable` (503) when the
+single-use record cannot be written.
+
+### 10.2 Recovery after a restore
+
+The control plane compares the revocation epoch every instance reports in a
+sync with the epoch in its database. A reported epoch **higher** than the held
+one means the database is older than what it once published (a restore from a
+backup taken before a revocation). The first such report writes the recovery
+record of the environment and the audit event `control.state_regressed`
+(reason `revocations_older_than_published`); later reports only raise
+`reported`.
+
+While the record exists the environment is **inconsistent** and these calls
+answer `503 state_inconsistent`:
+
+| API | Call |
+|---|---|
+| administrative | `POST /v1/sessions` |
+| administrative | `POST /v1/break-glass` |
+| administrative | `POST /v1/operations/{name}/approvals` |
+| administrative | `POST /v1/delegations` |
+| administrative | `POST /v1/releases` |
+| administrative | `POST /v1/policies/{number}/approvals` |
+| instance | `POST /v1/operations/{name}/authorize` |
+| instance | `POST /v1/delegations/{id}/children` |
+| instance | `POST /v1/delegations/{id}/sessions` |
+
+Reading, revoking, halting a release, containing an incident and reconciling
+stay available. `/agent/v1/sync` keeps answering, so instances keep their
+leases and bundles.
+
+`GET /v1/recovery` (any administrative role):
+
+```json
+{"consistent": false,
+ "recovery": {"environment": "production", "detectedAt": "…", "instance": "connector-1", "held": 3, "reported": 7}}
+```
+
+`recovery` is `null` when `consistent` is `true`.
+
+`POST /v1/recovery/reconcile` (operator, strong and fresh authentication),
+body `{"reason": "…", "incident": "…"}`; `reason` is required
+(`reason_required`). In one transaction it appends a revocation with epoch
+`reported + 1` and the wildcard subject `"<tenant>/*"` cut off at now (§4.3),
+deletes the recovery record and writes the audit event `control.reconcile`.
+Answer `202`:
+
+```json
+{"epoch": 8, "confirmations": "/v1/revocations?epoch=8"}
+```
+
+Every grant issued before that instant is void at every enforcement point, for
+every subject of the organisation; what was revoked before the restore stays
+revoked because enforcement points never drop an entry. With no recovery open
+the call answers `404 not_found`.
+
+### 10.3 Delegated tasks
+
+A user creates a task for an AI agent with `POST /v1/delegations` (agent name,
+description, `tools`, `budget` > 0, `minutes` ≤ 1440, the task's `jwk`). A tool
+is either the name of an operation or `connect:<service>`. The task then acts
+on the instance API with its workload certificate and a proof made with the
+task's key over its delegation id (§10.1).
+
+`POST /v1/delegations/{id}/sessions` — body
+`{"service": "…", "purpose": "…", "jwk": {…}}`. Checks, in order:
+
+| Check | Status | Code |
+|---|---|---|
+| workload certificate | 401 | `identity_required` |
+| body has `service` | 400 | `body_malformed` |
+| `jwk` is a usable key | 400 | `key_required` |
+| environment consistent (§10.2) | 503 | `state_inconsistent` |
+| proof over the delegation id | 401 | §10.1 |
+| proof key = `jwk` = the task's key | 403 | `proof_key_mismatch` |
+| task exists | 403 | `delegation_invalid` |
+| task and every ancestor neither revoked nor expired | 403 | `delegation_ended` |
+| `connect:<service>` is among the task's tools | 403 | `tool_not_delegated` |
+| one unit of budget left on the task and on every ancestor | 429 | `delegation_budget_exhausted` |
+| a policy is released | 403 | `no_matching_policy` |
+| the service is not frozen by an incident | 403 | `service_frozen` |
+| access decision for the **owner** (groups and roles as of task creation, `agent:<name>` principal, the task's key as the device) | 403 / 429 / 503 | the decision's reason code |
+
+On allow, one unit is charged to the task and to every ancestor, and the
+answer is `201`:
+
+```json
+{"session": { … }, "grant": "<jws>", "audience": "connector:<site>", "expiresAt": "…", "relays": ["…"]}
+```
+
+The grant is a `connect` grant (§3.1) with `sub` = the owner, `par` = the
+task id and a lifetime that never exceeds the task's. Revoking the task or any
+ancestor (`POST /v1/delegations/{id}/revoke`) lists the task and all of its
+descendants as revoked sessions, so connectors close the flows (`par` match).
+
+`POST /v1/delegations/{id}/children` creates a child task: tools are the
+intersection with the parent's (`tool_not_delegated` when empty), the budget
+is capped by what the parent has left, the deadline by the parent's, the depth
+by the configured maximum (default 3, `delegation_too_deep`). A child's spend
+is charged to every ancestor.
+
+### 10.4 Subject revocation
+
+`POST /v1/subjects/{subject}/revoke` (operator, strong and fresh
+authentication) appends `"<tenant>/<subject>" → now` to the revocation set and
+answers `202 {"subject", "epoch", "confirmations"}`. Consequences:
+
+- every grant of the subject with `iat ≤ now` is refused and its live flows
+  are closed (`grant_revoked`);
+- the administrative API refuses a bearer token of that subject whose
+  authentication time is at or before the cut-off, or unknown:
+  `401 subject_revoked`. A new sign-in is accepted;
+- `POST /v1/operations/{name}/authorize` refuses a `subjectToken` of that
+  subject the same way (as `403 identity_unverified`).
+
+`GET /v1/revocations?epoch=N` lists which instances have reported an epoch
+≥ N (`confirmed`, `pending`, `complete`). A revocation is done when every
+enforcement point holds it, not when it was requested.
+
+### 10.5 Acknowledgements and rollout
+
+For each acknowledgement in a sync (§4.1) the control plane compares
+`revision` with the bundle it last issued to that instance:
+
+- equal → stored as the instance's acknowledgement, audit `bundle.ack`;
+  `status: active` makes the issued policy the instance's active one;
+- different → the answer is about a bundle this control plane did not send (a
+  replay, a cache, a forged channel). It changes nothing and is recorded as
+  audit `bundle.foreign` with the instance's reason;
+- `status: rejected` with `revision: 0` (the instance could not read the
+  bundle) while a bundle is on its way to the instance and not yet active → it
+  is counted against that bundle.
+
+A release moves through its stages (default 5 %, 25 %, 100 % of instances)
+when every targeted instance reports the candidate active and the soak time
+has passed. It halts, and the candidate is withdrawn, when
+
+- an instance that was given the candidate rejects it — including the
+  unreadable-bundle case above (audit `release.halt`, reason
+  `bundle_rejected`), or
+- an instance that was given the candidate stops syncing for longer than the
+  silence limit (default 45 s; reason `instance_silent`), or
+- an operator calls `POST /v1/releases/{id}/halt`.
+
+After a halt, instances that received the candidate get the previous policy
+back as a new signed bundle with a higher revision and the current revocation
+set. `POST /v1/releases` itself refuses with `approval_required` (no approval
+by somebody other than the author), `release_in_progress`, `stale_revision`
+(412, when `expectedStable` does not match), `already_active`, `hash_mismatch`,
+`policy_invalid` and `release_breaks_management` (422, the revision removes
+access declared necessary to manage the system).
+
+### 10.6 Anomalies
+
+Detection is deterministic: per-minute counts per key, compared with an
+absolute threshold or with a multiple of the key's own average. The control
+plane feeds one metric, `refused`: a 403 or 429 answer to a non-GET call of
+the administrative API counts for the caller, and a `*.deny`, `*.refused`,
+`lease.lost` or `sandbox.inactive` event from an instance counts for its
+`subject` and, when the event names one, its workload.
+
+A finding is written to the audit chain (`anomaly.finding`) together with the
+restriction it caused, or not applied at all. A **restriction** cuts the
+per-principal and per-client budgets of one identity or one process to
+`percent` of their limit until `until`. Shared ceilings and amounts are not
+touched. Fixed bounds: at most 60 minutes, at least 10 % left, scopes
+`identity` and `process` only. Restrictions and rules are stored in the
+database; profiles, findings and the incident state live in the memory of the
+replica that saw the events. Another replica applies a restriction within 2 s.
+
+| Call | Role | Effect |
+|---|---|---|
+| `GET /v1/anomalies` | any administrative | `{incident, findings, restrictions, rules, proposals, limits}` |
+| `POST /v1/anomalies/incident` | operator or security reviewer, privileged | stop learning (`reason` required) |
+| `POST /v1/anomalies/learning/resume` | same | resume learning |
+| `POST /v1/anomalies/restrictions/{id}/lift` | operator, privileged | end a restriction early |
+| `POST /v1/anomalies/rules` | operator or security reviewer, privileged | propose a rule set (`201`); `rules_invalid` (422), `incident_open` (409) |
+| `POST /v1/anomalies/rules/{id}/confirm` | same, a different person | activate the proposal; `self_approval` (403), `incident_open` (409) |
+
+Learning also stops on its own when a finding opens an incident. A proposal
+lives in memory until it is confirmed.
+
+## 11. Operation broker
+
+A broker serves the named operations of one audience. It is called by a
+workload over mutual TLS (role `workload`).
+
+### 11.1 Request and response
+
+```
+POST /v1/operations/{operation}
+Stit-Grant: <grant>
+Stit-Proof: <proof, audience = the broker's audience>
+
+{"resource": {"type": "order", "id": "A-1001"},
+ "params": { … }, "amount": 0, "approval": "<jws>"}
+```
+
+The body is strict (unknown members are errors) and limited to 64 KiB.
+`resource.type` must be the type of the operation; `params` must be
+canonicalisable (§1); `amount` ≥ 0.
+
+Success (`200`):
+
+```json
+{"operation": "order.refund", "policy": "refund-own-order", "revision": 7,
+ "result": { … }, "replayed": true}
+```
+
+`result` is cut down by the rule: fields are a positive list, rows are capped
+at `maxRows`, and a result above `maxBytes` is refused (`result_too_large`).
+`replayed` is present only when `true` (§11.3).
+
+Refusal: the status, a `Stit-Reason` header and
+`{"error": {"code": "…", "status": 403}}`. The detail stays in the audit
+record; the caller learns the code only. `GET /healthz` answers
+`{"audience", "operations", "policy", "lease"}`.
+
+### 11.2 Checks, in order
+
+| Check | Status | Code |
+|---|---|---|
+| workload certificate | 401 | `identity_required` |
+| operation is registered | 404 | `operation_unknown` |
+| body | 413 / 400 | `request_malformed` |
+| a verified, unexpired, confirmed policy is active | 503 | `policy_unavailable` |
+| critical broker: a lease is held | 503 | `lease_expired` |
+| grant and proof (§3.3) with audience = the broker's, tenant and environment of the certificate, `svc` = the workload, `op` = the operation, `res` = `resource.id`; uses counted in the shared store | 403 (503 for `replay_store_unavailable`) | the grant reason code |
+| `phash` equals the hash of `params` (both absent counts as equal), `amt` equals `amount`, `pol` is set | 403 | `grant_not_bound_to_request` |
+| `tools` absent or containing the operation | 403 | `tool_not_delegated` |
+| the rule named by `pol` exists in the active policy with this audience | 403 | `no_matching_policy` |
+| a binding rule needs `intent` | 403 | `grant_not_bound_to_request` |
+| the record of the object can be loaded by the broker | 503 | `store_unavailable` |
+| binding operation already completed for this intent → §11.3 | | |
+| decision on the object (mandatory denies, ownership, business conditions, amount limit, budgets) | 403; 429 `budget_exhausted`; 503 `policy_expired`, `dependency_unavailable` | the decision's reason code |
+| approval when the decision requires one → §11.4 | | |
+| binding operation: the event is queued before the effect | 503 | `audit_unavailable` |
+| the operation itself | | `outcome_conflict` (409), `outcome_reconciling` (409 / 503), `store_unavailable` (503), `signer_refused` (403) |
+| result limits | 422 | `result_too_large` |
+
+The object is found by the broker in its own records from `resource.id` and
+the tenant of the grant. The caller never describes it. Under a rule with a
+tenant or owner check, an object that does not exist, one of another
+organisation and one of another owner all end in the same refusal
+(`object_not_accessible`), so the answer is not an existence oracle.
+
+### 11.3 Intent and the `replayed` flag
+
+A rule marked `binding` produces an effect that must exist at most once. Its
+grant carries `intent`, chosen by the caller for one business effect.
+
+When a binding operation is asked again and the operation's record shows that
+exactly this effect already took place — same intent, same amount, same
+subject — the broker performs nothing: no decision is evaluated, no budget is
+charged, no approval is consumed, no effect is repeated. It answers `200` with
+the recorded outcome and `"replayed": true`, and records `broker.operation`
+with reason `replayed`. The repeated call needs a new grant (the first grant's
+use is spent); the new grant must carry the same intent.
+
+A different intent, amount or subject for an object that already has the
+effect is not a replay. It goes through the checks and ends in
+`outcome_conflict`.
+
+Operations registered in the tree: `order.read`, `order.search`,
+`report.generate`, `order.refund` (binding, replays as above),
+`license.issue` (binding). `license.issue` has no intent-keyed replay: its
+uniqueness is the purchase item and right, and a repeated call for a purchase
+that already has a licence returns the same licence with `"replayed": true`
+**inside `result`**, not at the top level.
+
+### 11.4 Approval token — `typ: stit-approval+jwt`
+
+Issued by `POST /v1/operations/{name}/approvals` on the control plane to a
+person who holds the approver principal of the rule, signed in strongly and
+recently, proved possession of their device key and is not the requester.
+Signed with the grant key (`kid` header, never `jwk`). Lifetime 10 min as
+issued; a verifier rejects more than 15 min.
+
+Claims (strict): `jti`, `iss`, `aud` (broker audience), `tnt`, `env`, `svc`
+(workload), `op`, `res`, `phash`?, `amt`, `intent`, `sub` (requester), `apr`
+(approver), `iat`, `exp`.
+
+The broker requires an approval when the decision says so (amount above the
+rule's `approvalAbove`). Codes, all 403 unless noted:
+
+| Code | Meaning |
+|---|---|
+| `approval_required` | no token in `approval` |
+| `approval_invalid` | bad signature, issuer, lifetime, expired, or approver equals the grant's subject |
+| `approval_mismatch` | any of audience, tenant, environment, workload, operation, resource, `phash`, amount, intent, requester differs from the request. There is no "at most" for an approved amount |
+| `approval_already_used` | the token id was consumed before (one approval, one execution) |
+| `store_unavailable` (503) | the single-use record cannot be written |
+
+### 11.5 Payment confirmation and entitlement
+
+The licensing chain has three parties with separate keys.
+
+**Payment ledger.** Receives notifications of the payment provider
+(`X-Payment-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." + body)>`,
+accepted within ±300 s). Body (strict):
+`{"type": "payment.confirmed|payment.refunded", "tenant", "purchase", "amount", "currency", "reference"}`.
+Answers `204`, `401` (signature), `422` (unknown purchase, or amount or
+currency different from the purchase record), `503`. On a confirmation it
+signs a **payment confirmation**, `typ: stit-payment+jwt`, claims (strict):
+`tnt`, `purchase`, `product`, `owner`, `amount`, `currency`, `ref`, `paidAt`.
+The values come from the purchase record, not from the notification.
+
+**Licence signer.** Reachable only by the licence broker.
+
+| Request | Answer |
+|---|---|
+| `POST /v1/entitlements` body `{"payment": "<jws>", "right": "use"}` | `200` `{"entitlement": {…}, "license": "<jws>"}`; `403` `payment_not_accepted` or `right_unknown`; `403` `caller_not_allowed`; `400` `request_malformed`; `503` `unavailable` |
+| `GET /v1/entitlements/{tenant}/{purchase}/{right}` | `200` the same document; `404` `not_found`; `503` `unavailable` |
+
+Errors are `{"error": "<code>"}`. The signer builds the entitlement itself from
+the payment confirmation and its product catalogue. The licence is
+`typ: stit-entitlement+jwt` with claims (strict): `jti`, `tnt`, `purchase`,
+`product`, `owner`, `right`, `iat`. `jti` is stable:
+`"ent-" + hex(SHA-256("stit-entitlement-v1\n" + tenant + "\n" + purchase + "\n" + right))[0:24]`.
+Asking again for the same purchase item and right returns the same licence.
+
+**Licence broker** (`license.issue`): reserve (unique per purchase item and
+right) → ask the signer → record licence, purchase state, audit event and
+outbox message in one transaction → answer. When the signer's answer is lost
+the broker asks by the stable id; if that fails too the issuance stays
+reserved and the caller gets `outcome_reconciling` (503). A purchase marked
+paid without a ledger confirmation gets `outcome_reconciling` (409). A signer
+record that does not match the purchase, tenant or the grant's subject gets
+`outcome_conflict` (409). Reconciliation finishes reserved issuances by
+looking the outcome up; it never asks the signer to sign.
+
+### 11.6 Fault points
+
+`Broker.Fault` is a test hook called at named points of an operation; an error
+stops the operation there as a crash would (`500 interrupted`). Points:
+`after_verify`, `before_reply` (every operation), `after_reserve`,
+`after_sign`, `after_record` (`license.issue`).
+
+## 12. Egress proxy
+
+An HTTP forward proxy for the connections a workload opens itself. The
+starting state is refusal. At the time of writing `internal/egress` is a
+library with its own tests; no binary in `cmd/` serves it, so this section
+describes the handler, not a deployed listener.
+
+**Identification.** The workload is named by something it cannot choose: the
+verified client certificate of the connection to the proxy (role `workload`),
+or the listener the request arrived on, as the deployment wires it. Without it
+the proxy answers `407 identity_required`.
+
+**Two forms of request.**
+
+| Form | When | What the proxy does |
+|---|---|---|
+| `CONNECT host:port` | the rule for the destination has no `methods` or `paths` | checks the destination, dials the checked address, answers `200 Connection Established` and relays bytes (idle limit 5 min) |
+| plain request with an absolute URL (`GET http://host/path`, `POST https://host/path`) | always possible; required when the rule restricts methods or paths | checks destination, method and path, forwards the request and returns the response |
+
+For a plain request the proxy originates TLS itself when the URL scheme is
+`https` **or the port is 443**: the workload sends `http://api.example:443/…`
+in plain form to the proxy, and the request leaves encrypted with the
+destination's certificate verified against its name (TLS 1.2 minimum). The
+request body is limited to 1 MiB, the exchange to 30 s. Hop-by-hop headers are
+removed in both directions. Redirects are **not followed**: the workload
+receives the 3xx and asks again, and the new destination is checked like any
+other.
+
+**Destination checks.**
+
+1. A host that is the name of a registered `Service` is addressed by name; the
+   address comes from the registry, never from DNS.
+2. Otherwise the name is resolved by the proxy (5 s limit) — but only after the
+   policy says a rule could match this name and port. The proxy is not a way to
+   ask the resolver questions.
+3. **Every** address of the answer is checked. If any is loopback, link-local,
+   cloud metadata, multicast, unspecified, reserved, private or CGNAT, the
+   request is refused, even if other addresses are public. Internal
+   destinations are reachable only as registered services.
+4. The connection goes to exactly the first checked address, never to the
+   name again. A literal IP in the request goes through the same checks.
+
+**Refusals** carry the status, a `Stit-Reason` header and
+`{"error": {"code", "status"}}`; `Retry-After` on a budget refusal.
+
+| Status | Code | Meaning |
+|---|---|---|
+| 407 | `identity_required` | the workload could not be identified |
+| 503 | `no_policy` | no verified, unexpired, confirmed policy |
+| 503 | `policy_expired` | the active bundle is past `notAfter` |
+| 403 | `caller_not_declared_workload` | the workload is not in the policy |
+| 403 | `mandatory_deny` | a prohibition applies |
+| 403 | `egress_not_allowed` | no rule allows this destination, method or path |
+| 403 | `egress_destination_protected` | the name resolves to a protected or internal address |
+| 403 | `method_control_required` | CONNECT to a destination whose rule restricts methods or paths; send the request in plain form |
+| 429 | `budget_exhausted` | the rule's per-minute budget is used up |
+| 503 | `dependency_unavailable` | the budget ledger cannot answer |
+| 400 | `target_malformed` | host or port not usable |
+| 400 | `absolute_url_required` | plain request without an absolute `http`/`https` URL |
+| 400 | `path_ambiguous` | the path has an encoded form that differs from its decoded form, user info, a backslash or a NUL |
+| 400 | `upgrade_not_forwarded` | plain request with an `Upgrade` header |
+| 413 | `body_too_large` | request body above the limit |
+| 502 | `name_not_resolved` | the resolver gave no address |
+| 502 | `destination_unreachable` | dial or exchange failed |
+
+Each decision produces one event: `egress.connect`, `egress.request` or
+`egress.deny`.
+
+## 13. Exposure evidence and direct-path probing
+
+### 13.1 Probe
+
+A probe answers whether a private service can be reached directly, around the
+connector. It takes literal addresses (names are not resolved), a port, and
+optionally reference `ip:port` pairs on the same host that are known to
+accept connections. It is run from one of two vantages:
+
+| Vantage | Where it runs | Claims it can support |
+|---|---|---|
+| `outside` | a machine not in the service's private segment | `path-closed:ipv4`, `path-closed:ipv6` |
+| `segment` | a neighbour inside the private segment | `path-closed:segment` |
+
+Each attempt ends as `connected`, `refused`, `timeout`, `unreachable` or
+`error`. The verdict per claim:
+
+| Verdict | Condition |
+|---|---|
+| `open` | at least one attempt connected |
+| `closed` | every attempt was refused, or timed out while a reference of the same address family connected |
+| `unverified` | no address of that family was tried, or any attempt was inconclusive (timeout without a live reference, unreachable, error) |
+
+Report: `{"service", "vantage", "port", "at", "attempts": [{address, family, outcome, detail, millis}], "reference": […], "paths": [{claim, verdict, reason}]}`.
+An `unverified` path yields **no evidence**; `closed` yields
+`passed: true`, `open` yields `passed: false`.
+
+The probe is a library (`internal/pathprobe`). No binary runs it on a
+schedule; an operator turns its result into evidence with `POST /v1/evidence`
+(operator role for `path-closed:*` and `recovery-test`, security reviewer with
+strong authentication for `independent-review`; other claims are refused with
+`unknown_claim`).
+
+### 13.2 Evidence
+
+```json
+{"subject": "db-admin", "claim": "path-closed:ipv4", "passed": true, "active": true,
+ "policyHash": "sha256:…", "imageDigest": "sha256:…", "network": "<fingerprint>",
+ "source": "submitted:mila", "reference": "…", "collectedAt": "…", "expiresAt": "…", "detail": "…"}
+```
+
+Claims: `path-closed:ipv4`, `path-closed:ipv6`, `path-closed:segment`,
+`sandbox-isolation` (from the probes of §7.2, reported by a host agent),
+`recovery-test`, `independent-review`.
+
+Validity:
+
+- a `path-closed:*` record is valid while the network fingerprint of the
+  service (`site|protocol|destination|exposure`) is unchanged and it has not
+  expired. Unrelated policy changes do not invalidate it;
+- every other record is valid only for the exact policy hash it was collected
+  on, and for the image digest where one applies, until it expires.
+
+**The latest evidence per source decides.** Records submitted by people count
+as one source (`submitted:*`); every instance is a source of its own. For a
+claim, take the newest valid record of each source: if any of them has
+`passed: false`, the claim does not hold. An older success never outlives a
+newer failure.
+
+A check in the coverage report has one of four states: `ok`, `missing` (the
+latest check failed), `stale` (evidence exists for another policy, image or
+network, or has expired), `unknown` (no evidence). Level 1 of a private
+service needs all three `path-closed:*` claims `ok`, at least one
+`AccessPolicy` for the service, and a session limit on every such rule. A path
+nobody tested keeps the service below level 1.
