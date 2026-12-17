@@ -1,0 +1,13 @@
+/bin/
+/dist/
+/agent/target/
+node_modules/
+/ui/dist/
+*.test
+*.out
+.DS_Store
+/.lab/
+/coverage/
+.env
+*.pem
+!testdata/**/*.pem

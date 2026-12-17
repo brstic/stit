@@ -1,0 +1,56 @@
+[
+  {
+    "input": {
+      "order_id": "o-1001",
+      "tenant": "workshop"
+    },
+    "canonical": "{\"order_id\":\"o-1001\",\"tenant\":\"workshop\"}",
+    "sha256": "ad466178154b2dfe34e708fe5e7870c5d649ad52e8bc295cd89ff28bab08bfb3"
+  },
+  {
+    "input": {
+      "b": [
+        1,
+        2,
+        {
+          "d": null,
+          "c": true
+        }
+      ],
+      "a": "é\n\"x\""
+    },
+    "canonical": "{\"a\":\"é\\n\\\"x\\\"\",\"b\":[1,2,{\"c\":true,\"d\":null}]}",
+    "sha256": "afde3a21431dedf948d5ad63bcc4c34559ec83da111335aaa643ff712165b8f2"
+  },
+  {
+    "input": {
+      "amount": 129900,
+      "currency": "RSD",
+      "customer": "c-77",
+      "items": [
+        {
+          "sku": "MF-PRO",
+          "qty": 1
+        }
+      ]
+    },
+    "canonical": "{\"amount\":129900,\"currency\":\"RSD\",\"customer\":\"c-77\",\"items\":[{\"qty\":1,\"sku\":\"MF-PRO\"}]}",
+    "sha256": "911baf6a36f002706f99a75986c94bb717d560f245253f6adbe91b5166ce4f62"
+  },
+  {
+    "input": {
+      "\u20ac": 1,
+      "\r": 2,
+      "1": 4,
+      "\ud83d\ude00": 5,
+      "\u00f6": 7
+    },
+    "canonical": "{\"\\r\":2,\"1\":4,\"ö\":7,\"€\":1,\"😀\":5}",
+    "sha256": "d482069682a112ba7fef03dcc61af766bc2c4bd540438534058328a28b9463dd"
+  },
+  {
+    "input": {},
+    "canonical": "{}",
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  }
+]

@@ -1,0 +1,30 @@
+apiVersion: stit/v1
+kind: EgressPolicy
+metadata: {tenant: workshop, environment: production, name: shop-web-egress}
+spec:
+  workload: shop-web
+  allow:
+    - {service: orders-broker, purpose: "order lookups"}
+    - {service: license-broker, purpose: "licence issuance"}
+    - host: api.payments.example
+      ports: [443]
+      methods: [POST]
+      paths: [/v1/charges, /v1/charges/confirm]
+      purpose: "card payments"
+      perMinute: 120
+---
+apiVersion: stit/v1
+kind: EgressPolicy
+metadata: {tenant: workshop, environment: production, name: orders-api-egress}
+spec:
+  workload: orders-api
+  allow:
+    - {service: orders-broker}
+---
+apiVersion: stit/v1
+kind: EgressPolicy
+metadata: {tenant: workshop, environment: production, name: report-worker-egress}
+spec:
+  workload: report-worker
+  allow:
+    - {service: orders-broker, purpose: "one input object, one result"}

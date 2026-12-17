@@ -1,0 +1,14 @@
+{
+  "environment": "production",
+  "expires": 1797465660,
+  "forged": "eyJhbGciOiJFZERTQSIsInR5cCI6InN0aXQtbGVhc2Urand0Iiwia2lkIjoibGVhc2UtMjAyNi0xMiJ9.eyJpc3MiOiJzdGl0Oi8vY29udHJvbC9ldS0xIiwic3ViIjoiY29ubmVjdG9yLTEiLCJ0ZW4iOiJ3b3Jrc2hvcCIsImVudiI6InByb2R1Y3Rpb24iLCJpYXQiOjE3OTc0NjU2MDAsImV4cCI6MTc5NzQ2NTY2MCwicmV2Ijo0MiwiZXBvY2giOjN9.yCVd6E_u0TZK_yxp1YB5wJsPNS3pjSwegZNpghu2HlzqwVA4v0gI5pUGReJKlOHq-swIJPC2Wpg5UeMan9jkDg",
+  "instance": "connector-1",
+  "issuedAt": 1797465600,
+  "keys": {
+    "lease-2026-12": "1UIH2hlJd9z0atv-wrwudbUtWopCGE_t_cAAJPDj6No"
+  },
+  "lease": "eyJhbGciOiJFZERTQSIsInR5cCI6InN0aXQtbGVhc2Urand0Iiwia2lkIjoibGVhc2UtMjAyNi0xMiJ9.eyJpc3MiOiJzdGl0Oi8vY29udHJvbC9ldS0xIiwic3ViIjoiY29ubmVjdG9yLTEiLCJ0ZW4iOiJ3b3Jrc2hvcCIsImVudiI6InByb2R1Y3Rpb24iLCJpYXQiOjE3OTc0NjU2MDAsImV4cCI6MTc5NzQ2NTY2MCwicmV2Ijo0MiwiZXBvY2giOjN9.sghBtZthQN0DSTZyQ4CCRHz3Zz53iLgzWypcfDCujdIEyUslddsrTQGOM3UOo6U397GzsqZXFea02iKsiNr5BQ",
+  "revision": 42,
+  "revocationEpoch": 3,
+  "tenant": "workshop"
+}

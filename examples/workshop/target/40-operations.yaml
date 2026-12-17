@@ -1,0 +1,105 @@
+# The example from the specification, unchanged.
+apiVersion: stit/v1
+kind: OperationPolicy
+metadata:
+  tenant: workshop
+  environment: production
+  name: read-own-order
+  revision: 42
+spec:
+  workload: orders-api
+  principal: authenticated-customer
+  operation: order.read
+  resource: order
+  checks:
+    - tenant_matches_verified_identity
+    - owner_matches_verified_subject
+  grant:
+    audience: orders-broker
+    ttlSeconds: 20
+    maxUses: 1
+    bindToClientKey: true
+  result:
+    maxRows: 1
+    fields: [order_id, status, total, currency]
+  budgets:
+    principalPerMinute: 30
+    tenantPerMinute: 3000
+  onDependencyFailure: deny
+---
+apiVersion: stit/v1
+kind: OperationPolicy
+metadata: {tenant: workshop, environment: production, name: shop-read-own-order}
+spec:
+  workload: shop-web
+  principal: authenticated-customer
+  operation: order.read
+  resource: order
+  checks: [tenant_matches_verified_identity, owner_matches_verified_subject]
+  grant: {audience: orders-broker, ttlSeconds: 20, maxUses: 1, bindToClientKey: true}
+  result: {maxRows: 1, fields: [order_id, status, total, currency]}
+  budgets: {principalPerMinute: 30, tenantPerMinute: 3000}
+  onDependencyFailure: deny
+---
+apiVersion: stit/v1
+kind: OperationPolicy
+metadata: {tenant: workshop, environment: production, name: search-own-orders}
+spec:
+  workload: orders-api
+  principal: authenticated-customer
+  operation: order.search
+  resource: order
+  checks: [tenant_matches_verified_identity, owner_matches_verified_subject]
+  grant: {audience: orders-broker, ttlSeconds: 20, maxUses: 1, bindToClientKey: true}
+  result: {maxRows: 25, fields: [order_id, status, total, currency]}
+  budgets: {cost: 10, principalPerMinute: 30, tenantPerMinute: 3000}
+  onDependencyFailure: deny
+---
+apiVersion: stit/v1
+kind: OperationPolicy
+metadata: {tenant: workshop, environment: production, name: generate-report}
+spec:
+  workload: orders-api
+  principal: role:analyst
+  operation: report.generate
+  resource: report
+  checks: [tenant_matches_verified_identity]
+  grant: {audience: orders-broker, ttlSeconds: 30, maxUses: 1, bindToClientKey: true}
+  result: {maxRows: 5000, fields: [day, orders, revenue, currency], maxBytes: 1048576}
+  budgets: {cost: 100, principalPerMinute: 3000, tenantPerMinute: 3000, servicePerMinute: 3000}
+  onDependencyFailure: deny
+---
+# One confirmed purchase item yields at most one licence, whatever the web
+# shop asks for and however often it asks.
+apiVersion: stit/v1
+kind: OperationPolicy
+metadata: {tenant: workshop, environment: production, name: issue-license}
+spec:
+  workload: shop-web
+  principal: authenticated-customer
+  operation: license.issue
+  resource: purchase
+  checks:
+    - tenant_matches_verified_identity
+    - owner_matches_verified_subject
+    - payment_confirmed
+    - payment_not_refunded
+  grant: {audience: license-broker, ttlSeconds: 30, maxUses: 1, bindToClientKey: true}
+  budgets: {principalPerMinute: 5, tenantPerMinute: 300, servicePerMinute: 300}
+  binding: true
+  onDependencyFailure: deny
+---
+apiVersion: stit/v1
+kind: OperationPolicy
+metadata: {tenant: workshop, environment: production, name: refund-order}
+spec:
+  workload: orders-api
+  principal: role:support
+  operation: order.refund
+  resource: order
+  checks: [tenant_matches_verified_identity, payment_confirmed, payment_not_refunded, amount_within_limit, recipient_confirmed]
+  grant: {audience: orders-broker, ttlSeconds: 60, maxUses: 1, bindToClientKey: true}
+  budgets: {principalPerMinute: 10, tenantPerMinute: 60}
+  limits: {maxAmount: 5000000, approvalAbove: 500000, tenantAmountPerDay: 50000000}
+  binding: true
+  onDependencyFailure: deny

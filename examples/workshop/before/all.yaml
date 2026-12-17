@@ -1,0 +1,85 @@
+# The same shop *before* STIT: the web process holds a database role with
+# access to every table and the licence signing key, reports can export every
+# organisation, and administration goes through a broad network path.
+# It compiles (it is a truthful description), but the exposure view shows
+# what a takeover of shop-web would mean.
+apiVersion: stit/v1
+kind: Workload
+metadata: {tenant: workshop, environment: production, name: shop-web}
+spec:
+  owner: team-shop
+  site: belgrade-dc
+  runtime: php-fpm
+  imageDigest: sha256:6b1f0c3a9d2e4f5a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c
+  profile: compatible
+  sandbox:
+    readOnly: [/usr, /lib, /srv/shop/code]
+    readWrite: [/srv/shop/uploads]
+    execute: [/usr/sbin/php-fpm]
+    limits: {memoryMiB: 2048, maxProcesses: 256}
+    allowJit: true
+  holds:
+    - {resource: "db:shop/orders", access: [read, write, admin], via: direct, scope: all, note: "application role owns every table"}
+    - {resource: "db:shop/customers", access: [read, write], via: direct, scope: all}
+    - {resource: "key:license-signing", access: [sign], via: direct, scope: all, note: "private key readable by the web process"}
+    - {resource: "secret:payment-api-token", access: [read], via: direct, scope: all}
+    - {resource: "files:shop/uploads", access: [read, write, execute], via: direct, scope: all, note: "uploads inside the web root"}
+---
+apiVersion: stit/v1
+kind: Workload
+metadata: {tenant: workshop, environment: production, name: report-worker}
+spec:
+  owner: team-data
+  site: belgrade-dc
+  runtime: python
+  imageDigest: sha256:aa11bb22cc33dd44ee55ff660718293a4b5c6d7e8f90a1b2c3d4e5f60718293a
+  profile: compatible
+  sandbox:
+    readOnly: [/usr, /lib, /srv/reports/app]
+    readWrite: [/srv/reports/job]
+    execute: [/usr/bin/python3]
+    limits: {memoryMiB: 4096, maxProcesses: 64}
+  holds:
+    - {resource: "db:shop/orders", access: [read], via: direct, scope: all, note: "unbounded export of every organisation"}
+    - {resource: "object:reports", access: [read, write], via: direct, scope: all, note: "general access to the bucket"}
+---
+apiVersion: stit/v1
+kind: Service
+metadata: {tenant: workshop, environment: production, name: shop-public}
+spec: {owner: team-shop, site: belgrade-dc, protocol: https, exposure: public, classification: public, workload: shop-web}
+---
+apiVersion: stit/v1
+kind: Service
+metadata: {tenant: workshop, environment: production, name: orders-db}
+spec:
+  owner: team-orders
+  site: belgrade-dc
+  protocol: postgres
+  destination: 10.0.4.12:5432
+  exposure: private
+  classification: restricted
+  critical: true
+---
+apiVersion: stit/v1
+kind: Service
+metadata: {tenant: workshop, environment: production, name: admin-ssh}
+spec: {owner: team-platform, site: belgrade-dc, protocol: ssh, destination: "10.0.4.20:22", exposure: private, classification: confidential}
+---
+apiVersion: stit/v1
+kind: AccessPolicy
+metadata: {tenant: workshop, environment: production, name: everyone-in-ops}
+spec:
+  service: admin-ssh
+  principals: ["group:ops", "group:contractors", "group:developers"]
+  maxSessionSeconds: 43200
+  onDependencyFailure: deny
+---
+apiVersion: stit/v1
+kind: EgressPolicy
+metadata: {tenant: workshop, environment: production, name: shop-web-egress}
+spec:
+  workload: shop-web
+  allow:
+    - {service: orders-db}
+    - {host: api.sendgrid.com, ports: [443]}
+    - {host: "*.amazonaws.com", ports: [443]}

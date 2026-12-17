@@ -1,0 +1,65 @@
+apiVersion: stit/v1
+kind: RoutePolicy
+metadata: {tenant: workshop, environment: production, name: shop-public-routes}
+spec:
+  workload: shop-web
+  hosts: [shop.workshop.example]
+  limits:
+    maxHeaderBytes: 16384
+    maxBodyBytes: 1048576
+    maxDecompressedBytes: 4194304
+    headerTimeoutMillis: 5000
+    maxResponseBytes: 8388608
+  budgets: {clientPerMinute: 600, servicePerMinute: 60000}
+  routes:
+    - {id: home, methods: [GET, HEAD], path: /, auth: anonymous}
+    - {id: product-list, methods: [GET, HEAD], path: /products, auth: anonymous}
+    - {id: product, methods: [GET, HEAD], path: "/products/{sku}", match: template, auth: anonymous}
+    - {id: search, methods: [GET], path: /search, auth: anonymous, cost: 10}
+    - {id: assets, methods: [GET, HEAD], path: /static, match: prefix, auth: anonymous, static: true}
+    - id: cart-add
+      methods: [POST]
+      path: /cart/items
+      auth: authenticated
+      contentTypes: [application/json]
+      maxBodyBytes: 2048
+      request:
+        type: object
+        required: [sku, qty]
+        properties:
+          sku: {type: string, maxLength: 32, pattern: "^[A-Z0-9-]+$"}
+          qty: {type: integer, minimum: 1, maximum: 10}
+    - {id: order-read, methods: [GET], path: "/orders/{id}", match: template, auth: authenticated, principal: authenticated-customer, sensitive: true}
+    - id: checkout
+      methods: [POST]
+      path: /checkout
+      auth: authenticated
+      principal: authenticated-customer
+      sensitive: true
+      cost: 20
+      contentTypes: [application/json]
+      maxBodyBytes: 4096
+      request:
+        type: object
+        required: [cart_id, payment_method]
+        properties:
+          cart_id: {type: string, maxLength: 64, pattern: "^[a-z0-9-]+$"}
+          payment_method: {type: string, enum: [card, invoice]}
+    - {id: license-issue, methods: [POST], path: "/purchases/{id}/license", match: template, auth: authenticated, principal: authenticated-customer, sensitive: true, cost: 20, contentTypes: [application/json], maxBodyBytes: 256, request: {type: object, properties: {}}}
+    - id: payment-webhook
+      methods: [POST]
+      path: /webhooks/payment
+      auth: anonymous
+      maxBodyBytes: 65536
+      contentTypes: [application/json]
+      webhook: {signatureHeader: X-Payment-Signature, secretRef: "secret:payment-webhook", toleranceSeconds: 300}
+    - id: avatar-upload
+      methods: [POST]
+      path: /account/avatar
+      auth: authenticated
+      upload: {maxBytes: 2097152, contentTypes: [image/png, image/jpeg], maxArchiveRatio: 20}
+    - id: notifications
+      methods: [GET]
+      path: /ws/notifications
+      auth: authenticated
+      websocket: {maxSeconds: 3600, maxMessages: 10000, maxMessageBytes: 4096}

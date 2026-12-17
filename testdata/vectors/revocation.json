@@ -1,0 +1,19 @@
+{
+  "environment": "production",
+  "epoch": 4,
+  "forged": "{\"payloadType\":\"application/vnd.stit.revocations.v1+json\",\"payload\":\"eyJ0ZW5hbnQiOiJ3b3Jrc2hvcCIsImVudmlyb25tZW50IjoicHJvZHVjdGlvbiIsImlzc3VlZEF0IjoxNzk3NDY1NjAwLCJzZXQiOnsiZXBvY2giOjQsImdyYW50cyI6WyJncmFudC0wMDAxIl0sInNlc3Npb25zIjpbInNlc3MtMSJdfX0\",\"signatures\":[{\"keyid\":\"revocation-2026-12\",\"sig\":\"BLXZqEV2xbKJUkPceIwVXvBL2rXn8xza9-OvjRx_AN3k526R7knyZfr52I9ZQ88oWp6T-sXkzAtsdZY-rE5cCw\"}]}",
+  "grants": [
+    "grant-0001"
+  ],
+  "notice": "{\"payloadType\":\"application/vnd.stit.revocations.v1+json\",\"payload\":\"eyJ0ZW5hbnQiOiJ3b3Jrc2hvcCIsImVudmlyb25tZW50IjoicHJvZHVjdGlvbiIsImlzc3VlZEF0IjoxNzk3NDY1NjAwLCJzZXQiOnsiZXBvY2giOjQsImdyYW50cyI6WyJncmFudC0wMDAxIl0sInNlc3Npb25zIjpbInNlc3MtMSJdfX0\",\"signatures\":[{\"keyid\":\"revocation-2026-12\",\"sig\":\"ogRSamZD1EtKvVCsyLokh3ZilvEkSSSe-LqDNfAfq4fDLB5h_PkKn7r4h0SaxKTdldA-Z4vF7yt5W_oDtYqWAQ\"}]}",
+  "sessions": [
+    "sess-1"
+  ],
+  "tenant": "workshop",
+  "trustRoot": {
+    "keys": {
+      "revocation-2026-12": "URw0oaLLUh3xa7JGuN6OeZfOI1x-drIqPXUDokgZ3Yo"
+    },
+    "threshold": 1
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "agentVersion": "0.4.2",
+  "current": {
+    "revision": 41,
+    "hash": "",
+    "revocationEpoch": 3
+  },
+  "envelope": "{\"payloadType\":\"application/vnd.stit.bundle.v1+json\",\"payload\":\"eyJzY2hlbWFWZXJzaW9uIjoxLCJ0ZW5hbnQiOiJ3b3Jrc2hvcCIsImVudmlyb25tZW50IjoicHJvZHVjdGlvbiIsInJldmlzaW9uIjo0MiwidGFyZ2V0Ijoic2l0ZTpiZWxncmFkZS1kYyIsIm1pbkFnZW50VmVyc2lvbiI6IjAuNC4wIiwiY3JlYXRlZEF0IjoxNzk3NDY1NjAwLCJub3RCZWZvcmUiOjE3OTc0NjU2MDAsIm5vdEFmdGVyIjoxNzk3NDY2NTAwLCJjb250ZW50SGFzaCI6InNoYTI1NjpjOGM0YWRmZTE5NDkwYWZkMGY4MjZkOWFmMDdiNzU0ZTVkYTE5MTdiOGE2ZDIzMzU1MzM4NzI4MzI2YzI2YzdlIiwiY29udGVudCI6eyJzZXJ2aWNlcyI6W3sibmFtZSI6ImRiLWFkbWluIiwiZGVzdGluYXRpb24iOiIxMC4wLjQuMTI6NTQzMiJ9XX0sInJldm9jYXRpb25zIjp7ImVwb2NoIjozLCJzZXNzaW9ucyI6WyJzZXNzLTkiXX19\",\"signatures\":[{\"keyid\":\"policy-signer-a\",\"sig\":\"WlJAh-xvwA14m7pNTUZHzsd9NpdjjuTVuhXef51QINjCDcjO9RLVEYp17nnIKVkdpU5HHkx8jYw1Q2J23DvnBw\"},{\"keyid\":\"policy-signer-b\",\"sig\":\"MmDkxWTZyM76q6fUo55lZd-Mwzt33Dexkja8zavKWB4BAV9udlJfbrhWzl0j1_h05wDr4qLWWC1OufyBQsiYAg\"}]}",
+  "environment": "production",
+  "hash": "sha256:c4537e782a0fb82cad5f79bd92dafc7c73297b14bd19155f12c5c38981c07a40",
+  "negative": [
+    {
+      "name": "below threshold",
+      "envelope": "{\"payloadType\":\"application/vnd.stit.bundle.v1+json\",\"payload\":\"eyJzY2hlbWFWZXJzaW9uIjoxLCJ0ZW5hbnQiOiJ3b3Jrc2hvcCIsImVudmlyb25tZW50IjoicHJvZHVjdGlvbiIsInJldmlzaW9uIjo0MiwidGFyZ2V0Ijoic2l0ZTpiZWxncmFkZS1kYyIsIm1pbkFnZW50VmVyc2lvbiI6IjAuNC4wIiwiY3JlYXRlZEF0IjoxNzk3NDY1NjAwLCJub3RCZWZvcmUiOjE3OTc0NjU2MDAsIm5vdEFmdGVyIjoxNzk3NDY2NTAwLCJjb250ZW50SGFzaCI6InNoYTI1NjpjOGM0YWRmZTE5NDkwYWZkMGY4MjZkOWFmMDdiNzU0ZTVkYTE5MTdiOGE2ZDIzMzU1MzM4NzI4MzI2YzI2YzdlIiwiY29udGVudCI6eyJzZXJ2aWNlcyI6W3sibmFtZSI6ImRiLWFkbWluIiwiZGVzdGluYXRpb24iOiIxMC4wLjQuMTI6NTQzMiJ9XX0sInJldm9jYXRpb25zIjp7ImVwb2NoIjozLCJzZXNzaW9ucyI6WyJzZXNzLTkiXX19\",\"signatures\":[{\"keyid\":\"policy-signer-a\",\"sig\":\"WlJAh-xvwA14m7pNTUZHzsd9NpdjjuTVuhXef51QINjCDcjO9RLVEYp17nnIKVkdpU5HHkx8jYw1Q2J23DvnBw\"}]}",
+      "now": 1797465600,
+      "reason": "bundle_signer_threshold"
+    },
+    {
+      "name": "wrong key for trusted kid",
+      "envelope": "{\"payloadType\":\"application/vnd.stit.bundle.v1+json\",\"payload\":\"eyJzY2hlbWFWZXJzaW9uIjoxLCJ0ZW5hbnQiOiJ3b3Jrc2hvcCIsImVudmlyb25tZW50IjoicHJvZHVjdGlvbiIsInJldmlzaW9uIjo0MiwidGFyZ2V0Ijoic2l0ZTpiZWxncmFkZS1kYyIsIm1pbkFnZW50VmVyc2lvbiI6IjAuNC4wIiwiY3JlYXRlZEF0IjoxNzk3NDY1NjAwLCJub3RCZWZvcmUiOjE3OTc0NjU2MDAsIm5vdEFmdGVyIjoxNzk3NDY2NTAwLCJjb250ZW50SGFzaCI6InNoYTI1NjpjOGM0YWRmZTE5NDkwYWZkMGY4MjZkOWFmMDdiNzU0ZTVkYTE5MTdiOGE2ZDIzMzU1MzM4NzI4MzI2YzI2YzdlIiwiY29udGVudCI6eyJzZXJ2aWNlcyI6W3sibmFtZSI6ImRiLWFkbWluIiwiZGVzdGluYXRpb24iOiIxMC4wLjQuMTI6NTQzMiJ9XX0sInJldm9jYXRpb25zIjp7ImVwb2NoIjozLCJzZXNzaW9ucyI6WyJzZXNzLTkiXX19\",\"signatures\":[{\"keyid\":\"policy-signer-a\",\"sig\":\"WlJAh-xvwA14m7pNTUZHzsd9NpdjjuTVuhXef51QINjCDcjO9RLVEYp17nnIKVkdpU5HHkx8jYw1Q2J23DvnBw\"},{\"keyid\":\"policy-signer-b\",\"sig\":\"qECrk-2a1KEOp9Lp3Q3ujWf_UMjiA8eVxmPsdZxg_huTdVeYESt2H6bE_2zDlquhCyN2-CmzkBo8vZGdoO8IBQ\"}]}",
+      "now": 1797465600,
+      "reason": "bundle_bad_signature"
+    },
+    {
+      "name": "stale revision",
+      "envelope": "{\"payloadType\":\"application/vnd.stit.bundle.v1+json\",\"payload\":\"eyJzY2hlbWFWZXJzaW9uIjoxLCJ0ZW5hbnQiOiJ3b3Jrc2hvcCIsImVudmlyb25tZW50IjoicHJvZHVjdGlvbiIsInJldmlzaW9uIjo0MSwidGFyZ2V0Ijoic2l0ZTpiZWxncmFkZS1kYyIsIm1pbkFnZW50VmVyc2lvbiI6IjAuNC4wIiwiY3JlYXRlZEF0IjoxNzk3NDY1NjAwLCJub3RCZWZvcmUiOjE3OTc0NjU2MDAsIm5vdEFmdGVyIjoxNzk3NDY2NTAwLCJjb250ZW50SGFzaCI6InNoYTI1NjpjOGM0YWRmZTE5NDkwYWZkMGY4MjZkOWFmMDdiNzU0ZTVkYTE5MTdiOGE2ZDIzMzU1MzM4NzI4MzI2YzI2YzdlIiwiY29udGVudCI6eyJzZXJ2aWNlcyI6W3sibmFtZSI6ImRiLWFkbWluIiwiZGVzdGluYXRpb24iOiIxMC4wLjQuMTI6NTQzMiJ9XX0sInJldm9jYXRpb25zIjp7ImVwb2NoIjozLCJzZXNzaW9ucyI6WyJzZXNzLTkiXX19\",\"signatures\":[{\"keyid\":\"policy-signer-a\",\"sig\":\"vSgF3Uls2SUMHWXTmDaZaKdAOwOxneiZKOUGkmqZD2-AdlRZ0gdnypitXE8lsGWDYRhzlcZe71X05Rpi1pe9AA\"},{\"keyid\":\"policy-signer-b\",\"sig\":\"fcn3Q5SmsMGqfVRll4yZ7_TYKuXW5YWNB80G-kUpGHac3uagXqCUiHJD4mvbql-pSXKaQfWV3RRIzzi0I7hXCg\"}]}",
+      "now": 1797465600,
+      "reason": "bundle_stale_revision"
+    },
+    {
+      "name": "expired",
+      "envelope": "{\"payloadType\":\"application/vnd.stit.bundle.v1+json\",\"payload\":\"eyJzY2hlbWFWZXJzaW9uIjoxLCJ0ZW5hbnQiOiJ3b3Jrc2hvcCIsImVudmlyb25tZW50IjoicHJvZHVjdGlvbiIsInJldmlzaW9uIjo0MiwidGFyZ2V0Ijoic2l0ZTpiZWxncmFkZS1kYyIsIm1pbkFnZW50VmVyc2lvbiI6IjAuNC4wIiwiY3JlYXRlZEF0IjoxNzk3NDY1NjAwLCJub3RCZWZvcmUiOjE3OTc0NjU2MDAsIm5vdEFmdGVyIjoxNzk3NDY2NTAwLCJjb250ZW50SGFzaCI6InNoYTI1NjpjOGM0YWRmZTE5NDkwYWZkMGY4MjZkOWFmMDdiNzU0ZTVkYTE5MTdiOGE2ZDIzMzU1MzM4NzI4MzI2YzI2YzdlIiwiY29udGVudCI6eyJzZXJ2aWNlcyI6W3sibmFtZSI6ImRiLWFkbWluIiwiZGVzdGluYXRpb24iOiIxMC4wLjQuMTI6NTQzMiJ9XX0sInJldm9jYXRpb25zIjp7ImVwb2NoIjozLCJzZXNzaW9ucyI6WyJzZXNzLTkiXX19\",\"signatures\":[{\"keyid\":\"policy-signer-a\",\"sig\":\"WlJAh-xvwA14m7pNTUZHzsd9NpdjjuTVuhXef51QINjCDcjO9RLVEYp17nnIKVkdpU5HHkx8jYw1Q2J23DvnBw\"},{\"keyid\":\"policy-signer-b\",\"sig\":\"MmDkxWTZyM76q6fUo55lZd-Mwzt33Dexkja8zavKWB4BAV9udlJfbrhWzl0j1_h05wDr4qLWWC1OufyBQsiYAg\"}]}",
+      "now": 1797466500,
+      "reason": "bundle_expired"
+    },
+    {
+      "name": "revocation regression",
+      "envelope": "{\"payloadType\":\"application/vnd.stit.bundle.v1+json\",\"payload\":\"eyJzY2hlbWFWZXJzaW9uIjoxLCJ0ZW5hbnQiOiJ3b3Jrc2hvcCIsImVudmlyb25tZW50IjoicHJvZHVjdGlvbiIsInJldmlzaW9uIjo0MiwidGFyZ2V0Ijoic2l0ZTpiZWxncmFkZS1kYyIsIm1pbkFnZW50VmVyc2lvbiI6IjAuNC4wIiwiY3JlYXRlZEF0IjoxNzk3NDY1NjAwLCJub3RCZWZvcmUiOjE3OTc0NjU2MDAsIm5vdEFmdGVyIjoxNzk3NDY2NTAwLCJjb250ZW50SGFzaCI6InNoYTI1NjpjOGM0YWRmZTE5NDkwYWZkMGY4MjZkOWFmMDdiNzU0ZTVkYTE5MTdiOGE2ZDIzMzU1MzM4NzI4MzI2YzI2YzdlIiwiY29udGVudCI6eyJzZXJ2aWNlcyI6W3sibmFtZSI6ImRiLWFkbWluIiwiZGVzdGluYXRpb24iOiIxMC4wLjQuMTI6NTQzMiJ9XX0sInJldm9jYXRpb25zIjp7ImVwb2NoIjoyfX0\",\"signatures\":[{\"keyid\":\"policy-signer-a\",\"sig\":\"CQuic0HAbcwKKQ2PiyaGAOGdaA7oUQB59njZd-RNVo3RYB3srsx5o8spBaD4l4GmL1elW2CeJU-orcGy_HdiBA\"},{\"keyid\":\"policy-signer-b\",\"sig\":\"EGxINQ7RLmKTdyVh5NyoTDGC40BP-QzYw_Dnlzdf6V96P7KpaHDfSnK-TE8xm-E6iVgpmj-zGuQAdp73fGZPBQ\"}]}",
+      "now": 1797465600,
+      "reason": "bundle_revocation_regression"
+    }
+  ],
+  "now": 1797465600,
+  "revision": 42,
+  "targets": [
+    "all",
+    "site:belgrade-dc"
+  ],
+  "tenant": "workshop",
+  "trustRoot": {
+    "keys": {
+      "policy-signer-a": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+      "policy-signer-b": "C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0"
+    },
+    "threshold": 2
+  }
+}

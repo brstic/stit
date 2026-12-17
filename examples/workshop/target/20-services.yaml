@@ -1,0 +1,58 @@
+apiVersion: stit/v1
+kind: Service
+metadata: {tenant: workshop, environment: production, name: shop-public}
+spec:
+  owner: team-shop
+  site: belgrade-dc
+  protocol: https
+  exposure: public
+  classification: public
+  workload: shop-web
+---
+apiVersion: stit/v1
+kind: Service
+metadata: {tenant: workshop, environment: production, name: orders-db}
+spec:
+  owner: team-orders
+  site: belgrade-dc
+  protocol: postgres
+  destination: 10.0.4.12:5432
+  exposure: private
+  classification: restricted
+  critical: true
+  limits: {maxFlowsPerSession: 4, idleTimeoutSeconds: 300, connectTimeoutSeconds: 5}
+---
+apiVersion: stit/v1
+kind: Service
+metadata: {tenant: workshop, environment: production, name: admin-ssh}
+spec:
+  owner: team-platform
+  site: belgrade-dc
+  protocol: ssh
+  destination: 10.0.4.20:22
+  exposure: private
+  classification: confidential
+  limits: {maxFlowsPerSession: 2, idleTimeoutSeconds: 900}
+---
+apiVersion: stit/v1
+kind: Service
+metadata: {tenant: workshop, environment: production, name: orders-broker}
+spec:
+  owner: team-orders
+  site: belgrade-dc
+  protocol: https
+  destination: 10.0.5.10:8443
+  exposure: private
+  classification: confidential
+---
+apiVersion: stit/v1
+kind: Service
+metadata: {tenant: workshop, environment: production, name: license-broker}
+spec:
+  owner: team-licensing
+  site: belgrade-dc
+  protocol: https
+  destination: 10.0.5.11:9443
+  exposure: private
+  classification: restricted
+  critical: true

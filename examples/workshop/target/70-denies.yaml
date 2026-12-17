@@ -1,0 +1,14 @@
+apiVersion: stit/v1
+kind: MandatoryDeny
+metadata: {tenant: workshop, environment: production, name: no-bulk-license-operations}
+spec:
+  operations: ["license.revoke_all", "license.export*", "license.sign*"]
+  reason: "bulk licence operations are never available through an application"
+---
+apiVersion: stit/v1
+kind: MandatoryDeny
+metadata: {tenant: workshop, environment: production, name: contractors-never-touch-orders-db}
+spec:
+  principals: ["group:contractors"]
+  services: [orders-db, license-broker]
+  reason: "external contractors have no path to customer or licence data"

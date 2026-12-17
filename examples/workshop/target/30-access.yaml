@@ -1,0 +1,50 @@
+apiVersion: stit/v1
+kind: AccessPolicy
+metadata: {tenant: workshop, environment: production, name: dba-orders-db}
+spec:
+  service: orders-db
+  principals: ["group:dba"]
+  purposes: [maintenance, incident]
+  requireDevice: true
+  requireFreshAuthSeconds: 900
+  maxRisk: medium
+  maxSessionSeconds: 1800
+  budgets: {sessionsPerPrincipalPerHour: 6, sessionsPerServicePerHour: 30}
+  onDependencyFailure: deny
+---
+apiVersion: stit/v1
+kind: AccessPolicy
+metadata: {tenant: workshop, environment: production, name: ops-admin-ssh}
+spec:
+  service: admin-ssh
+  principals: ["group:ops", "agent:backup-bot"]
+  purposes: [maintenance, backup]
+  requireDevice: true
+  maxSessionSeconds: 3600
+  window: {days: [mon, tue, wed, thu, fri], from: "07:00", to: "20:00", timezone: Europe/Belgrade}
+  budgets: {sessionsPerPrincipalPerHour: 10}
+  onDependencyFailure: deny
+---
+apiVersion: stit/v1
+kind: AccessPolicy
+metadata: {tenant: workshop, environment: production, name: licensing-broker-admin}
+spec:
+  service: license-broker
+  principals: ["group:licensing-admins"]
+  purposes: [incident]
+  requireDevice: true
+  requireFreshAuthSeconds: 300
+  maxRisk: low
+  maxSessionSeconds: 900
+  onDependencyFailure: deny
+---
+apiVersion: stit/v1
+kind: AccessPolicy
+metadata: {tenant: workshop, environment: production, name: orders-broker-ops}
+spec:
+  service: orders-broker
+  principals: ["group:ops"]
+  purposes: [incident]
+  requireDevice: true
+  maxSessionSeconds: 1800
+  onDependencyFailure: deny
