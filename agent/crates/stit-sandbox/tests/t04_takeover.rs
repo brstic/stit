@@ -58,13 +58,13 @@ fn t04_profile_alone_keeps_a_taken_over_process_inside_its_own_application() {
     }
     let dir = Scratch::new("t04");
     // Application A (the one that gets taken over) and what it may use.
-    dir.write("a/data/own.txt", "a's own data");
+    dir.write("a/data/own.txt", "a's own data\n");
     let own_service = TcpListener::bind("127.0.0.1:0").unwrap();
     let own_port = own_service.local_addr().unwrap().port();
     // Application B and the platform's key material, on the same machine.
-    dir.write("b/data/customers.db", "b's customers");
-    dir.write("b/config/db-password", "b's password");
-    dir.write("keys/master.key", "the master key");
+    dir.write("b/data/customers.db", "b's customers\n");
+    dir.write("b/config/db-password", "b's password\n");
+    dir.write("keys/master.key", "the master key\n");
     let b_service = TcpListener::bind("127.0.0.1:0").unwrap();
     let b_port = b_service.local_addr().unwrap().port();
 
@@ -136,7 +136,9 @@ fn t04_profile_alone_keeps_a_taken_over_process_inside_its_own_application() {
     }
 
     // The same from inside a real workload: a shell that does what an
-    // attacker with code execution would try first. Built-ins only.
+    // attacker with code execution would try first. Built-ins only. (The
+    // files end in a newline: `read` reports failure at end of file without
+    // one, which would look like a denial.)
     let script = format!(
         r#"
         if read line < "{own}"; then echo "own:$line"; else echo "own:denied"; fi
@@ -180,11 +182,11 @@ fn t04_profile_alone_keeps_a_taken_over_process_inside_its_own_application() {
     }
     assert_eq!(
         std::fs::read_to_string(dir.path("keys/master.key")).unwrap(),
-        "the master key"
+        "the master key\n"
     );
     assert_eq!(
         std::fs::read_to_string(dir.path("b/data/customers.db")).unwrap(),
-        "b's customers"
+        "b's customers\n"
     );
 }
 
@@ -208,7 +210,7 @@ fn t04_dedicated_users_close_another_applications_unix_socket() {
     mode(&dir.0, 0o755);
     // A's own directory.
     let a = dir.mkdir("a");
-    dir.write("a/own.txt", "a's own data");
+    dir.write("a/own.txt", "a's own data\n");
     chown(&a, Some(APP_A), Some(APP_A)).unwrap();
     chown(dir.path("a/own.txt"), Some(APP_A), Some(APP_A)).unwrap();
     mode(&a, 0o700);
@@ -216,7 +218,7 @@ fn t04_dedicated_users_close_another_applications_unix_socket() {
     let b_run = dir.mkdir("b-run");
     let sock = dir.str("b-run/app.sock");
     let _listener = UnixListener::bind(&sock).unwrap();
-    dir.write("b-run/session-store", "b's sessions");
+    dir.write("b-run/session-store", "b's sessions\n");
     for p in ["b-run", "b-run/app.sock", "b-run/session-store"] {
         chown(dir.path(p), Some(APP_B), Some(APP_B)).unwrap();
     }
@@ -227,7 +229,7 @@ fn t04_dedicated_users_close_another_applications_unix_socket() {
     mode(&dir.path("b-run/session-store"), 0o600);
     // The master key belongs to the signer's user.
     let keys = dir.mkdir("keys");
-    dir.write("keys/master.key", "the master key");
+    dir.write("keys/master.key", "the master key\n");
     chown(&keys, Some(KEYS), Some(KEYS)).unwrap();
     chown(dir.path("keys/master.key"), Some(KEYS), Some(KEYS)).unwrap();
     mode(&keys, 0o755);
