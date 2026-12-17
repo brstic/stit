@@ -113,8 +113,15 @@ fn hello(ctx: &Ctx) -> serde_json::Value {
     out
 }
 
+/// The protocol of a service is a label for people and for reports; the
+/// connector carries bytes and understands none of them. The set of labels is
+/// closed and every member runs over TCP. An unknown label is refused rather
+/// than guessed at, so a future datagram protocol cannot be tunnelled by
+/// accident.
+const TCP_PROTOCOLS: [&str; 8] = ["", "tcp", "http", "https", "ssh", "postgres", "mysql", "redis"];
+
 fn is_tcp(s: &stit_core::bundle::Service) -> bool {
-    (s.protocol.is_empty() || s.protocol == "tcp") && !s.destination.is_empty()
+    TCP_PROTOCOLS.contains(&s.protocol.as_str()) && !s.destination.is_empty()
 }
 
 /// `POST /stit/v1/revocations`: `204` when merged, `400` + reason otherwise.

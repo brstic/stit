@@ -36,6 +36,9 @@ type Harness struct {
 	API      http.Handler
 	Instance http.Handler
 
+	// Real makes the harness follow the wall clock instead of its own.
+	Real bool
+
 	mu  sync.Mutex
 	now time.Time
 }
@@ -130,6 +133,9 @@ func (a *clockedAuth) Verify(ctx context.Context, raw string) (*authn.Principal,
 
 // Now is the harness clock.
 func (h *Harness) Now() time.Time {
+	if h.Real {
+		return time.Now()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.now
