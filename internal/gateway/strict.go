@@ -10,11 +10,15 @@ package gateway
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"io"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
-	"time"
 )
 
 // HeadError is a refusal of a raw request head.
@@ -27,7 +31,6 @@ func bad(code string) error { return &HeadError{Code: code} }
 // Reason codes of protocol level refusals.
 const (
 	CodeHeadTooLarge     = "header_too_large"
-	CodeHeadTimeout      = "header_timeout"
 	CodeLineEnding       = "bare_line_ending"
 	CodeRequestLine      = "malformed_request_line"
 	CodeVersion          = "unsupported_http_version"
@@ -41,6 +44,7 @@ const (
 	CodeTransferEncoding = "unsupported_transfer_encoding"
 	CodeOverride         = "method_override"
 	CodeExpect           = "unsupported_expect"
+	CodeBody             = "malformed_body"
 )
 
 var knownMethods = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "OPTIONS": true}
@@ -233,17 +237,50 @@ func CheckHead(head []byte) error {
 	return nil
 }
 
-// Listener wraps a listener (after TLS termination, if any) and refuses every
-// HTTP/1.1 connection whose request head does not pass CheckHead before the
-// HTTP parser sees a byte of it. It also bounds the number of connections and
-// the time and size of the head.
+// Framing describes how the body of a checked head is delimited.
+type framing struct {
+	length  int64
+	chunked bool
+	upgrade bool
+}
+
+func framingOf(head []byte) framing {
+	var f framing
+	for _, l := range strings.Split(string(head), "\r\n")[1:] {
+		name, value, ok := strings.Cut(l, ":")
+		if !ok {
+			continue
+		}
+		value = strings.Trim(value, " \t")
+		switch strings.ToLower(name) {
+		case "content-length":
+			for i := 0; i < len(value); i++ {
+				f.length = f.length*10 + int64(value[i]-'0')
+			}
+		case "transfer-encoding":
+			f.chunked = true
+		case "upgrade":
+			f.upgrade = true
+		}
+	}
+	return f
+}
+
+// Listener wraps a listener (after TLS termination, if any) and makes the
+// gateway the only judge of where a request starts and ends. Every request
+// head on a connection is validated with CheckHead before the HTTP parser
+// sees a byte of it, and bodies are framed here: exact Content-Length or
+// chunks without extensions and without trailers. Bytes that follow a body
+// are a new request head and are checked again, so nothing can ride behind a
+// request that was allowed.
+//
+// A refused head is replaced by a marker request that only this listener can
+// produce; the gateway answers it with the refusal and closes the connection.
+// This keeps responses on a connection in order.
 type Listener struct {
 	net.Listener
 	MaxHeaderBytes int
-	HeaderTimeout  time.Duration
 	MaxConns       int
-	// OnReject is called with the refusal code and the peer address.
-	OnReject func(code, remote string)
 
 	once sync.Once
 	sem  chan struct{}
@@ -253,9 +290,6 @@ func (l *Listener) setup() {
 	l.once.Do(func() {
 		if l.MaxHeaderBytes <= 0 {
 			l.MaxHeaderBytes = 16 << 10
-		}
-		if l.HeaderTimeout <= 0 {
-			l.HeaderTimeout = 5 * time.Second
 		}
 		if l.MaxConns <= 0 {
 			l.MaxConns = 10000
@@ -274,7 +308,9 @@ func (l *Listener) Accept() (net.Conn, error) {
 		}
 		select {
 		case l.sem <- struct{}{}:
-			return &strictConn{Conn: c, l: l}, nil
+			var nonce [12]byte
+			rand.Read(nonce[:])
+			return &strictConn{Conn: c, l: l, nonce: hex.EncodeToString(nonce[:])}, nil
 		default:
 			// Over the limit: refuse before doing any work for this peer.
 			c.Close()
@@ -282,110 +318,218 @@ func (l *Listener) Accept() (net.Conn, error) {
 	}
 }
 
+const (
+	stHead = iota
+	stBody
+	stChunkSize
+	stChunkData
+	stChunkEnd
+	stLast
+	stOpaque
+	stDead
+)
+
 type strictConn struct {
 	net.Conn
-	l       *Listener
-	buf     []byte
-	checked bool
-	failed  error
-	closed  sync.Once
+	l      *Listener
+	nonce  string
+	raw    []byte // received, not yet examined
+	out    []byte // examined, ready for the HTTP parser
+	state  int
+	remain int64
+	err    error
+	closed sync.Once
 }
 
-const h2Preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+const rejectPrefix = "/.stit-rejected/"
 
-var errRefused = errors.New("gateway: request head refused")
+var errFraming = errors.New("gateway: request body framing refused")
 
-func (c *strictConn) refuse(code string) error {
-	if c.l.OnReject != nil {
-		c.l.OnReject(code, c.Conn.RemoteAddr().String())
-	}
-	status := "400 Bad Request"
-	switch code {
-	case CodeHeadTooLarge:
-		status = "431 Request Header Fields Too Large"
-	case CodeHeadTimeout:
-		status = "408 Request Timeout"
-	case CodeMethod:
-		status = "405 Method Not Allowed"
-	case CodeVersion:
-		status = "505 HTTP Version Not Supported"
-	}
-	body := `{"error":{"code":"` + code + `"}}` + "\n"
-	c.Conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	c.Conn.Write([]byte("HTTP/1.1 " + status + "\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + itoa(len(body)) + "\r\n\r\n" + body))
-	c.failed = errRefused
-	return c.failed
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
+// reject swaps whatever the peer sent for a marker request and ends the
+// connection's input.
+func (c *strictConn) reject(code string) {
+	c.out = append(c.out, "GET "+rejectPrefix+c.nonce+"/"+code+" HTTP/1.1\r\nHost: rejected.invalid\r\nConnection: close\r\n\r\n"...)
+	c.raw, c.state, c.err = nil, stDead, io.EOF
 }
 
 func (c *strictConn) Read(p []byte) (int, error) {
-	if c.failed != nil {
-		return 0, c.failed
-	}
-	if !c.checked {
-		if err := c.readHead(); err != nil {
+	for {
+		if len(c.out) > 0 {
+			n := copy(p, c.out)
+			c.out = c.out[n:]
+			return n, nil
+		}
+		if c.state == stDead {
+			return 0, c.err
+		}
+		if c.state == stOpaque {
+			if len(c.raw) > 0 {
+				n := copy(p, c.raw)
+				c.raw = c.raw[n:]
+				return n, nil
+			}
+			return c.Conn.Read(p)
+		}
+		if c.step() {
+			continue
+		}
+		buf := make([]byte, 8192)
+		n, err := c.Conn.Read(buf)
+		c.raw = append(c.raw, buf[:n]...)
+		if err != nil && n == 0 {
 			return 0, err
 		}
 	}
-	if len(c.buf) > 0 {
-		n := copy(p, c.buf)
-		c.buf = c.buf[n:]
-		return n, nil
-	}
-	return c.Conn.Read(p)
 }
 
-func (c *strictConn) readHead() error {
-	c.Conn.SetReadDeadline(time.Now().Add(c.l.HeaderTimeout))
-	tmp := make([]byte, 4096)
-	for {
-		// HTTP/2 has its own framing and its own checks.
-		if len(c.buf) >= len(h2Preface) && string(c.buf[:len(h2Preface)]) == h2Preface {
-			break
-		}
-		if i := bytes.Index(c.buf, []byte("\r\n\r\n")); i >= 0 && !bytes.HasPrefix([]byte(h2Preface), c.buf[:min(len(c.buf), 14)]) {
-			if err := CheckHead(c.buf[:i+4]); err != nil {
-				var he *HeadError
-				errors.As(err, &he)
-				return c.refuse(he.Code)
+// step examines c.raw and reports whether it made progress.
+func (c *strictConn) step() bool {
+	switch c.state {
+	case stHead:
+		i := bytes.Index(c.raw, []byte("\r\n\r\n"))
+		if i < 0 {
+			if len(c.raw) > c.l.MaxHeaderBytes {
+				c.reject(CodeHeadTooLarge)
+				return true
 			}
-			break
-		}
-		if len(c.buf) > c.l.MaxHeaderBytes {
-			return c.refuse(CodeHeadTooLarge)
-		}
-		n, err := c.Conn.Read(tmp)
-		c.buf = append(c.buf, tmp[:n]...)
-		if err != nil {
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				return c.refuse(CodeHeadTimeout)
+			// A bare line feed can never be part of a valid head.
+			if j := bytes.IndexByte(c.raw, '\n'); j >= 0 && (j == 0 || c.raw[j-1] != '\r') {
+				c.reject(CodeLineEnding)
+				return true
 			}
-			if n == 0 {
-				c.failed = err
-				return err
+			return false
+		}
+		if i+4 > c.l.MaxHeaderBytes {
+			c.reject(CodeHeadTooLarge)
+			return true
+		}
+		head := c.raw[:i+4]
+		if err := CheckHead(head); err != nil {
+			var he *HeadError
+			errors.As(err, &he)
+			c.reject(he.Code)
+			return true
+		}
+		f := framingOf(head)
+		if f.upgrade && (f.chunked || f.length > 0) {
+			c.reject(CodeLength)
+			return true
+		}
+		c.out = append(c.out, head...)
+		c.raw = c.raw[i+4:]
+		switch {
+		case f.upgrade:
+			// After an upgrade the bytes belong to another protocol; the
+			// gateway bounds it there. If the upgrade is refused the
+			// connection is closed.
+			c.state = stOpaque
+		case f.chunked:
+			c.state = stChunkSize
+		case f.length > 0:
+			c.state, c.remain = stBody, f.length
+		}
+		return true
+	case stBody, stChunkData:
+		if len(c.raw) == 0 {
+			return false
+		}
+		n := int64(len(c.raw))
+		if n > c.remain {
+			n = c.remain
+		}
+		c.out = append(c.out, c.raw[:n]...)
+		c.raw = c.raw[n:]
+		if c.remain -= n; c.remain == 0 {
+			if c.state == stBody {
+				c.state = stHead
+			} else {
+				c.state = stChunkEnd
 			}
 		}
+		return true
+	case stChunkSize:
+		i := bytes.Index(c.raw, []byte("\r\n"))
+		if i < 0 {
+			if len(c.raw) > 10 {
+				return c.fail()
+			}
+			return false
+		}
+		// One to eight hexadecimal digits and nothing else: no extensions,
+		// no whitespace, no sign.
+		if i < 1 || i > 8 {
+			return c.fail()
+		}
+		var size int64
+		for _, b := range c.raw[:i] {
+			if !isHex(b) {
+				return c.fail()
+			}
+			size = size<<4 | int64(unhex(b))
+		}
+		c.out = append(c.out, c.raw[:i+2]...)
+		c.raw = c.raw[i+2:]
+		if size == 0 {
+			c.state = stLast
+		} else {
+			c.state, c.remain = stChunkData, size
+		}
+		return true
+	case stChunkEnd, stLast:
+		// After chunk data, and after the last chunk, exactly one line end.
+		// Trailers are not accepted.
+		if len(c.raw) < 2 {
+			return false
+		}
+		if c.raw[0] != '\r' || c.raw[1] != '\n' {
+			return c.fail()
+		}
+		c.out = append(c.out, '\r', '\n')
+		c.raw = c.raw[2:]
+		if c.state == stLast {
+			c.state = stHead
+		} else {
+			c.state = stChunkSize
+		}
+		return true
 	}
-	c.Conn.SetReadDeadline(time.Time{})
-	c.checked = true
-	return nil
+	return false
+}
+
+// fail ends the connection's input in the middle of a body; the handler that
+// is reading it sees an error and nothing after it is processed.
+func (c *strictConn) fail() bool {
+	c.raw, c.state, c.err = nil, stDead, errFraming
+	return true
 }
 
 func (c *strictConn) Close() error {
 	c.closed.Do(func() { <-c.l.sem })
 	return c.Conn.Close()
+}
+
+type connKey struct{}
+
+// ConnContext lets the handler recognise marker requests of its own
+// listener; set it as http.Server.ConnContext.
+func ConnContext(ctx context.Context, c net.Conn) context.Context {
+	if sc, ok := c.(*strictConn); ok {
+		return context.WithValue(ctx, connKey{}, sc)
+	}
+	return ctx
+}
+
+// rejection returns the refusal code when r is a marker request produced by
+// the listener of the connection it arrived on.
+func rejection(r *http.Request) (string, bool) {
+	rest, ok := strings.CutPrefix(r.URL.Path, rejectPrefix)
+	if !ok {
+		return "", false
+	}
+	sc, _ := r.Context().Value(connKey{}).(*strictConn)
+	nonce, code, _ := strings.Cut(rest, "/")
+	if sc == nil || nonce != sc.nonce {
+		return "", false
+	}
+	return code, true
 }

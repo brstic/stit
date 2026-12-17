@@ -736,3 +736,21 @@ func SortedReasons(m map[string]int) []string {
 	sort.Strings(out)
 	return out
 }
+
+// PublicStatic returns the route when host, method and path name an
+// anonymous static route. It deliberately ignores the expiry of the policy:
+// the routes marked static are the pre-signed profile that may keep public
+// static content available when nothing else can be decided.
+func (e *Engine) PublicStatic(host, method, path string) (*policy.RoutePolicy, *policy.Route) {
+	for _, p := range e.Set.Routes {
+		for _, h := range p.Spec.Hosts {
+			if h != host {
+				continue
+			}
+			if rt, _, _ := matchRoute(p, method, path); rt != nil && rt.Static && rt.Auth == "anonymous" {
+				return p, rt
+			}
+		}
+	}
+	return nil, nil
+}
