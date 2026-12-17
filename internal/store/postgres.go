@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/brstic/stit/internal/grant"
 	"sort"
 	"strings"
 	"time"
@@ -429,6 +430,9 @@ func (t *pgTx) AppendAudit(e *AuditEvent) error {
 	if err := t.tx.QueryRow(t.ctx, `SELECT seq, hash FROM audit_heads WHERE tenant_id = $1 FOR UPDATE`, t.tenant).Scan(&seq, &prev); err != nil {
 		return err
 	}
+	if e.ID == "" {
+		e.ID = grant.NewID()
+	}
 	e.Tenant, e.Seq, e.PrevHash = t.tenant, seq+1, prev
 	if e.Time.IsZero() {
 		e.Time = t.p.now()
@@ -474,6 +478,12 @@ func (t *pgTx) ListAudit(q AuditQuery) ([]AuditEvent, error) {
 	if q.Source != "" {
 		add("source = $%d", q.Source)
 	}
+	if q.BeforeSeq > 0 {
+		add("seq < $%d", q.BeforeSeq)
+	}
+	if q.ActionPrefix != "" {
+		add("starts_with(action, $%d)", q.ActionPrefix)
+	}
 	if !q.From.IsZero() {
 		add("time >= $%d", q.From)
 	}
@@ -485,8 +495,12 @@ func (t *pgTx) ListAudit(q AuditQuery) ([]AuditEvent, error) {
 		limit = 100000
 	}
 	args = append(args, limit)
+	order := "seq"
+	if q.Descending {
+		order = "seq DESC"
+	}
 	rows, err := t.tx.Query(t.ctx, `SELECT tenant_id, seq, id, time, source, source_seq, actor, action, resource, outcome, reason, trace_id, detail, prev_hash, hash
-		FROM audit_events WHERE `+strings.Join(where, " AND ")+fmt.Sprintf(" ORDER BY seq LIMIT $%d", len(args)), args...)
+		FROM audit_events WHERE `+strings.Join(where, " AND ")+fmt.Sprintf(" ORDER BY %s LIMIT $%d", order, len(args)), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -673,4 +687,13 @@ func (p *Postgres) Sweep(ctx context.Context) error {
 	}
 	_, err := p.pool.Exec(ctx, `DELETE FROM budget_windows WHERE window_start + 2 * window_ns < $1`, now.UnixNano())
 	return err
+}
+
+// IdempotencyAbort implements Store.
+func (p *Postgres) IdempotencyAbort(ctx context.Context, k IdemKey) error {
+	return p.begin(ctx, k.Tenant, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM idempotency_keys WHERE tenant_id = $1 AND subject = $2 AND method = $3 AND key = $4 AND NOT done`,
+			k.Tenant, k.Subject, k.Method, k.Key)
+		return err
+	})
 }

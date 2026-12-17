@@ -10,7 +10,7 @@ import (
 
 func TestParseRoundTrip(t *testing.T) {
 	ids := []ID{
-		Control("stit.example"), Relay("stit.example", "zone-a"), Gateway("stit.example", "edge-1"), Signer("stit.example", "licenses"),
+		Control("stit.example"), Relay("stit.example", "zone-a"), Gateway("stit.example", "workshop", "production", "edge-1"), Signer("stit.example", "licenses"),
 		Connector("stit.example", "workshop", "production", "belgrade-dc", "connector-1"),
 		Agent("stit.example", "workshop", "production", "belgrade-dc", "agent-1"),
 		Workload("stit.example", "workshop", "production", "shop-web"),

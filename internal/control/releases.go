@@ -1,0 +1,685 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/brstic/stit/internal/authn"
+	"github.com/brstic/stit/internal/bundle"
+	"github.com/brstic/stit/internal/compile"
+	"github.com/brstic/stit/internal/decision"
+	"github.com/brstic/stit/internal/dsse"
+	"github.com/brstic/stit/internal/grant"
+	"github.com/brstic/stit/internal/identity"
+	"github.com/brstic/stit/internal/policy"
+	"github.com/brstic/stit/internal/revocation"
+	"github.com/brstic/stit/internal/signer"
+	"github.com/brstic/stit/internal/simulate"
+	"github.com/brstic/stit/internal/store"
+)
+
+// engineFor builds a decision engine for a revision.
+func (s *Server) engineFor(tenant, env string, rev *store.Revision) (*decision.Engine, *compile.Result, error) {
+	res, err := s.engines.get(tenant, env, rev)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &decision.Engine{Set: res.Set, Revision: rev.Number, Ledger: s.Store, Clock: s.now}, res, nil
+}
+
+// emptyEngine is the policy of an environment before its first release:
+// nothing is allowed.
+func (s *Server) emptyEngine(tenant, env string) *decision.Engine {
+	set, _ := policy.Compile(tenant, env, &policy.Draft{})
+	return &decision.Engine{Set: set, Ledger: s.Store, Clock: s.now}
+}
+
+// stable loads the released policy of an environment.
+func (s *Server) stable(tx store.Tx, tenant, env string) (*decision.Engine, *compile.Result, *store.Revision, error) {
+	ro, _, err := loadRollout(tx, env)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if ro.Stable == nil {
+		return nil, nil, nil, nil
+	}
+	rev, err := tx.GetRevisionNumber(env, ro.Stable.Number)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	e, res, err := s.engineFor(tenant, env, rev)
+	return e, res, rev, err
+}
+
+// ---- simulation ------------------------------------------------------------
+
+type simulationBody struct {
+	Environment  string            `json:"environment"`
+	Revision     int64             `json:"revision"`
+	Source       string            `json:"source"`
+	SinceMinutes int               `json:"sinceMinutes"`
+	Limit        int               `json:"limit"`
+	Samples      []simulate.Sample `json:"samples"`
+}
+
+// recordedSamples reads the decisions recorded in the audit trail.
+func recordedSamples(tx store.Tx, from time.Time, limit int) ([]simulate.Sample, error) {
+	evs, err := tx.ListAudit(store.AuditQuery{ActionPrefix: "decision.", From: from, Limit: limit, Descending: true})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]simulate.Sample, 0, len(evs))
+	for _, e := range evs {
+		var d struct {
+			Sample *simulate.Sample `json:"sample"`
+		}
+		if json.Unmarshal(e.Detail, &d) == nil && d.Sample != nil {
+			d.Sample.At = e.Time
+			out = append(out, *d.Sample)
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) simulate(c *reqCtx) (*response, error) {
+	if err := c.need(adminRoles...); err != nil {
+		return nil, err
+	}
+	var b simulationBody
+	if err := c.decode(&b); err != nil {
+		return nil, err
+	}
+	env, err := c.envFrom(b.Environment)
+	if err != nil {
+		return nil, err
+	}
+	if b.Limit <= 0 || b.Limit > 50000 {
+		b.Limit = 5000
+	}
+	if b.SinceMinutes <= 0 {
+		b.SinceMinutes = 7 * 24 * 60
+	}
+	var report *simulate.Report
+	var candidateHash string
+	err = s.tx(c, func(tx store.Tx) error {
+		var cand *decision.Engine
+		if b.Source != "" {
+			res, cerr := compile.Source(c.p.Tenant, env, []byte(b.Source))
+			if cerr != nil {
+				e := fail(http.StatusUnprocessableEntity, "policy_invalid", "the candidate has errors")
+				e.Extra = map[string]any{"issues": issuesOrEmpty(res.Issues)}
+				return e
+			}
+			cand, candidateHash = &decision.Engine{Set: res.Set, Clock: s.now}, res.Hash
+		} else {
+			rev, err := tx.GetRevisionNumber(env, b.Revision)
+			if err != nil {
+				return err
+			}
+			if cand, _, err = s.engineFor(c.p.Tenant, env, rev); err != nil {
+				return err
+			}
+			candidateHash = rev.Hash
+		}
+		cur, _, _, err := s.stable(tx, c.p.Tenant, env)
+		if err != nil {
+			return err
+		}
+		if cur == nil {
+			cur = s.emptyEngine(c.p.Tenant, env)
+		}
+		samples := b.Samples
+		if len(samples) == 0 {
+			if samples, err = recordedSamples(tx, s.now().Add(-time.Duration(b.SinceMinutes)*time.Minute), b.Limit); err != nil {
+				return err
+			}
+		}
+		var m Management
+		if _, err := tx.GetDoc(kindManagement, env, &m); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		report = simulate.Run(cur, cand, samples, m.Invariants)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ok(map[string]any{"environment": env, "candidate": candidateHash, "report": report})
+}
+
+// ---- releases --------------------------------------------------------------
+
+type releaseBody struct {
+	Environment string `json:"environment"`
+	Revision    int64  `json:"revision"`
+	// Hash must match the revision: the operator releases what was reviewed.
+	Hash string `json:"hash"`
+	// ExpectedStable is the revision the operator believes is active
+	// (0: nothing released yet). A mismatch means the picture is stale.
+	ExpectedStable *int64 `json:"expectedStable"`
+	Stages         []int  `json:"stages"`
+	RollbackOf     int64  `json:"rollbackOf"`
+	Note           string `json:"note"`
+}
+
+func (s *Server) createRelease(c *reqCtx) (*response, error) {
+	if err := s.privileged(c, authn.RoleOperator); err != nil {
+		return nil, err
+	}
+	var b releaseBody
+	if err := c.decode(&b); err != nil {
+		return nil, err
+	}
+	env, err := c.envFrom(b.Environment)
+	if err != nil {
+		return nil, err
+	}
+	stages := b.Stages
+	if len(stages) == 0 {
+		stages = s.Config.Stages
+	}
+	for i, p := range stages {
+		if p < 1 || p > 100 || (i > 0 && p <= stages[i-1]) {
+			return nil, fail(http.StatusBadRequest, "invalid_stages", "stages must be increasing percentages ending at 100")
+		}
+	}
+	if stages[len(stages)-1] != 100 {
+		return nil, fail(http.StatusBadRequest, "invalid_stages", "the last stage must be 100")
+	}
+	var rel Release
+	err = s.tx(c, func(tx store.Tx) error {
+		rev, err := tx.GetRevisionNumber(env, b.Revision)
+		if err != nil {
+			return err
+		}
+		resource := "policy/" + env + "/" + strconv.FormatInt(rev.Number, 10)
+		if b.Hash != "" && b.Hash != rev.Hash {
+			return fail(http.StatusConflict, "hash_mismatch", "revision %d does not have that hash", rev.Number)
+		}
+		apps, err := tx.ListApprovals(env, rev.Hash)
+		if err != nil {
+			return err
+		}
+		independent := 0
+		for _, a := range apps {
+			if a.Approver != rev.Author {
+				independent++
+			}
+		}
+		if independent == 0 {
+			return fail(http.StatusConflict, "approval_required", "the revision has no approval from somebody other than its author")
+		}
+		ro, ver, err := loadRollout(tx, env)
+		if err != nil {
+			return err
+		}
+		if ro.Candidate != nil {
+			return fail(http.StatusConflict, "release_in_progress", "release %s is still rolling out", ro.ReleaseID)
+		}
+		current := int64(0)
+		if ro.Stable != nil {
+			current = ro.Stable.Number
+		}
+		if b.ExpectedStable != nil && *b.ExpectedStable != current {
+			e := fail(http.StatusPreconditionFailed, "stale_revision", "the active revision is %d, not %d", current, *b.ExpectedStable)
+			e.Extra = map[string]any{"active": current}
+			return e
+		}
+		if ro.Stable != nil && ro.Stable.Hash == rev.Hash {
+			return fail(http.StatusConflict, "already_active", "this revision is already active")
+		}
+		cand, _, err := s.engineFor(c.p.Tenant, env, rev)
+		if err != nil {
+			return fail(http.StatusUnprocessableEntity, "policy_invalid", "the revision no longer compiles")
+		}
+		// A release that would lock the operators out is stopped here,
+		// before any instance sees it.
+		var m Management
+		if _, err := tx.GetDoc(kindManagement, env, &m); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if broken := simulate.CheckInvariants(cand, m.Invariants); len(broken) > 0 {
+			e := fail(http.StatusUnprocessableEntity, "release_breaks_management", "the revision removes access that is declared necessary to manage the system")
+			e.Extra = map[string]any{"broken": broken}
+			return e
+		}
+		rel = Release{
+			ID: "rel-" + grant.NewID()[:16], Environment: env, Policy: PolicyRef{Number: rev.Number, Hash: rev.Hash}, Previous: ro.Stable,
+			RollbackOf: b.RollbackOf, State: StateRolling, Stages: stages, StageSince: s.now(), Note: b.Note, CreatedBy: c.p.Subject, CreatedAt: s.now(),
+		}
+		ro.Candidate, ro.ReleaseID = &rel.Policy, rel.ID
+		if _, err := tx.PutDoc(kindRollout, env, ro, ver); err != nil {
+			return err
+		}
+		if _, err := tx.PutDoc(kindRelease, envID(env, rel.ID), rel, store.MustCreate); err != nil {
+			return err
+		}
+		return tx.AppendAudit(c.audit("release.start", resource, "ok", "", map[string]any{"release": rel.ID, "hash": rev.Hash, "stages": stages, "rollbackOf": b.RollbackOf, "note": b.Note}))
+	})
+	if err != nil {
+		// A refused release is itself worth a record.
+		var ae *apiError
+		if errors.As(err, &ae) && (ae.Code == "release_breaks_management" || ae.Code == "approval_required") {
+			s.tx(c, func(tx store.Tx) error {
+				return tx.AppendAudit(c.audit("release.refuse", "policy/"+env+"/"+strconv.FormatInt(b.Revision, 10), "deny", ae.Code, ae.Extra))
+			})
+		}
+		return nil, err
+	}
+	s.hub.wake(c.p.Tenant + "/" + env)
+	// With no instances there is nothing to wait for.
+	s.Tick(c.r.Context(), c.p.Tenant, env)
+	return accepted(rel)
+}
+
+type instanceStatus struct {
+	Name     string     `json:"name"`
+	Kind     string     `json:"kind"`
+	Site     string     `json:"site,omitempty"`
+	Targeted bool       `json:"targeted"`
+	Status   string     `json:"status"` // confirmed, pending, rejected, silent, not-targeted
+	Reason   string     `json:"reason,omitempty"`
+	Policy   *PolicyRef `json:"policy,omitempty"`
+	LastSeen time.Time  `json:"lastSeen"`
+}
+
+func (s *Server) releaseView(tx store.Tx, rel *Release) (map[string]any, error) {
+	insts, err := listEnv[Instance](tx, kindInstance, rel.Environment)
+	if err != nil {
+		return nil, err
+	}
+	tg := targeted(insts, rel.Percent())
+	now := s.now()
+	statuses := []instanceStatus{}
+	counts := map[string]int{}
+	for _, i := range insts {
+		st := instanceStatus{Name: i.Name, Kind: i.Kind, Site: i.Site, Targeted: tg[i.Name] || rel.State == StateCompleted, Policy: i.Active, LastSeen: i.LastSeen}
+		switch {
+		case i.Active != nil && i.Active.Hash == rel.Policy.Hash:
+			st.Status = "confirmed"
+		case i.Ack != nil && i.Ack.Status == "rejected" && i.Issued != nil && i.Issued.Policy.Hash == rel.Policy.Hash:
+			st.Status, st.Reason = "rejected", string(i.Ack.Reason)
+		case !st.Targeted:
+			st.Status = "not-targeted"
+		case now.Sub(i.LastSeen) > s.Config.SilenceHalt:
+			st.Status = "silent"
+		default:
+			st.Status = "pending"
+		}
+		counts[st.Status]++
+		statuses = append(statuses, st)
+	}
+	sort.Slice(statuses, func(a, b int) bool { return statuses[a].Name < statuses[b].Name })
+	return map[string]any{"release": rel, "percent": rel.Percent(), "instances": statuses, "counts": counts}, nil
+}
+
+func (s *Server) getRelease(c *reqCtx) (*response, error) {
+	if err := c.need(adminRoles...); err != nil {
+		return nil, err
+	}
+	s.Tick(c.r.Context(), c.p.Tenant, c.env)
+	var out map[string]any
+	err := s.tx(c, func(tx store.Tx) error {
+		var rel Release
+		if _, err := tx.GetDoc(kindRelease, envID(c.env, c.r.PathValue("id")), &rel); err != nil {
+			return err
+		}
+		var err error
+		out, err = s.releaseView(tx, &rel)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ok(out)
+}
+
+func (s *Server) listReleases(c *reqCtx) (*response, error) {
+	if err := c.need(adminRoles...); err != nil {
+		return nil, err
+	}
+	var rels []Release
+	var ro *Rollout
+	err := s.tx(c, func(tx store.Tx) error {
+		var err error
+		if rels, err = listEnv[Release](tx, kindRelease, c.env); err != nil {
+			return err
+		}
+		ro, _, err = loadRollout(tx, c.env)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(rels, func(i, j int) bool { return rels[i].CreatedAt.After(rels[j].CreatedAt) })
+	if rels == nil {
+		rels = []Release{}
+	}
+	return ok(map[string]any{"environment": c.env, "rollout": ro, "releases": rels})
+}
+
+func (s *Server) haltRelease(c *reqCtx) (*response, error) {
+	if err := s.privileged(c, authn.RoleOperator); err != nil {
+		return nil, err
+	}
+	var b struct {
+		Reason string `json:"reason"`
+	}
+	if err := c.decode(&b); err != nil {
+		return nil, err
+	}
+	var rel Release
+	err := s.tx(c, func(tx store.Tx) error {
+		ver, err := tx.GetDoc(kindRelease, envID(c.env, c.r.PathValue("id")), &rel)
+		if err != nil {
+			return err
+		}
+		if rel.State != StateRolling {
+			return fail(http.StatusConflict, "release_not_rolling", "the release is %s", rel.State)
+		}
+		if err := s.halt(tx, &rel, ver, "halted by operator: "+b.Reason); err != nil {
+			return err
+		}
+		return tx.AppendAudit(c.audit("release.halt", "release/"+rel.ID, "ok", b.Reason, nil))
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.hub.wake(c.p.Tenant + "/" + c.env)
+	return ok(rel)
+}
+
+// halt stops a rollout. Instances that received the candidate get the
+// previous policy back as a new signed revision.
+func (s *Server) halt(tx store.Tx, rel *Release, ver int64, reason string) error {
+	now := s.now()
+	rel.State, rel.Reason, rel.FinishedAt = StateHalted, reason, &now
+	if _, err := tx.PutDoc(kindRelease, envID(rel.Environment, rel.ID), rel, ver); err != nil {
+		return err
+	}
+	ro, rver, err := loadRollout(tx, rel.Environment)
+	if err != nil {
+		return err
+	}
+	ro.Candidate, ro.ReleaseID = nil, ""
+	_, err = tx.PutDoc(kindRollout, rel.Environment, ro, rver)
+	return err
+}
+
+// Tick advances or halts the rollout of an environment. It is called on
+// every instance sync and periodically.
+func (s *Server) Tick(ctx context.Context, tenant, env string) {
+	// One call may complete several steps (for example every stage of a
+	// release in an environment without instances).
+	for i := 0; i < 8 && s.tick(ctx, tenant, env); i++ {
+	}
+}
+
+func (s *Server) tick(ctx context.Context, tenant, env string) bool {
+	changed := false
+	err := s.Store.Tx(ctx, tenant, func(tx store.Tx) error {
+		changed = false
+		ro, rver, err := loadRollout(tx, env)
+		if err != nil || ro.Candidate == nil {
+			return err
+		}
+		var rel Release
+		ver, err := tx.GetDoc(kindRelease, envID(env, ro.ReleaseID), &rel)
+		if err != nil {
+			return err
+		}
+		insts, err := listEnv[Instance](tx, kindInstance, env)
+		if err != nil {
+			return err
+		}
+		now := s.now()
+		tg := targeted(insts, rel.Percent())
+		confirmed := 0
+		for _, i := range insts {
+			gotCandidate := i.Issued != nil && i.Issued.Policy.Hash == rel.Policy.Hash
+			if gotCandidate && i.Ack != nil && i.Ack.Status == "rejected" && i.Ack.Revision == i.Issued.Revision {
+				changed = true
+				if err := s.halt(tx, &rel, ver, "instance "+i.Name+" rejected the bundle: "+string(i.Ack.Reason)); err != nil {
+					return err
+				}
+				return tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: "rollout", Action: "release.halt", Resource: "release/" + rel.ID, Outcome: "ok", Reason: "bundle_rejected", Detail: mustJSON(map[string]any{"instance": i.Name, "reason": i.Ack.Reason})})
+			}
+			// An instance that was handed the candidate and then went quiet
+			// is the signature of a policy that cut off its own management.
+			if gotCandidate && now.Sub(i.Issued.At) > s.Config.SilenceHalt && now.Sub(i.LastSeen) > s.Config.SilenceHalt {
+				changed = true
+				if err := s.halt(tx, &rel, ver, "instance "+i.Name+" stopped reporting after receiving the candidate"); err != nil {
+					return err
+				}
+				return tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: "rollout", Action: "release.halt", Resource: "release/" + rel.ID, Outcome: "ok", Reason: "instance_silent", Detail: mustJSON(map[string]any{"instance": i.Name})})
+			}
+			if tg[i.Name] && i.Active != nil && i.Active.Hash == rel.Policy.Hash {
+				confirmed++
+			}
+		}
+		if confirmed < len(tg) || now.Sub(rel.StageSince) < s.Config.Soak {
+			return nil
+		}
+		changed = true
+		if rel.Stage+1 < len(rel.Stages) {
+			rel.Stage++
+			rel.StageSince = now
+			if _, err := tx.PutDoc(kindRelease, envID(env, rel.ID), rel, ver); err != nil {
+				return err
+			}
+			return tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: "rollout", Action: "release.advance", Resource: "release/" + rel.ID, Outcome: "ok", Detail: mustJSON(map[string]any{"percent": rel.Percent(), "confirmed": confirmed})})
+		}
+		rel.State, rel.FinishedAt = StateCompleted, &now
+		if _, err := tx.PutDoc(kindRelease, envID(env, rel.ID), rel, ver); err != nil {
+			return err
+		}
+		ro.Stable, ro.Candidate, ro.ReleaseID = &rel.Policy, nil, ""
+		if _, err := tx.PutDoc(kindRollout, env, ro, rver); err != nil {
+			return err
+		}
+		return tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: "rollout", Action: "release.complete", Resource: "release/" + rel.ID, Outcome: "ok", Detail: mustJSON(map[string]any{"policy": rel.Policy, "confirmed": confirmed})})
+	})
+	if err != nil && !errors.Is(err, store.ErrConflict) {
+		s.Log.Error("rollout tick failed", "tenant", tenant, "environment", env, "error", err)
+	}
+	if changed && err == nil {
+		s.hub.wake(tenant + "/" + env)
+		return true
+	}
+	return false
+}
+
+func mustJSON(v any) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+// ---- bundles ---------------------------------------------------------------
+
+func targetOf(kind, site string) string {
+	if kind == identity.RoleConnector || kind == identity.RoleAgent {
+		return compile.SiteTarget(site)
+	}
+	return compile.TargetEdge
+}
+
+// desired returns the policy an instance should run right now.
+func desired(ro *Rollout, rel *Release, insts []Instance, name string) *PolicyRef {
+	if ro.Candidate != nil && rel != nil && targeted(insts, rel.Percent())[name] {
+		return ro.Candidate
+	}
+	return ro.Stable
+}
+
+// bundleFor returns the bundle an instance should receive now, or nil when it
+// already runs the right one. A new bundle is minted when the policy for the
+// instance changed or the one it holds is past half of its lifetime.
+func (s *Server) bundleFor(ctx context.Context, tenant, env, name string) (*dsse.Envelope, error) {
+	s.mintMu.Lock()
+	defer s.mintMu.Unlock()
+
+	var (
+		inst      Instance
+		want      *PolicyRef
+		rev       *store.Revision
+		resend    json.RawMessage
+		seq       int64
+		rset      revocation.Set
+		approvals []signer.Approval
+		rollback  int64
+	)
+	now := s.now()
+	target := ""
+	err := s.Store.Tx(ctx, tenant, func(tx store.Tx) error {
+		resend, want = nil, nil
+		if _, err := tx.GetDoc(kindInstance, envID(env, name), &inst); err != nil {
+			return err
+		}
+		target = targetOf(inst.Kind, inst.Site)
+		ro, _, err := loadRollout(tx, env)
+		if err != nil {
+			return err
+		}
+		var rel *Release
+		if ro.Candidate != nil {
+			rel = &Release{}
+			if _, err := tx.GetDoc(kindRelease, envID(env, ro.ReleaseID), rel); err != nil {
+				return err
+			}
+			rollback = rel.RollbackOf
+		}
+		insts, err := listEnv[Instance](tx, kindInstance, env)
+		if err != nil {
+			return err
+		}
+		want = desired(ro, rel, insts, name)
+		if want == nil {
+			return nil
+		}
+		cur, err := tx.Revocations(env)
+		if err != nil {
+			return err
+		}
+		epochNow := cur.Epoch
+		is := inst.Issued
+		fresh := is != nil && is.Policy.Hash == want.Hash && is.NotAfter.Sub(now) > s.Config.BundleTTL/2
+		if fresh && inst.Revision == is.Revision {
+			want = nil // the instance confirmed the bundle it should have
+			return nil
+		}
+		if fresh && inst.Revision < is.Revision && is.Epoch == epochNow && !(inst.Ack != nil && inst.Ack.Status == "rejected" && inst.Ack.Revision == is.Revision) {
+			// Issued but not yet active (the answer may have been lost):
+			// send the same bundle again instead of burning revisions.
+			var sb storedBundle
+			if _, err := tx.GetDoc(kindBundle, envID(env, name), &sb); err == nil && sb.Issued.Revision == is.Revision {
+				resend = sb.Envelope
+				return nil
+			}
+		}
+		if inst.Ack != nil && inst.Ack.Status == "rejected" && is != nil && inst.Ack.Revision == is.Revision && is.Policy.Hash == want.Hash && now.Sub(is.At) < 10*time.Second {
+			want = nil // do not hammer an instance that just refused this policy
+			return nil
+		}
+		if rev, err = tx.GetRevisionNumber(env, want.Number); err != nil {
+			return err
+		}
+		apps, err := tx.ListApprovals(env, rev.Hash)
+		if err != nil {
+			return err
+		}
+		approvals = approvals[:0]
+		for _, a := range apps {
+			var sig approvalSig
+			tx.GetDoc(kindApproval, envID(env, strings.TrimPrefix(rev.Hash, "sha256:")+"/"+a.Approver), &sig)
+			approvals = append(approvals, signer.Approval{Approver: a.Approver, Signature: sig.Signature})
+		}
+		if rset, err = tx.Revocations(env); err != nil {
+			return err
+		}
+		// The revision counter is per target and never goes back.
+		var ctr struct {
+			N int64 `json:"n"`
+		}
+		ver, err := tx.GetDoc(kindCounter, envID(env, "bundle/"+target), &ctr)
+		if errors.Is(err, store.ErrNotFound) {
+			ver = store.MustCreate
+		} else if err != nil {
+			return err
+		}
+		ctr.N++
+		if ctr.N <= inst.Revision {
+			ctr.N = inst.Revision + 1
+		}
+		seq = ctr.N
+		_, err = tx.PutDoc(kindCounter, envID(env, "bundle/"+target), ctr, ver)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if resend != nil {
+		return dsse.Parse(resend)
+	}
+	if want == nil {
+		return nil, nil
+	}
+
+	res, err := s.engines.get(tenant, env, rev)
+	if err != nil {
+		return nil, err
+	}
+	content, err := json.Marshal(res.For(target, *want))
+	if err != nil {
+		return nil, err
+	}
+	m := bundle.Manifest{
+		Tenant: tenant, Environment: env, Revision: seq, Target: target, MinAgentVersion: s.Config.MinAgentVersion,
+		CreatedAt: now.Unix(), NotBefore: now.Add(-30 * time.Second).Unix(), NotAfter: now.Add(s.Config.BundleTTL).Unix(),
+		Content: content, RollbackOf: rollback, Revocations: rset,
+	}
+	env0, err := bundle.Seal(m)
+	if err != nil {
+		return nil, err
+	}
+	if err := env0.Sign(s.Keys.Bundle.ID, s.Keys.Bundle.Private); err != nil {
+		return nil, err
+	}
+	signed := env0
+	if s.Cosigner != nil {
+		// The independent signer re-derives the content from the approved
+		// source. If it refuses, nothing is distributed.
+		signed, err = s.Cosigner.Cosign(ctx, signer.Request{Envelope: env0.Marshal(), Source: rev.Source, Author: rev.Author, Approvals: approvals})
+		if err != nil {
+			s.Store.Tx(ctx, tenant, func(tx store.Tx) error {
+				return tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: "signer", Action: "bundle.refuse", Resource: "instance/" + name, Outcome: "deny", Reason: signer.CodeOf(err), Detail: mustJSON(map[string]any{"policy": want, "revision": seq, "target": target})})
+			})
+			return nil, err
+		}
+	}
+	issued := Issued{Revision: seq, Hash: signed.Hash(), Policy: *want, Target: target, At: now, NotAfter: time.Unix(m.NotAfter, 0), Epoch: rset.Epoch}
+	err = s.Store.Tx(ctx, tenant, func(tx store.Tx) error {
+		var cur Instance
+		ver, err := tx.GetDoc(kindInstance, envID(env, name), &cur)
+		if err != nil {
+			return err
+		}
+		cur.Issued = &issued
+		if _, err := tx.PutDoc(kindInstance, envID(env, name), cur, ver); err != nil {
+			return err
+		}
+		if _, err := tx.PutDoc(kindBundle, envID(env, name), storedBundle{Issued: issued, Envelope: signed.Marshal()}, store.AnyVersion); err != nil {
+			return err
+		}
+		return tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: "rollout", Action: "bundle.issue", Resource: "instance/" + name, Outcome: "ok", Detail: mustJSON(issued)})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return signed, nil
+}

@@ -51,21 +51,23 @@ func (i ID) String() string {
 	switch i.Role {
 	case RoleControl:
 		return base + "/control"
-	case RoleRelay, RoleGateway, RoleSigner:
+	case RoleRelay, RoleSigner:
 		return base + "/" + i.Role + "/" + i.Name
 	case RoleConnector, RoleAgent:
 		return fmt.Sprintf("%s/tenant/%s/env/%s/site/%s/%s/%s", base, i.Tenant, i.Environment, i.Site, i.Role, i.Name)
-	case RoleWorkload, RoleBroker:
+	case RoleWorkload, RoleBroker, RoleGateway:
 		return fmt.Sprintf("%s/tenant/%s/env/%s/%s/%s", base, i.Tenant, i.Environment, i.Role, i.Name)
 	}
 	return base + "/invalid"
 }
 
 // Control, Relay and friends build identities.
-func Control(td string) ID       { return ID{TrustDomain: td, Role: RoleControl} }
-func Relay(td, zone string) ID   { return ID{TrustDomain: td, Role: RoleRelay, Name: zone} }
-func Gateway(td, name string) ID { return ID{TrustDomain: td, Role: RoleGateway, Name: name} }
-func Signer(td, name string) ID  { return ID{TrustDomain: td, Role: RoleSigner, Name: name} }
+func Control(td string) ID     { return ID{TrustDomain: td, Role: RoleControl} }
+func Relay(td, zone string) ID { return ID{TrustDomain: td, Role: RoleRelay, Name: zone} }
+func Gateway(td, tenant, env, name string) ID {
+	return ID{TrustDomain: td, Role: RoleGateway, Tenant: tenant, Environment: env, Name: name}
+}
+func Signer(td, name string) ID { return ID{TrustDomain: td, Role: RoleSigner, Name: name} }
 func Connector(td, tenant, env, site, name string) ID {
 	return ID{TrustDomain: td, Role: RoleConnector, Tenant: tenant, Environment: env, Site: site, Name: name}
 }
@@ -108,11 +110,11 @@ func Parse(uri string) (ID, error) {
 	switch {
 	case len(parts) == 1 && parts[0] == RoleControl:
 		id.Role = RoleControl
-	case len(parts) == 2 && (parts[0] == RoleRelay || parts[0] == RoleGateway || parts[0] == RoleSigner):
+	case len(parts) == 2 && (parts[0] == RoleRelay || parts[0] == RoleSigner):
 		id.Role, id.Name = parts[0], parts[1]
 	case len(parts) == 8 && parts[0] == "tenant" && parts[2] == "env" && parts[4] == "site" && (parts[6] == RoleConnector || parts[6] == RoleAgent):
 		id.Tenant, id.Environment, id.Site, id.Role, id.Name = parts[1], parts[3], parts[5], parts[6], parts[7]
-	case len(parts) == 6 && parts[0] == "tenant" && parts[2] == "env" && (parts[4] == RoleWorkload || parts[4] == RoleBroker):
+	case len(parts) == 6 && parts[0] == "tenant" && parts[2] == "env" && (parts[4] == RoleWorkload || parts[4] == RoleBroker || parts[4] == RoleGateway):
 		id.Tenant, id.Environment, id.Role, id.Name = parts[1], parts[3], parts[4], parts[5]
 	default:
 		return ID{}, ErrMalformedID

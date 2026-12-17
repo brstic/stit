@@ -112,16 +112,69 @@ func (e *Engine) quota(ctx context.Context, ev *eval, rs []budget.Reservation, d
 
 // AuthorizeOperation decides and charges the budgets.
 func (e *Engine) AuthorizeOperation(ctx context.Context, r OperationRequest) Decision {
-	return e.operation(ctx, r, false)
+	return e.operation(ctx, r, modeFull)
 }
 
 // EvaluateOperation decides without charging anything. Simulations and the
 // exposure view use it.
 func (e *Engine) EvaluateOperation(r OperationRequest) Decision {
-	return e.operation(context.Background(), r, true)
+	return e.operation(context.Background(), r, modeDry)
 }
 
-func (e *Engine) operation(ctx context.Context, r OperationRequest, dryRun bool) Decision {
+// PreauthorizeOperation runs the stages an issuer can decide without the
+// object: identity, prohibitions, environment and the rule for this caller.
+// An allow carries the grant template; the object and quota stages are the
+// broker's, which holds the authoritative record (CompleteOperation).
+func (e *Engine) PreauthorizeOperation(r OperationRequest) Decision {
+	return e.operation(context.Background(), r, modePre)
+}
+
+// CompleteOperation is the broker's half: the caller presented a grant that
+// names the rule the issuer matched. The broker re-checks prohibitions
+// against its own policy, verifies that the named rule exists and describes
+// exactly this operation, then decides on the authoritative object and
+// charges the budgets.
+func (e *Engine) CompleteOperation(ctx context.Context, policyName string, r OperationRequest) Decision {
+	ev := e.begin()
+	id := r.Identity
+	if d, ok := e.identity(ev, id); !ok {
+		return d
+	}
+	var pol *policy.OperationPolicy
+	for _, o := range e.Set.Operations {
+		if o.Metadata.Name == policyName {
+			pol = o
+			break
+		}
+	}
+	principals := id.Principals()
+	if pol != nil {
+		principals = append(principals, pol.Spec.Principal)
+	}
+	if deny := e.Set.FirstDeny(policy.DenyQuery{Principals: principals, Workload: r.Workload, Operation: r.Operation, Resource: r.Resource.Type}); deny != nil {
+		ev.d.Policy = deny.Metadata.Name
+		return ev.deny(StageMandatory, ReasonMandatoryDeny, deny.Spec.Reason)
+	}
+	ev.pass(StageMandatory, "no prohibition applies")
+	if d, ok := e.environment(ev, id); !ok {
+		return d
+	}
+	if pol == nil || pol.Spec.Workload != r.Workload || pol.Spec.Operation != r.Operation || pol.Spec.Resource != r.Resource.Type {
+		return ev.deny(StageService, ReasonNoPolicy, "the grant names a rule this policy revision does not have for this operation")
+	}
+	ev.d.Policy = pol.Metadata.Name
+	ev.d.Binding = pol.Spec.Binding
+	ev.pass(StageService, pol.Metadata.Name)
+	return e.objectAndQuota(ctx, ev, pol, r, false)
+}
+
+const (
+	modeFull = iota
+	modeDry
+	modePre
+)
+
+func (e *Engine) operation(ctx context.Context, r OperationRequest, mode int) Decision {
 	ev := e.begin()
 	id := r.Identity
 	if d, ok := e.identity(ev, id); !ok {
@@ -154,7 +207,30 @@ func (e *Engine) operation(ctx context.Context, r OperationRequest, dryRun bool)
 	ev.d.Policy = pol.Metadata.Name
 	ev.d.Binding = pol.Spec.Binding
 	ev.pass(StageService, pol.Metadata.Name)
+	if mode == modePre {
+		ev.d.Grant = grantTemplate(pol)
+		d := ev.allow()
+		d.Stage = StageService
+		return d
+	}
+	return e.objectAndQuota(ctx, ev, pol, r, mode == modeDry)
+}
 
+func grantTemplate(pol *policy.OperationPolicy) *GrantTemplate {
+	g := &GrantTemplate{
+		Audience: pol.Spec.Grant.Audience,
+		TTL:      time.Duration(pol.Spec.Grant.TTLSeconds) * time.Second,
+		MaxUses:  pol.Spec.Grant.MaxUses,
+	}
+	if res := pol.Spec.Result; res.MaxRows > 0 || len(res.Fields) > 0 || res.MaxBytes > 0 {
+		g.Limits = &grant.Limits{MaxRows: res.MaxRows, Fields: append([]string(nil), res.Fields...), MaxBytes: res.MaxBytes}
+	}
+	return g
+}
+
+// objectAndQuota runs the last two stages for a chosen rule.
+func (e *Engine) objectAndQuota(ctx context.Context, ev *eval, pol *policy.OperationPolicy, r OperationRequest, dryRun bool) Decision {
+	id := r.Identity
 	// Object stage. Not found, another tenant's object and somebody else's
 	// object all produce the same external reason, so the caller cannot
 	// probe for the existence of objects it has no right to see.
@@ -221,15 +297,7 @@ func (e *Engine) operation(ctx context.Context, r OperationRequest, dryRun bool)
 	if d, ok := e.quota(ctx, ev, rs, dryRun); !ok {
 		return d
 	}
-	g := &GrantTemplate{
-		Audience: pol.Spec.Grant.Audience,
-		TTL:      time.Duration(pol.Spec.Grant.TTLSeconds) * time.Second,
-		MaxUses:  pol.Spec.Grant.MaxUses,
-	}
-	if res := pol.Spec.Result; res.MaxRows > 0 || len(res.Fields) > 0 || res.MaxBytes > 0 {
-		g.Limits = &grant.Limits{MaxRows: res.MaxRows, Fields: append([]string(nil), res.Fields...), MaxBytes: res.MaxBytes}
-	}
-	ev.d.Grant = g
+	ev.d.Grant = grantTemplate(pol)
 	return ev.allow()
 }
 

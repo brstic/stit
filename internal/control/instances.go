@@ -1,0 +1,466 @@
+package control
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/brstic/stit/internal/audit"
+	"github.com/brstic/stit/internal/bundle"
+	"github.com/brstic/stit/internal/exposure"
+	"github.com/brstic/stit/internal/identity"
+	"github.com/brstic/stit/internal/lease"
+	"github.com/brstic/stit/internal/netguard"
+	"github.com/brstic/stit/internal/revocation"
+	"github.com/brstic/stit/internal/store"
+)
+
+// SyncRequest is what an instance reports (contracts §7).
+type SyncRequest struct {
+	Instance        string          `json:"instance"`
+	Kind            string          `json:"kind"`
+	Version         string          `json:"version"`
+	Revision        int64           `json:"revision"`
+	BundleHash      string          `json:"bundleHash"`
+	RevocationEpoch int64           `json:"revocationEpoch"`
+	Wait            int             `json:"wait"`
+	Acks            []bundle.Ack    `json:"acks"`
+	Events          []audit.Event   `json:"events"`
+	Inventory       json.RawMessage `json:"inventory"`
+	Evidence        []ProbeEvidence `json:"evidence"`
+}
+
+// SyncResponse is the control plane's answer.
+type SyncResponse struct {
+	Bundle      json.RawMessage `json:"bundle"`
+	Revocations json.RawMessage `json:"revocations"`
+	Lease       string          `json:"lease"`
+	EventsAcked int64           `json:"eventsAcked"`
+}
+
+// ProbeEvidence is the result of isolation probes run inside a sandbox
+// (contracts §7.2).
+type ProbeEvidence struct {
+	Workload    string          `json:"workload"`
+	Profile     string          `json:"profile"`
+	ImageDigest string          `json:"imageDigest"`
+	Revision    int64           `json:"revision"`
+	BundleHash  string          `json:"bundleHash"`
+	Instance    string          `json:"instance"`
+	CollectedAt int64           `json:"collectedAt"`
+	Active      bool            `json:"active"`
+	Passed      bool            `json:"passed"`
+	Results     json.RawMessage `json:"results"`
+}
+
+// Inventory is the read-only discovery report of a host agent (contracts §9).
+type Inventory struct {
+	CollectedAt int64 `json:"collectedAt"`
+	Host        struct {
+		Hostname string `json:"hostname"`
+		Kernel   string `json:"kernel"`
+		OS       string `json:"os"`
+	} `json:"host"`
+	Capabilities map[string]any `json:"capabilities"`
+	Listeners    []struct {
+		Proto   string `json:"proto"`
+		Family  string `json:"family"`
+		Address string `json:"address"`
+		Port    int    `json:"port"`
+		Scope   string `json:"scope"`
+		PID     int    `json:"pid"`
+		Process string `json:"process"`
+		UID     int    `json:"uid"`
+	} `json:"listeners"`
+	UnixSockets []struct {
+		Path string `json:"path"`
+		Mode string `json:"mode"`
+		UID  int    `json:"uid"`
+		GID  int    `json:"gid"`
+	} `json:"unixSockets"`
+	Interfaces []struct {
+		Name      string   `json:"name"`
+		Addresses []string `json:"addresses"`
+	} `json:"interfaces"`
+}
+
+func instanceError(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": code, "status": status}})
+}
+
+// sync is the control channel of connectors, agents and the Go enforcement
+// points. The identity comes from the client certificate; the body cannot
+// claim to be somebody else.
+func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
+	peer, err := s.Peer(r)
+	if err != nil {
+		instanceError(w, http.StatusUnauthorized, "identity_required")
+		return
+	}
+	switch peer.Role {
+	case identity.RoleConnector, identity.RoleAgent, identity.RoleGateway, identity.RoleBroker:
+	default:
+		instanceError(w, http.StatusForbidden, "role_not_allowed")
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
+	if err != nil {
+		instanceError(w, http.StatusRequestEntityTooLarge, "body_too_large")
+		return
+	}
+	var req SyncRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		instanceError(w, http.StatusBadRequest, "body_malformed")
+		return
+	}
+	if req.Instance != peer.Name {
+		instanceError(w, http.StatusForbidden, "instance_mismatch")
+		return
+	}
+	tenant, env := peer.Tenant, peer.Environment
+	ctx := r.Context()
+	now := s.now()
+	var resp SyncResponse
+	var epoch int64
+
+	err = s.Store.Tx(ctx, tenant, func(tx store.Tx) error {
+		var inst Instance
+		ver, err := tx.GetDoc(kindInstance, envID(env, peer.Name), &inst)
+		if errors.Is(err, store.ErrNotFound) {
+			ver = store.MustCreate
+			inst = Instance{Name: peer.Name, Kind: peer.Role, Site: peer.Site, Environment: env, Identity: peer.String(), FirstSeen: now, Order: instanceOrder(peer.Name)}
+			if err := tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: peer.String(), Action: "instance.join", Resource: "instance/" + peer.Name, Outcome: "ok", Detail: mustJSON(map[string]any{"kind": peer.Role, "site": peer.Site, "version": req.Version})}); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		}
+		if inst.Identity != peer.String() {
+			// The same name with another identity (another site or role) is
+			// not the same instance.
+			return fail(http.StatusForbidden, "instance_mismatch", "")
+		}
+		inst.Version, inst.LastSeen = req.Version, now
+		// The record shows what the instance holds now, not the best it ever
+		// held: one restored from an old backup reports an old revision and
+		// an old revocation epoch, and must be brought forward again.
+		if req.Revision < inst.Revision || req.RevocationEpoch < inst.RevocationEpoch {
+			if err := tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: peer.String(), Action: "instance.regressed", Resource: "instance/" + peer.Name, Outcome: "deny", Reason: "state_older_than_reported_before",
+				Detail: mustJSON(map[string]any{"revision": req.Revision, "was": inst.Revision, "revocationEpoch": req.RevocationEpoch, "wasEpoch": inst.RevocationEpoch})}); err != nil {
+				return err
+			}
+			inst.Active = nil
+		}
+		inst.Revision, inst.BundleHash, inst.RevocationEpoch = req.Revision, req.BundleHash, req.RevocationEpoch
+		for i := range req.Acks {
+			a := req.Acks[i]
+			a.Instance = peer.Name
+			if inst.Issued == nil || a.Revision != inst.Issued.Revision {
+				continue
+			}
+			inst.Ack = &a
+			outcome := "ok"
+			if a.Status == "active" {
+				p := inst.Issued.Policy
+				inst.Active = &p
+			} else {
+				outcome = "deny"
+			}
+			if err := tx.AppendAudit(&store.AuditEvent{Source: peer.Name, Actor: peer.String(), Action: "bundle.ack", Resource: "instance/" + peer.Name, Outcome: outcome, Reason: string(a.Reason), Detail: mustJSON(a)}); err != nil {
+				return err
+			}
+		}
+		fresh, _, gap := inst.Events.Accept(req.Events)
+		if gap != nil {
+			inst.EventGaps++
+			if err := tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: "audit", Action: "audit.gap", Resource: "instance/" + peer.Name, Outcome: "deny", Reason: "events_missing", Detail: mustJSON(gap)}); err != nil {
+				return err
+			}
+		}
+		for _, e := range fresh {
+			outcome := "ok"
+			if strings.HasSuffix(e.Type, ".deny") || e.Type == "lease.lost" || e.Type == "sandbox.inactive" {
+				outcome = "deny"
+			}
+			if err := tx.AppendAudit(&store.AuditEvent{
+				ID: e.ID, Source: peer.Name, SourceSeq: e.Seq, Time: time.Unix(e.Time, 0), Actor: e.Subject, Action: e.Type,
+				Resource: resourceOf(e), Outcome: outcome, Reason: e.Reason, TraceID: e.Flow, Detail: mustJSON(e),
+			}); err != nil && !errors.Is(err, store.ErrConflict) {
+				return err
+			}
+		}
+		resp.EventsAcked = inst.Events.Contiguous
+		if len(req.Inventory) > 0 && peer.Role == identity.RoleAgent {
+			inst.Inventory = req.Inventory
+			if err := s.absorbInventory(tx, env, &inst, req.Inventory); err != nil {
+				return err
+			}
+		}
+		for _, ev := range req.Evidence {
+			if err := s.absorbProbe(tx, env, &inst, ev); err != nil {
+				return err
+			}
+		}
+		rset, err := tx.Revocations(env)
+		if err != nil {
+			return err
+		}
+		epoch = rset.Epoch
+		_, err = tx.PutDoc(kindInstance, envID(env, peer.Name), inst, ver)
+		return err
+	})
+	if err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) {
+			instanceError(w, ae.Status, ae.Code)
+			return
+		}
+		s.Log.Error("sync failed", "instance", peer.Name, "error", err)
+		instanceError(w, http.StatusServiceUnavailable, "control_unavailable")
+		return
+	}
+	s.Tick(ctx, tenant, env)
+
+	fill := func() bool {
+		something := false
+		if env0, err := s.bundleFor(ctx, tenant, env, peer.Name); err != nil {
+			s.Log.Error("bundle not issued", "instance", peer.Name, "error", err)
+		} else if env0 != nil {
+			resp.Bundle = env0.Marshal()
+			something = true
+		}
+		var rset revocation.Set
+		s.Store.Tx(ctx, tenant, func(tx store.Tx) error {
+			var err error
+			rset, err = tx.Revocations(env)
+			return err
+		})
+		epoch = rset.Epoch
+		if rset.Epoch > req.RevocationEpoch {
+			n, err := revocation.SealNotice(revocation.Notice{Tenant: tenant, Environment: env, IssuedAt: s.now().Unix(), Set: rset}, s.Keys.Revocation.ID, s.Keys.Revocation.Private)
+			if err == nil {
+				resp.Revocations = n.Marshal()
+				something = true
+			}
+		}
+		return something
+	}
+	if !fill() && req.Wait > 0 {
+		wait := time.Duration(req.Wait) * time.Second
+		if max := s.Config.LeaseTTL / 3; wait > max {
+			wait = max
+		}
+		wake := s.hub.wait(tenant + "/" + env)
+		timer := time.NewTimer(wait)
+		select {
+		case <-wake:
+			fill()
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+		timer.Stop()
+	}
+	var issuedRev int64
+	s.Store.Tx(ctx, tenant, func(tx store.Tx) error {
+		var inst Instance
+		if _, err := tx.GetDoc(kindInstance, envID(env, peer.Name), &inst); err == nil && inst.Issued != nil {
+			issuedRev = inst.Issued.Revision
+		}
+		return nil
+	})
+	resp.Lease, err = lease.Issue(lease.Claims{Issuer: s.Config.Issuer, Instance: peer.Name, Tenant: tenant, Environment: env, Revision: issuedRev, RevocationEpoch: epoch},
+		s.Config.LeaseTTL, s.now(), s.Keys.Lease.ID, s.Keys.Lease.Private)
+	if err != nil {
+		instanceError(w, http.StatusServiceUnavailable, "control_unavailable")
+		return
+	}
+	if resp.Bundle == nil {
+		resp.Bundle = json.RawMessage("null")
+	}
+	if resp.Revocations == nil {
+		resp.Revocations = json.RawMessage("null")
+	}
+	writeJSON(w, http.StatusOK, nil, resp)
+}
+
+func resourceOf(e audit.Event) string {
+	switch {
+	case e.Service != "":
+		return "service/" + e.Service
+	case e.Session != "":
+		return "session/" + e.Session
+	}
+	return ""
+}
+
+// absorbProbe turns a probe report into evidence about the workload's
+// containment. Evidence is tied to the policy and image it was collected on.
+func (s *Server) absorbProbe(tx store.Tx, env string, inst *Instance, p ProbeEvidence) error {
+	if inst.Kind != identity.RoleAgent || inst.Issued == nil {
+		return nil
+	}
+	collected := time.Unix(p.CollectedAt, 0)
+	now := s.now()
+	if p.CollectedAt == 0 || collected.After(now.Add(time.Minute)) {
+		collected = now
+	}
+	// The policy the evidence speaks about is the one the instance runs.
+	hash := inst.Issued.Policy.Hash
+	if inst.Active != nil {
+		hash = inst.Active.Hash
+	}
+	doc := evidenceDoc{
+		Evidence: exposure.Evidence{
+			Subject: p.Workload, Claim: exposure.ClaimSandboxIsolation, Passed: p.Active && p.Passed, Active: p.Active, PolicyHash: hash,
+			ImageDigest: p.ImageDigest, Source: "probe:" + inst.Name, CollectedAt: collected, ExpiresAt: collected.Add(24 * time.Hour),
+		},
+		ID: "probe-" + inst.Name + "-" + p.Workload, Instance: inst.Name, Results: p.Results,
+	}
+	if !p.Active {
+		doc.Detail = "the sandbox profile is not active on this host"
+	} else if !p.Passed {
+		doc.Detail = "at least one isolation probe did not have the expected outcome"
+	}
+	if _, err := tx.PutDoc(kindEvidence, envID(env, doc.ID), doc, store.AnyVersion); err != nil {
+		return err
+	}
+	outcome := "ok"
+	if !doc.Passed {
+		outcome = "deny"
+	}
+	return tx.AppendAudit(&store.AuditEvent{Source: inst.Name, Actor: inst.Identity, Action: "evidence.sandbox", Resource: "workload/" + p.Workload, Outcome: outcome, Reason: doc.Detail, Detail: mustJSON(map[string]any{"imageDigest": p.ImageDigest, "policyHash": hash, "active": p.Active, "passed": p.Passed})})
+}
+
+// absorbInventory compares what the host reports with what policy declares.
+// It produces findings (a private service listening where it should not) and
+// evidence (the listener is confined to loopback), and it never raises a
+// protection level on its own guess: a segment nobody looked at stays
+// unverified.
+func (s *Server) absorbInventory(tx store.Tx, env string, inst *Instance, raw json.RawMessage) error {
+	var inv Inventory
+	if err := json.Unmarshal(raw, &inv); err != nil {
+		return nil // a malformed inventory proves nothing
+	}
+	_, res, _, err := s.stable(tx, tx.Tenant(), env)
+	if err != nil || res == nil {
+		return err
+	}
+	local := map[string]bool{}
+	for _, ifc := range inv.Interfaces {
+		for _, a := range ifc.Addresses {
+			local[strings.SplitN(a, "/", 2)[0]] = true
+		}
+	}
+	now := s.now()
+	for _, name := range res.Set.ServiceNames() {
+		svc := res.Set.Services[name]
+		if svc.Spec.Exposure != "private" || svc.Spec.Site != inst.Site {
+			continue
+		}
+		host, port := splitHostPort(svc.Spec.Destination)
+		if !local[host] && !netguard.IsLoopbackHost(host) {
+			continue // the service does not run on this host
+		}
+		var open []string
+		seen := map[string]bool{}
+		for _, l := range inv.Listeners {
+			if l.Port != port || l.Proto != "tcp" {
+				continue
+			}
+			seen[l.Family] = true
+			if l.Scope != "loopback" {
+				open = append(open, l.Family+" "+l.Address+":"+strconv.Itoa(l.Port)+" ("+l.Process+")")
+			}
+		}
+		fid := "listener-" + inst.Name + "-" + name
+		if len(open) > 0 {
+			sort.Strings(open)
+			f := exposure.Finding{ID: fid, Kind: "direct-listener", Subject: name, Severity: "high", SeenAt: now,
+				Detail: "sluša van loopback adrese: " + strings.Join(open, ", ") + " — put mimo konektora zavisi od pravila mreže koja nisu proverena"}
+			if _, err := tx.PutDoc(kindFinding, envID(env, fid), f, store.AnyVersion); err != nil {
+				return err
+			}
+		} else if err := tx.DeleteDoc(kindFinding, envID(env, fid)); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		// What the inventory proves: on this host, for the address families
+		// that have a listener, the service is reachable from loopback only.
+		for _, fam := range []string{"ipv4", "ipv6"} {
+			passed := len(open) == 0 && len(seen) > 0
+			id := "path-" + fam + "-" + inst.Name + "-" + name
+			detail := "sluša samo na loopback adresi"
+			if !seen[fam] {
+				detail = "nema slušaoca za ovu familiju adresa"
+			}
+			if !passed {
+				detail = "slušalac je dostupan van loopback adrese"
+			}
+			doc := evidenceDoc{Evidence: exposure.Evidence{
+				Subject: name, Claim: exposure.ClaimPath(fam), Passed: passed, Active: true, PolicyHash: res.Hash, Network: exposure.NetworkFingerprint(svc),
+				Source: "inventory:" + inst.Name, CollectedAt: now, ExpiresAt: now.Add(24 * time.Hour), Detail: detail,
+			}, ID: id, Instance: inst.Name}
+			if _, err := tx.PutDoc(kindEvidence, envID(env, id), doc, store.AnyVersion); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func splitHostPort(dest string) (string, int) {
+	i := strings.LastIndex(dest, ":")
+	if i < 0 {
+		return dest, 0
+	}
+	p, _ := strconv.Atoi(dest[i+1:])
+	return strings.Trim(dest[:i], "[]"), p
+}
+
+func (s *Server) listInstances(c *reqCtx) (*response, error) {
+	if err := c.need(adminRoles...); err != nil {
+		return nil, err
+	}
+	var insts []Instance
+	var epoch int64
+	err := s.tx(c, func(tx store.Tx) error {
+		var err error
+		if insts, err = listEnv[Instance](tx, kindInstance, c.env); err != nil {
+			return err
+		}
+		rset, err := tx.Revocations(c.env)
+		epoch = rset.Epoch
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	out := []map[string]any{}
+	for _, i := range insts {
+		health := "healthy"
+		switch {
+		case now.Sub(i.LastSeen) > s.Config.LeaseTTL:
+			health = "silent"
+		case i.RevocationEpoch < epoch:
+			health = "revocations-behind"
+		case i.Ack != nil && i.Ack.Status == "rejected":
+			health = "bundle-rejected"
+		case i.Issued != nil && i.Revision < i.Issued.Revision:
+			health = "pending"
+		}
+		out = append(out, map[string]any{
+			"name": i.Name, "kind": i.Kind, "site": i.Site, "version": i.Version, "identity": i.Identity, "lastSeen": i.LastSeen, "firstSeen": i.FirstSeen,
+			"revision": i.Revision, "bundleHash": i.BundleHash, "revocationEpoch": i.RevocationEpoch, "issued": i.Issued, "ack": i.Ack, "active": i.Active,
+			"eventsAcked": i.Events.Contiguous, "eventGaps": i.EventGaps, "health": health, "hasInventory": len(i.Inventory) > 0,
+		})
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a]["name"].(string) < out[b]["name"].(string) })
+	return ok(map[string]any{"environment": c.env, "revocationEpoch": epoch, "instances": out})
+}

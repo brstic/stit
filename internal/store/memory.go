@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ type Memory struct {
 	approvals map[string][]Approval      // tenant\x00env\x00hash
 	revoked   map[string]*revocation.List
 	audit     map[string][]AuditEvent
+	auditIDs  map[string]bool
 	outbox    []OutboxItem
 	outboxSeq int64
 	idem      map[IdemKey]*idemEntry
@@ -39,7 +41,7 @@ type idemEntry struct {
 func NewMemory() *Memory {
 	return &Memory{
 		docs: map[string]map[string]*Doc{}, revisions: map[string][]Revision{}, approvals: map[string][]Approval{},
-		revoked: map[string]*revocation.List{}, audit: map[string][]AuditEvent{}, idem: map[IdemKey]*idemEntry{},
+		revoked: map[string]*revocation.List{}, audit: map[string][]AuditEvent{}, auditIDs: map[string]bool{}, idem: map[IdemKey]*idemEntry{},
 		Memory: budget.NewMemory(), replay: grant.NewMemoryReplay(),
 	}
 }
@@ -286,11 +288,15 @@ func (t *memTx) Revocations(env string) (revocation.Set, error) {
 
 func (t *memTx) AppendAudit(e *AuditEvent) error {
 	list := t.m.audit[t.tenant]
-	for _, x := range list {
-		if x.ID == e.ID {
-			return ErrConflict
-		}
+	if e.ID == "" {
+		e.ID = grant.NewID()
 	}
+	idKey := t.tenant + "\x00" + e.ID
+	if t.m.auditIDs[idKey] {
+		return ErrConflict
+	}
+	t.m.auditIDs[idKey] = true
+	t.undo = append(t.undo, func() { delete(t.m.auditIDs, idKey) })
 	e.Tenant = t.tenant
 	e.Seq = int64(len(list)) + 1
 	e.PrevHash = ""
@@ -309,7 +315,12 @@ func (t *memTx) AppendAudit(e *AuditEvent) error {
 
 func (t *memTx) ListAudit(q AuditQuery) ([]AuditEvent, error) {
 	var out []AuditEvent
-	for _, e := range t.m.audit[t.tenant] {
+	all := t.m.audit[t.tenant]
+	for i := range all {
+		e := all[i]
+		if q.Descending {
+			e = all[len(all)-1-i]
+		}
 		if !q.match(&e) {
 			continue
 		}
@@ -323,6 +334,8 @@ func (t *memTx) ListAudit(q AuditQuery) ([]AuditEvent, error) {
 
 func (q AuditQuery) match(e *AuditEvent) bool {
 	return e.Seq > q.AfterSeq &&
+		(q.BeforeSeq <= 0 || e.Seq < q.BeforeSeq) &&
+		(q.ActionPrefix == "" || strings.HasPrefix(e.Action, q.ActionPrefix)) &&
 		(q.Action == "" || e.Action == q.Action) &&
 		(q.Actor == "" || e.Actor == q.Actor) &&
 		(q.Resource == "" || e.Resource == q.Resource) &&
@@ -401,5 +414,13 @@ func (m *Memory) IdempotencyFinish(_ context.Context, k IdemKey, rec IdemRecord)
 		return ErrNotFound
 	}
 	e.done, e.rec = true, rec
+	return nil
+}
+
+// IdempotencyAbort implements Store.
+func (m *Memory) IdempotencyAbort(_ context.Context, k IdemKey) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.idem, k)
 	return nil
 }

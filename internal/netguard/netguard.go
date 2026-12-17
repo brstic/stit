@@ -94,3 +94,13 @@ func Internal(ip netip.Addr) bool {
 	c := Classify(ip)
 	return c == Private || c == CGNAT
 }
+
+// IsLoopbackHost reports whether host is a loopback address literal or the
+// name localhost.
+func IsLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
+}

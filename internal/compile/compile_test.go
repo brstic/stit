@@ -1,0 +1,121 @@
+package compile
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/brstic/stit/examples"
+	"github.com/brstic/stit/internal/sandbox"
+)
+
+func TestSourceAndContent(t *testing.T) {
+	res, err := Source("workshop", "production", examples.Workshop("target"))
+	if err != nil {
+		t.Fatalf("%v: %v", err, res.Issues)
+	}
+	if !strings.HasPrefix(res.Hash, "sha256:") || len(res.Hash) != 71 {
+		t.Fatalf("hash %q", res.Hash)
+	}
+	// Formatting does not change the revision identity; content does.
+	again, _ := Source("workshop", "production", append([]byte("# a comment\n\n"), examples.Workshop("target")...))
+	if again.Hash != res.Hash {
+		t.Fatal("a comment changed the policy hash")
+	}
+	changed, _ := Source("workshop", "production", []byte(strings.Replace(string(examples.Workshop("target")), "ttlSeconds: 20", "ttlSeconds: 21", 1)))
+	if changed.Hash == res.Hash {
+		t.Fatal("a changed TTL kept the policy hash")
+	}
+	if len(res.Content.Services) != 4 || len(res.Content.Workloads) != 3 {
+		t.Fatalf("content: %d services %d workloads", len(res.Content.Services), len(res.Content.Workloads))
+	}
+	for _, s := range res.Content.Services {
+		if s.Name == "shop-public" {
+			t.Fatal("a public service was handed to connectors")
+		}
+		if s.Limits.MaxFlowsPerSession == 0 || s.Limits.ConnectTimeoutSeconds == 0 {
+			t.Fatalf("defaults not applied: %+v", s)
+		}
+	}
+	raw, _ := json.Marshal(res.Content)
+	set, c, err := FromContent("workshop", "production", raw)
+	if err != nil || len(set.Operations) != 6 || c.Source == "" {
+		t.Fatalf("round trip: %v", err)
+	}
+	if _, _, err := FromContent("other", "production", raw); err == nil {
+		t.Fatal("content of one tenant compiled for another")
+	}
+	if _, err := Source("workshop", "production", []byte("apiVersion: stit/v1\nkind: Nope\n")); err != ErrInvalid {
+		t.Fatalf("invalid source: %v", err)
+	}
+}
+
+func TestSandboxArtefacts(t *testing.T) {
+	res, _ := Source("workshop", "production", examples.Workshop("target"))
+	shop := res.Set.Workloads["shop-web"]
+	p := sandbox.ForWorkload(shop)
+	for _, m := range []string{"no_new_privs", "rlimits", "landlock", "seccomp", "dedicated_user", "landlock_net"} {
+		found := false
+		for _, r := range p.Require {
+			found = found || r == m
+		}
+		if !found {
+			t.Errorf("require lacks %s: %v", m, p.Require)
+		}
+	}
+	if p.Limits.MemoryBytes != 512<<20 || p.User.UID != 2001 || len(p.Seccomp.Deny) < 20 {
+		t.Fatalf("profile: %+v", p)
+	}
+	for _, s := range p.Seccomp.Deny {
+		if s == "memfd_create" {
+			t.Fatal("memfd_create denied although the runtime needs a JIT")
+		}
+	}
+	worker := sandbox.ForWorkload(res.Set.Workloads["report-worker"])
+	hasMemfd := false
+	for _, s := range worker.Seccomp.Deny {
+		hasMemfd = hasMemfd || s == "memfd_create"
+	}
+	if !hasMemfd {
+		t.Fatal("memfd_create allowed for a runtime without JIT")
+	}
+
+	unit := sandbox.SystemdUnit(shop, "/usr/sbin/php-fpm --nodaemonize")
+	for _, want := range []string{"User=2001", "NoNewPrivileges=yes", "ProtectSystem=strict", "MemoryMax=512M", "TasksMax=64", "CapabilityBoundingSet=\n",
+		"BindReadOnlyPaths=/usr /lib /lib64 /bin /etc/ssl /etc/ld.so.cache /srv/shop/code", "ReadWritePaths=/srv/shop/uploads /srv/shop/tmp",
+		"NoExecPaths=/srv/shop/uploads /srv/shop/tmp", "IPAddressDeny=any", "SocketBindAllow=tcp:9000", "InaccessiblePaths=-/run/docker.sock"} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit lacks %q", want)
+		}
+	}
+	if strings.Contains(unit, "MemoryDenyWriteExecute=yes") {
+		t.Error("W^X enforced for a JIT runtime")
+	}
+	if !strings.Contains(sandbox.SystemdUnit(res.Set.Workloads["report-worker"], ""), "MemoryDenyWriteExecute=yes") {
+		t.Error("W^X not enforced for a runtime without JIT")
+	}
+
+	targets := EgressTargets(res.Set, "shop-web")
+	if len(targets) != 2 || targets[0].Address != "10.0.5.10" || targets[0].Port != 8443 {
+		t.Fatalf("targets: %+v", targets)
+	}
+	nft := sandbox.Nftables(shop, targets)
+	for _, want := range []string{"meta skuid != 2001 return", "169.254.0.0/16", "ip daddr 10.0.5.10 tcp dport 8443 ct state new accept", "ip daddr 10.0.5.11 tcp dport 9443", "reject with icmpx"} {
+		if !strings.Contains(nft, want) {
+			t.Errorf("nftables lacks %q", want)
+		}
+	}
+	if strings.Contains(nft, "10.0.4.12") {
+		t.Error("the database is reachable from the web shop")
+	}
+	// Metadata is dropped before anything is accepted.
+	if strings.Index(nft, "169.254.0.0/16") > strings.Index(nft, "ct state established") {
+		t.Error("metadata rule comes after the accept rules")
+	}
+	np := sandbox.NetworkPolicy(shop, "shop", targets, "stit-gateway")
+	for _, want := range []string{"policyTypes: [Ingress, Egress]", "stit.io/workload: shop-web", "cidr: 10.0.5.10/32", "k8s-app: kube-dns", "port: 9000"} {
+		if !strings.Contains(np, want) {
+			t.Errorf("network policy lacks %q", want)
+		}
+	}
+}

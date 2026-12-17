@@ -124,6 +124,19 @@ type Claims struct {
 	Parent         string  `json:"par,omitempty"`
 	Critical       bool    `json:"critical,omitempty"`
 	Limits         *Limits `json:"lim,omitempty"`
+	// Policy names the rule the issuer matched. The enforcement point looks
+	// it up in its own policy; it is a pointer, not an authority.
+	Policy string `json:"pol,omitempty"`
+	// Amount is the business amount the decision was made for.
+	Amount int64 `json:"amt,omitempty"`
+	// Groups and Roles carry the verified attributes the decision used, so an
+	// enforcement point can evaluate prohibitions that name them.
+	Groups []string `json:"grp,omitempty"`
+	Roles  []string `json:"rol,omitempty"`
+	// Budget is the remaining spend ceiling of a delegated task.
+	Budget int64 `json:"bud,omitempty"`
+	// Tools lists what a delegated task may call.
+	Tools []string `json:"tools,omitempty"`
 }
 
 // ProofClaims is the proof of possession payload.

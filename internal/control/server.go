@@ -1,0 +1,550 @@
+// Package control is the control plane: the registry of policy revisions,
+// approvals and releases, the staged rollout of signed bundles, sessions and
+// revocation, the exposure view and the audit trail.
+//
+// It is deliberately not on the data path. Enforcement points evaluate policy
+// locally from the last bundle they verified; if the control plane is down,
+// existing rules keep working until their bundle expires, and nothing new can
+// be granted.
+package control
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/brstic/stit/internal/audit"
+	"github.com/brstic/stit/internal/authn"
+	"github.com/brstic/stit/internal/compile"
+	"github.com/brstic/stit/internal/dsse"
+	"github.com/brstic/stit/internal/grant"
+	"github.com/brstic/stit/internal/identity"
+	"github.com/brstic/stit/internal/keys"
+	"github.com/brstic/stit/internal/signer"
+	"github.com/brstic/stit/internal/store"
+)
+
+// Cosigner adds the independent second signature to a bundle.
+type Cosigner interface {
+	Cosign(ctx context.Context, req signer.Request) (*dsse.Envelope, error)
+}
+
+// Config are the tunables of the control plane.
+type Config struct {
+	TrustDomain string
+	// Issuer is the grant issuer id enforcement points pin.
+	Issuer string
+	// BundleTTL is how long a bundle authorises anything without a refresh.
+	BundleTTL time.Duration
+	// LeaseTTL bounds how long a critical service keeps running without the
+	// control plane.
+	LeaseTTL time.Duration
+	// Stages are the rollout percentages.
+	Stages []int
+	// Soak is the minimum time a stage must stay healthy before the next.
+	Soak time.Duration
+	// SilenceHalt halts a rollout when an instance that was given the
+	// candidate stops reporting for this long.
+	SilenceHalt time.Duration
+	// MinAgentVersion is written into every bundle.
+	MinAgentVersion string
+	// PrivilegedFreshness is how recent authentication must be for a
+	// privileged change.
+	PrivilegedFreshness time.Duration
+	// MaxDelegationDepth bounds chains of delegated tasks.
+	MaxDelegationDepth int
+	// Relays are the relay addresses handed to clients.
+	Relays []string
+}
+
+func (c *Config) defaults() {
+	if c.Issuer == "" {
+		c.Issuer = "stit-control"
+	}
+	if c.BundleTTL == 0 {
+		c.BundleTTL = 15 * time.Minute
+	}
+	if c.LeaseTTL == 0 {
+		c.LeaseTTL = 60 * time.Second
+	}
+	if len(c.Stages) == 0 {
+		c.Stages = []int{5, 25, 100}
+	}
+	if c.SilenceHalt == 0 {
+		c.SilenceHalt = 45 * time.Second
+	}
+	if c.MinAgentVersion == "" {
+		c.MinAgentVersion = "0.1.0"
+	}
+	if c.PrivilegedFreshness == 0 {
+		c.PrivilegedFreshness = 15 * time.Minute
+	}
+	if c.MaxDelegationDepth == 0 {
+		c.MaxDelegationDepth = 3
+	}
+}
+
+// Keys are the control plane's signing keys.
+type Keys struct {
+	Grant      *keys.Key
+	Lease      *keys.Key
+	Revocation *keys.Key
+	Bundle     *keys.Key
+	Audit      *keys.Key
+}
+
+// Server is the control plane.
+type Server struct {
+	Config   Config
+	Store    store.Store
+	Auth     authn.Authenticator
+	Keys     Keys
+	Cosigner Cosigner
+	// Anchor is the independent store of audit checkpoints (may be nil).
+	Anchor audit.Anchor
+	// Peer extracts the workload identity of a caller on the instance API.
+	// The default reads the verified client certificate.
+	Peer  func(*http.Request) (identity.ID, error)
+	Clock func() time.Time
+	Log   *slog.Logger
+
+	hub     hub
+	engines engineCache
+	mintMu  sync.Mutex
+}
+
+// New prepares a server.
+func New(cfg Config, st store.Store, auth authn.Authenticator, k Keys, cosigner Cosigner) *Server {
+	cfg.defaults()
+	s := &Server{Config: cfg, Store: st, Auth: auth, Keys: k, Cosigner: cosigner, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s.Peer = func(r *http.Request) (identity.ID, error) {
+		if r.TLS == nil {
+			return identity.ID{}, errors.New("control: the instance API requires mutual TLS")
+		}
+		return identity.PeerID(*r.TLS, cfg.TrustDomain)
+	}
+	return s
+}
+
+func (s *Server) now() time.Time {
+	if s.Clock != nil {
+		return s.Clock()
+	}
+	return time.Now()
+}
+
+func (s *Server) issuer() *grant.Issuer {
+	return &grant.Issuer{ID: s.Config.Issuer, KeyID: s.Keys.Grant.ID, Key: s.Keys.Grant.Private, Clock: s.now}
+}
+
+// ---- errors ----------------------------------------------------------------
+
+// apiError is a failure with a stable code.
+type apiError struct {
+	Status  int
+	Code    string
+	Message string
+	Extra   map[string]any
+	Retry   time.Duration
+}
+
+func (e *apiError) Error() string { return e.Code + ": " + e.Message }
+
+func fail(status int, code, format string, a ...any) *apiError {
+	return &apiError{Status: status, Code: code, Message: fmt.Sprintf(format, a...)}
+}
+
+var (
+	errNotFound  = fail(http.StatusNotFound, "not_found", "no such resource")
+	errForbidden = fail(http.StatusForbidden, "forbidden", "this role may not do that")
+)
+
+func mapError(err error) *apiError {
+	var ae *apiError
+	switch {
+	case errors.As(err, &ae):
+		return ae
+	case errors.Is(err, store.ErrNotFound):
+		return errNotFound
+	case errors.Is(err, store.ErrConflict):
+		return fail(http.StatusConflict, "conflict", "the resource changed or already exists")
+	case errors.Is(err, store.ErrSelfApproval):
+		return fail(http.StatusForbidden, "self_approval", "the author of a change cannot approve it")
+	case errors.Is(err, authn.ErrNoToken):
+		return fail(http.StatusUnauthorized, "authentication_required", "a bearer token is required")
+	case errors.Is(err, authn.ErrInvalidToken):
+		return fail(http.StatusUnauthorized, "token_rejected", "the token was not accepted")
+	}
+	return fail(http.StatusInternalServerError, "internal", "the request could not be completed")
+}
+
+// ---- request plumbing ------------------------------------------------------
+
+type reqCtx struct {
+	w    http.ResponseWriter
+	r    *http.Request
+	id   string
+	p    *authn.Principal
+	body []byte
+	env  string
+}
+
+type response struct {
+	Status int
+	Body   any
+	Header map[string]string
+}
+
+func ok(body any) (*response, error) { return &response{Status: http.StatusOK, Body: body}, nil }
+func created(body any) (*response, error) {
+	return &response{Status: http.StatusCreated, Body: body}, nil
+}
+func accepted(body any) (*response, error) {
+	return &response{Status: http.StatusAccepted, Body: body}, nil
+}
+
+type handler func(c *reqCtx) (*response, error)
+
+var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+const maxBody = 2 << 20
+
+func (s *Server) writeError(w http.ResponseWriter, id string, e *apiError) {
+	body := map[string]any{"code": e.Code, "message": e.Message, "status": e.Status, "requestId": id}
+	for k, v := range e.Extra {
+		body[k] = v
+	}
+	if e.Retry > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int((e.Retry+time.Second-1)/time.Second)))
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(e.Status)
+	json.NewEncoder(w).Encode(map[string]any{"error": body})
+}
+
+func writeJSON(w http.ResponseWriter, status int, header map[string]string, body any) []byte {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		raw = []byte(`{"error":{"code":"internal"}}`)
+		status = http.StatusInternalServerError
+	}
+	for k, v := range header {
+		w.Header().Set(k, v)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	w.Write(raw)
+	return raw
+}
+
+// user wraps a handler of the administrative API: request id, bearer
+// authentication, body limit and - for requests that change something -
+// idempotency keyed by organisation, subject, method and path.
+func (s *Server) user(h handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c := &reqCtx{w: w, r: r, id: grant.NewID()}
+		w.Header().Set("Stit-Request-Id", c.id)
+		// Credentials never travel in the query string.
+		for k := range r.URL.Query() {
+			lk := strings.ToLower(k)
+			if strings.Contains(lk, "token") || lk == "grant" || lk == "proof" || lk == "authorization" {
+				s.writeError(w, c.id, fail(http.StatusBadRequest, "credential_in_query", "credentials are not accepted in the query string"))
+				return
+			}
+		}
+		p, err := s.Auth.Verify(r.Context(), authn.Bearer(r))
+		if err != nil {
+			s.writeError(w, c.id, mapError(err))
+			return
+		}
+		c.p = p
+		c.env = r.URL.Query().Get("environment")
+		if c.env == "" {
+			c.env = "production"
+		}
+		if !nameRe.MatchString(c.env) || !nameRe.MatchString(p.Tenant) {
+			s.writeError(w, c.id, fail(http.StatusBadRequest, "invalid_name", "invalid environment or organisation name"))
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			c.body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+			if err != nil {
+				s.writeError(w, c.id, fail(http.StatusRequestEntityTooLarge, "body_too_large", "the request body is too large"))
+				return
+			}
+		}
+		key := r.Header.Get("Idempotency-Key")
+		if key == "" || r.Method == http.MethodGet {
+			s.finish(c, h)
+			return
+		}
+		if len(key) > 128 {
+			s.writeError(w, c.id, fail(http.StatusBadRequest, "invalid_idempotency_key", "the idempotency key is too long"))
+			return
+		}
+		sum := sha256.Sum256(append([]byte(r.URL.RequestURI()+"\n"), c.body...))
+		ik := store.IdemKey{Tenant: p.Tenant, Subject: p.Subject, Method: r.Method, Key: key}
+		state, rec, err := s.Store.IdempotencyBegin(r.Context(), ik, hex.EncodeToString(sum[:]))
+		if err != nil {
+			s.writeError(w, c.id, mapError(err))
+			return
+		}
+		switch state {
+		case store.IdemReplay:
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Stit-Idempotent-Replay", "true")
+			w.WriteHeader(rec.Status)
+			w.Write(rec.Response)
+		case store.IdemMismatch:
+			s.writeError(w, c.id, fail(http.StatusConflict, "idempotency_key_reused", "this idempotency key was used with a different request"))
+		case store.IdemInProgress:
+			s.writeError(w, c.id, fail(http.StatusConflict, "request_in_progress", "a request with this idempotency key is still running"))
+		default:
+			status, raw := s.finish(c, h)
+			// Only definite outcomes are remembered. After a 5xx the client
+			// may retry and the request runs again.
+			if status < 500 {
+				s.Store.IdempotencyFinish(r.Context(), ik, store.IdemRecord{Status: status, Response: raw})
+			} else {
+				s.Store.IdempotencyAbort(r.Context(), ik)
+			}
+		}
+	}
+}
+
+func (s *Server) finish(c *reqCtx, h handler) (int, []byte) {
+	resp, err := h(c)
+	if err != nil {
+		e := mapError(err)
+		if e.Status >= 500 {
+			s.Log.Error("request failed", "requestId", c.id, "path", c.r.URL.Path, "error", err)
+		}
+		rec := &recorder{ResponseWriter: c.w}
+		s.writeError(rec, c.id, e)
+		return e.Status, rec.buf
+	}
+	return resp.Status, writeJSON(c.w, resp.Status, resp.Header, resp.Body)
+}
+
+type recorder struct {
+	http.ResponseWriter
+	buf []byte
+}
+
+func (r *recorder) Write(b []byte) (int, error) {
+	r.buf = append(r.buf, b...)
+	return r.ResponseWriter.Write(b)
+}
+
+func (c *reqCtx) decode(v any) error {
+	if len(c.body) == 0 {
+		return fail(http.StatusBadRequest, "body_required", "a JSON body is required")
+	}
+	dec := json.NewDecoder(strings.NewReader(string(c.body)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return fail(http.StatusBadRequest, "body_malformed", "the body is not valid: %v", err)
+	}
+	return nil
+}
+
+// need requires one of the administrative roles.
+func (c *reqCtx) need(roles ...string) error {
+	for _, r := range roles {
+		if c.p.HasRole(r) {
+			return nil
+		}
+	}
+	return errForbidden
+}
+
+var adminRoles = []string{authn.RoleServiceOwner, authn.RoleSecurityReviewer, authn.RoleOperator, authn.RoleAuditor}
+
+// privileged requires a role plus a phishing resistant, recent sign-in.
+func (s *Server) privileged(c *reqCtx, roles ...string) error {
+	if err := c.need(roles...); err != nil {
+		return err
+	}
+	if !c.p.StrongAuth() {
+		return fail(http.StatusForbidden, "strong_authentication_required", "this change requires a passkey or hardware key sign-in")
+	}
+	if !c.p.Fresh(s.now(), s.Config.PrivilegedFreshness) {
+		return fail(http.StatusForbidden, "fresh_authentication_required", "sign in again to make this change")
+	}
+	return nil
+}
+
+func (c *reqCtx) envFrom(bodyEnv string) (string, error) {
+	if bodyEnv == "" {
+		return c.env, nil
+	}
+	if !nameRe.MatchString(bodyEnv) {
+		return "", fail(http.StatusBadRequest, "invalid_name", "invalid environment name")
+	}
+	return bodyEnv, nil
+}
+
+// auditEvent builds an audit record for an action of the caller.
+func (c *reqCtx) audit(action, resource, outcome, reason string, detail any) *store.AuditEvent {
+	e := &store.AuditEvent{Source: "control", Actor: c.p.Subject, Action: action, Resource: resource, Outcome: outcome, Reason: reason, TraceID: c.id}
+	if detail != nil {
+		e.Detail, _ = json.Marshal(detail)
+	}
+	return e
+}
+
+// ---- wake-ups for long polling instances -----------------------------------
+
+type hub struct {
+	mu sync.Mutex
+	ch map[string]chan struct{}
+}
+
+func (h *hub) wait(key string) <-chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ch == nil {
+		h.ch = map[string]chan struct{}{}
+	}
+	c, ok := h.ch[key]
+	if !ok {
+		c = make(chan struct{})
+		h.ch[key] = c
+	}
+	return c
+}
+
+func (h *hub) wake(key string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c, ok := h.ch[key]; ok {
+		close(c)
+		delete(h.ch, key)
+	}
+}
+
+// ---- compiled policy cache -------------------------------------------------
+
+type engineCache struct {
+	mu sync.Mutex
+	m  map[string]*compile.Result
+}
+
+func (c *engineCache) get(tenant, env string, rev *store.Revision) (*compile.Result, error) {
+	key := tenant + "/" + env + "/" + rev.Hash
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r, ok := c.m[key]; ok {
+		return r, nil
+	}
+	res, err := compile.Source(tenant, env, []byte(rev.Source))
+	if err != nil {
+		return nil, err
+	}
+	if c.m == nil || len(c.m) > 256 {
+		c.m = map[string]*compile.Result{}
+	}
+	c.m[key] = res
+	return res, nil
+}
+
+// ---- routes ----------------------------------------------------------------
+
+// Handler returns the administrative API (bearer authenticated).
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	h := func(pattern string, fn handler) { mux.HandleFunc(pattern, s.user(fn)) }
+
+	h("GET /v1/me", s.me)
+	h("GET /v1/overview", s.overview)
+	h("GET /v1/services", s.listServices)
+	h("GET /v1/exposure/{service}", s.exposureOf)
+
+	h("POST /v1/policies/validate", s.validatePolicy)
+	h("POST /v1/policies", s.createRevision)
+	h("GET /v1/policies", s.listRevisions)
+	h("GET /v1/policies/{number}", s.getRevision)
+	h("POST /v1/policies/{number}/approvals", s.approveRevision)
+	h("GET /v1/drafts/{environment}", s.getDraft)
+	h("PUT /v1/drafts/{environment}", s.putDraft)
+	h("GET /v1/management", s.getManagement)
+	h("PUT /v1/management", s.putManagement)
+
+	h("POST /v1/simulations", s.simulate)
+	h("POST /v1/releases", s.createRelease)
+	h("GET /v1/releases", s.listReleases)
+	h("GET /v1/releases/{id}", s.getRelease)
+	h("POST /v1/releases/{id}/halt", s.haltRelease)
+
+	h("POST /v1/devices", s.registerDevice)
+	h("GET /v1/devices", s.listDevices)
+	h("DELETE /v1/devices/{id}", s.removeDevice)
+	h("POST /v1/sessions", s.openSession)
+	h("GET /v1/sessions", s.listSessions)
+	h("POST /v1/sessions/{id}/revoke", s.revokeSession)
+	h("POST /v1/subjects/{subject}/revoke", s.revokeSubject)
+	h("GET /v1/revocations", s.revocationStatus)
+	h("POST /v1/break-glass", s.breakGlass)
+
+	h("POST /v1/delegations", s.createDelegation)
+	h("GET /v1/delegations", s.listDelegations)
+	h("POST /v1/delegations/{id}/revoke", s.revokeDelegation)
+
+	h("GET /v1/instances", s.listInstances)
+	h("GET /v1/findings", s.listFindings)
+	h("POST /v1/evidence", s.submitEvidence)
+	h("GET /v1/evidence", s.listEvidence)
+	h("POST /v1/incidents", s.openIncident)
+	h("GET /v1/incidents", s.listIncidents)
+	h("GET /v1/incidents/{id}", s.getIncident)
+	h("POST /v1/incidents/{id}/contain", s.containIncident)
+	h("POST /v1/incidents/{id}/close", s.closeIncident)
+
+	h("GET /v1/audit", s.listAudit)
+	h("GET /v1/audit/verify", s.verifyAudit)
+	h("POST /v1/audit/checkpoint", s.checkpointAudit)
+
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
+	return mux
+}
+
+// InstanceHandler returns the API enforcement points and workloads use. It
+// must be served with mutual TLS.
+func (s *Server) InstanceHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /agent/v1/sync", s.sync)
+	mux.HandleFunc("POST /v1/operations/{name}/authorize", s.authorizeOperation)
+	mux.HandleFunc("POST /v1/delegations/{id}/children", s.delegateChild)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
+	return mux
+}
+
+// tx runs fn in a transaction of the caller's organisation.
+func (s *Server) tx(c *reqCtx, fn func(store.Tx) error) error {
+	return s.Store.Tx(c.r.Context(), c.p.Tenant, fn)
+}
+
+func (s *Server) me(c *reqCtx) (*response, error) {
+	return ok(map[string]any{
+		"tenant": c.p.Tenant, "subject": c.p.Subject, "name": c.p.Name, "groups": c.p.Groups, "roles": c.p.Roles,
+		"stitRoles": c.p.StitRoles, "strongAuth": c.p.StrongAuth(), "authTime": c.p.AuthTime, "environment": c.env,
+	})
+}
+
+func atoi64(s string) int64 {
+	n, _ := strconv.ParseInt(s, 10, 64)
+	return n
+}

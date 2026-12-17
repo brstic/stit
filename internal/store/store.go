@@ -147,6 +147,12 @@ type AuditQuery struct {
 	Outcome  string
 	Source   string
 	From, To time.Time
+	// BeforeSeq, when positive, only returns events with a lower sequence.
+	BeforeSeq int64
+	// Descending returns the newest events first.
+	Descending bool
+	// ActionPrefix matches every action that starts with it.
+	ActionPrefix string
 }
 
 // OutboxItem is a message waiting to be delivered to another system.
@@ -219,6 +225,9 @@ type Store interface {
 
 	IdempotencyBegin(ctx context.Context, k IdemKey, bodyHash string) (IdemState, *IdemRecord, error)
 	IdempotencyFinish(ctx context.Context, k IdemKey, rec IdemRecord) error
+	// IdempotencyAbort forgets a key whose request had no definite outcome,
+	// so a retry runs again.
+	IdempotencyAbort(ctx context.Context, k IdemKey) error
 
 	budget.Ledger
 	grant.ReplayStore
