@@ -186,7 +186,7 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, e := range fresh {
 			outcome := "ok"
-			if strings.HasSuffix(e.Type, ".deny") || e.Type == "lease.lost" || e.Type == "sandbox.inactive" {
+			if strings.HasSuffix(e.Type, ".deny") || strings.HasSuffix(e.Type, ".refused") || e.Type == "lease.lost" || e.Type == "sandbox.inactive" {
 				outcome = "deny"
 			}
 			if err := tx.AppendAudit(&store.AuditEvent{

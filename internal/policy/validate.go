@@ -577,6 +577,18 @@ func (c *compiler) operation(ref string, o *OperationPolicy) {
 	if needsAmount && l.MaxAmount == 0 {
 		c.err("missing_field", ref, "%s needs limits.maxAmount", CheckAmount)
 	}
+	if l.ApprovalAbove > 0 {
+		switch {
+		case l.Approver == "":
+			c.err("missing_field", ref, "limits.approvalAbove needs limits.approver: who confirms the large amounts")
+		case l.Approver == sp.Principal:
+			c.err("invalid_value", ref, "limits.approver must differ from the principal that asks for the operation")
+		case !strings.HasPrefix(l.Approver, "role:") && !strings.HasPrefix(l.Approver, "group:") && !strings.HasPrefix(l.Approver, "user:"):
+			c.err("invalid_value", ref, "limits.approver must be a role:, group: or user: principal")
+		}
+	} else if l.Approver != "" {
+		c.err("invalid_value", ref, "limits.approver has no effect without limits.approvalAbove")
+	}
 }
 
 func isReadOperation(op string) bool {

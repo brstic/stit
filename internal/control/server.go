@@ -207,6 +207,8 @@ type response struct {
 }
 
 func ok(body any) (*response, error) { return &response{Status: http.StatusOK, Body: body}, nil }
+func authnBearer(c *reqCtx) string   { return authn.Bearer(c.r) }
+
 func created(body any) (*response, error) {
 	return &response{Status: http.StatusCreated, Body: body}, nil
 }
@@ -277,6 +279,13 @@ func (s *Server) user(h handler) http.HandlerFunc {
 		}
 		if !nameRe.MatchString(c.env) || !nameRe.MatchString(p.Tenant) {
 			s.writeError(w, c.id, fail(http.StatusBadRequest, "invalid_name", "invalid environment or organisation name"))
+			return
+		}
+		// A sign-in that predates the revocation of its subject is as dead
+		// as the sessions it opened: the person signs in again, the thief
+		// cannot.
+		if err := s.subjectLive(r.Context(), p, c.env); err != nil {
+			s.writeError(w, c.id, mapError(err))
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -499,6 +508,7 @@ func (s *Server) Handler() http.Handler {
 	h("GET /v1/revocations", s.revocationStatus)
 	h("POST /v1/break-glass", s.breakGlass)
 
+	h("POST /v1/operations/{name}/approvals", s.approveOperation)
 	h("POST /v1/delegations", s.createDelegation)
 	h("GET /v1/delegations", s.listDelegations)
 	h("POST /v1/delegations/{id}/revoke", s.revokeDelegation)

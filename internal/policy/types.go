@@ -223,6 +223,9 @@ type OperationLimits struct {
 	MaxAmount int64 `yaml:"maxAmount,omitempty" json:"maxAmount,omitempty"`
 	// ApprovalAbove requires an independent confirmation above this amount.
 	ApprovalAbove int64 `yaml:"approvalAbove,omitempty" json:"approvalAbove,omitempty"`
+	// Approver is the principal that may give that confirmation. Required
+	// with ApprovalAbove; the requester can never approve their own request.
+	Approver string `yaml:"approver,omitempty" json:"approver,omitempty"`
 	// TenantAmountPerDay caps the cumulative amount per tenant and day.
 	TenantAmountPerDay int64 `yaml:"tenantAmountPerDay,omitempty" json:"tenantAmountPerDay,omitempty"`
 }

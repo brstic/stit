@@ -109,6 +109,9 @@ func (s *Server) authorizeOperation(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		p, err := s.Auth.Verify(ctx, req.SubjectToken)
+		if err == nil && p.Tenant == tenant {
+			err = s.subjectLive(ctx, p, env)
+		}
 		if err != nil || p.Tenant != tenant {
 			// A token of another organisation is as good as no token. The
 			// attempt is recorded: a workload asking on behalf of nobody is

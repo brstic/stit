@@ -100,6 +100,6 @@ spec:
   checks: [tenant_matches_verified_identity, payment_confirmed, payment_not_refunded, amount_within_limit, recipient_confirmed]
   grant: {audience: orders-broker, ttlSeconds: 60, maxUses: 1, bindToClientKey: true}
   budgets: {principalPerMinute: 10, tenantPerMinute: 60}
-  limits: {maxAmount: 5000000, approvalAbove: 500000, tenantAmountPerDay: 50000000}
+  limits: {maxAmount: 5000000, approvalAbove: 500000, approver: "role:support-lead", tenantAmountPerDay: 50000000}
   binding: true
   onDependencyFailure: deny

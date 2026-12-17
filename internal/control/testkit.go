@@ -68,6 +68,8 @@ var harnessUsers = []struct {
 	{"c-88", nil, []string{"customer"}, nil, []string{"pwd"}},
 	{"ana-analyst", nil, []string{"analyst"}, nil, []string{"pwd"}},
 	{"sava", nil, []string{"support"}, nil, []string{"hwk"}},
+	{"lena", nil, []string{"support-lead"}, nil, []string{"hwk"}},
+	{"s-2", nil, []string{"support"}, nil, []string{"hwk"}},
 	{"dual", []string{"dev"}, nil, []string{authn.RoleServiceOwner, authn.RoleSecurityReviewer, authn.RoleOperator}, []string{"hwk"}},
 	{"pera", []string{"dev"}, nil, []string{authn.RoleOperator}, []string{"pwd"}},
 }
