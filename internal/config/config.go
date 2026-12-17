@@ -1,0 +1,909 @@
+// Package config defines the configuration file of every STIT service
+// binary and loads it.
+//
+// The format is YAML, decoded strictly: an unknown or misspelled key is an
+// error, not a silently ignored setting. Secrets never have to be written
+// into a file: each binary documents the environment variables that override
+// or supply them (see ApplyEnv of each type), and a file that contains a
+// secret anyway is only read when others cannot read it.
+//
+// Commented examples of every file live in deploy/config/.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"net/url"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Duration is a time.Duration written as "15m", "90s", "250ms".
+type Duration time.Duration
+
+// UnmarshalYAML implements yaml.Unmarshaler.
+func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
+	var s string
+	if err := n.Decode(&s); err != nil {
+		return fmt.Errorf("line %d: a duration such as \"15m\" is expected", n.Line)
+	}
+	v, err := time.ParseDuration(strings.TrimSpace(s))
+	if err != nil || v < 0 {
+		return fmt.Errorf("line %d: %q is not a duration (examples: 30s, 15m, 1h)", n.Line, s)
+	}
+	*d = Duration(v)
+	return nil
+}
+
+// D returns the value as a time.Duration.
+func (d Duration) D() time.Duration { return time.Duration(d) }
+
+// Or returns the value, or def when it is zero.
+func (d Duration) Or(def time.Duration) time.Duration {
+	if d == 0 {
+		return def
+	}
+	return time.Duration(d)
+}
+
+// Load reads a YAML configuration file into v. Unknown keys, several
+// documents in one file and an empty file are errors.
+func Load(path string, v any) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := Parse(raw, v); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
+// Parse decodes YAML strictly into v.
+func Parse(raw []byte, v any) error {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(v); err != nil {
+		if errors.Is(err, io.EOF) {
+			return errors.New("the configuration is empty")
+		}
+		return err
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return errors.New("the configuration must be a single YAML document")
+	}
+	return nil
+}
+
+// Getenv is how environment overrides are read; tests replace it.
+type Getenv func(string) string
+
+// problems collects validation errors so that a broken file is reported in
+// one go instead of one key per start attempt.
+type problems []string
+
+func (p *problems) add(format string, a ...any) { *p = append(*p, fmt.Sprintf(format, a...)) }
+
+func (p *problems) require(key, value string) {
+	if strings.TrimSpace(value) == "" {
+		p.add("%s is required", key)
+	}
+}
+
+func (p problems) err() error {
+	if len(p) == 0 {
+		return nil
+	}
+	return errors.New("invalid configuration: " + strings.Join(p, "; "))
+}
+
+// TLSFiles names a certificate, its private key and the CA that peers must
+// chain to. Which of the three a listener or client needs is stated where
+// the type is used.
+type TLSFiles struct {
+	Cert string `yaml:"cert"`
+	Key  string `yaml:"key"`
+	CA   string `yaml:"ca"`
+}
+
+// Set reports whether a certificate and key are configured.
+func (t TLSFiles) Set() bool { return t.Cert != "" && t.Key != "" }
+
+func (t TLSFiles) check(p *problems, key string, needCA bool) {
+	p.require(key+".cert", t.Cert)
+	p.require(key+".key", t.Key)
+	if needCA {
+		p.require(key+".ca", t.CA)
+	}
+}
+
+// Store selects a database.
+type Store struct {
+	// Driver is "postgres" or "memory". Memory keeps nothing across a
+	// restart and is meant for evaluation.
+	Driver string `yaml:"driver"`
+	// URL is the PostgreSQL connection string. Prefer the environment
+	// variable the binary documents (STIT_DATABASE_URL) so that the password
+	// is not in a file.
+	URL string `yaml:"url"`
+	// AppRole is the unprivileged role every transaction switches to
+	// ("stit_app", created by the migrations). Set it to "none" when the
+	// connection already logs in as that role.
+	AppRole string `yaml:"appRole"`
+	// Migrate applies pending migrations at start. It needs a connection
+	// that owns the schema; leave it off and run the migrate subcommand
+	// from a deployment job otherwise.
+	Migrate bool `yaml:"migrate"`
+}
+
+// check validates the store; envVar is the variable that carries the URL of
+// this binary, named in the message because that is where it belongs.
+func (s *Store) check(p *problems, key, envVar string) {
+	switch s.Driver {
+	case "memory":
+	case "postgres":
+		if s.URL == "" {
+			p.add("the postgres driver needs the database URL: set the environment variable %s (or %s.url)", envVar, key)
+		}
+	default:
+		p.add("%s.driver must be \"postgres\" or \"memory\"", key)
+	}
+}
+
+// Health configures the plain HTTP listener for liveness and readiness
+// probes. It serves nothing else and is off when Listen is empty.
+type Health struct {
+	Listen string `yaml:"listen"`
+}
+
+// OIDC pins the identity provider whose tokens are accepted.
+type OIDC struct {
+	// Issuer is the issuer URL; its discovery document and key set are
+	// fetched from there, never from a token.
+	Issuer string `yaml:"issuer"`
+	// Audience is the client id tokens must be issued for.
+	Audience string `yaml:"audience"`
+	// DefaultRisk is used when the provider sends no risk signal. Empty
+	// treats an absent signal as unknown, which policy treats as high.
+	DefaultRisk string `yaml:"defaultRisk"`
+	// CA is a PEM file with the CA of the issuer's HTTPS certificate, for
+	// providers that are not signed by a public CA. Empty uses the system
+	// roots.
+	CA string `yaml:"ca"`
+}
+
+func (o OIDC) check(p *problems, key string) {
+	p.require(key+".issuer", o.Issuer)
+	p.require(key+".audience", o.Audience)
+	if o.Issuer != "" {
+		if u, err := url.Parse(o.Issuer); err != nil || u.Scheme != "https" || u.Host == "" {
+			p.add("%s.issuer must be an https URL", key)
+		}
+	}
+	switch o.DefaultRisk {
+	case "", "low", "medium", "high":
+	default:
+		p.add("%s.defaultRisk must be low, medium or high", key)
+	}
+}
+
+func checkListen(p *problems, key, addr string) {
+	if addr == "" {
+		p.add("%s is required", key)
+		return
+	}
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		p.add("%s must be host:port (got %q)", key, addr)
+	}
+}
+
+// IsLoopback reports whether a listen address is bound to the loopback
+// interface only.
+func IsLoopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func checkName(p *problems, key, v string) {
+	if v == "" {
+		p.add("%s is required", key)
+		return
+	}
+	if len(v) > 63 {
+		p.add("%s is too long", key)
+		return
+	}
+	for _, c := range v {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_') {
+			p.add("%s may only contain a-z, 0-9, '-', '.' and '_' (got %q)", key, v)
+			return
+		}
+	}
+}
+
+func checkHTTPSURL(p *problems, key, v string) {
+	if v == "" {
+		p.add("%s is required", key)
+		return
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.Path != "" && u.Path != "/" || u.RawQuery != "" {
+		p.add("%s must be an https base URL without a path (got %q)", key, v)
+	}
+}
+
+// ---- stit-control ----------------------------------------------------------
+
+// Listener is an address with the certificate served on it.
+type Listener struct {
+	Listen string   `yaml:"listen"`
+	TLS    TLSFiles `yaml:"tls"`
+}
+
+// Tenant names an organisation and the environments whose rollouts and audit
+// trail the background loops look after.
+type Tenant struct {
+	Name         string   `yaml:"name"`
+	Environments []string `yaml:"environments"`
+}
+
+// DevUser is a person of the development identity provider.
+type DevUser struct {
+	Subject   string   `yaml:"subject"`
+	Name      string   `yaml:"name"`
+	Tenant    string   `yaml:"tenant"`
+	Groups    []string `yaml:"groups"`
+	Roles     []string `yaml:"roles"`
+	StitRoles []string `yaml:"stitRoles"`
+	// AMR lists authentication methods; "hwk" stands for a passkey.
+	AMR  []string `yaml:"amr"`
+	Risk string   `yaml:"risk"`
+}
+
+// Control is the configuration of stit-control.
+//
+// Environment: STIT_DATABASE_URL overrides store.url;
+// STIT_OUTBOX_WEBHOOK_SECRET supplies the key that signs outbox deliveries.
+type Control struct {
+	TrustDomain string `yaml:"trustDomain"`
+	// Issuer is the grant issuer id enforcement points pin. It must equal
+	// the issuer in the trust file.
+	Issuer string `yaml:"issuer"`
+	Store  Store  `yaml:"store"`
+	Keys   struct {
+		// Dir holds grant.key, lease.key, revocation.key, bundle.key and
+		// audit.key (mode 0600), as written by `stit keys generate`.
+		Dir string `yaml:"dir"`
+	} `yaml:"keys"`
+	// API is the user API: bearer authenticated, served with TLS. The
+	// certificate is whatever browsers and the CLI should trust; the CA
+	// member is not used.
+	API Listener `yaml:"api"`
+	// Instance is the API of enforcement points and workloads: mutual TLS
+	// with the deployment CA; the caller is identified by its certificate.
+	Instance Listener `yaml:"instance"`
+	Auth     struct {
+		OIDC OIDC `yaml:"oidc"`
+	} `yaml:"auth"`
+	Signer struct {
+		// URL is the base URL of stit-signer.
+		URL string `yaml:"url"`
+		// Name, when set, is the name the signer's certificate must carry
+		// (spiffe://<trustDomain>/signer/<name>).
+		Name string `yaml:"name"`
+	} `yaml:"signer"`
+	// Relays are the client addresses of the relays, handed to users with a
+	// session.
+	Relays  []string `yaml:"relays"`
+	Tenants []Tenant `yaml:"tenants"`
+	Audit   struct {
+		// AnchorDir is where signed checkpoints of the audit chain are
+		// appended. Put it on storage the database administrators cannot
+		// write. Empty disables checkpoints.
+		AnchorDir          string   `yaml:"anchorDir"`
+		CheckpointInterval Duration `yaml:"checkpointInterval"`
+	} `yaml:"audit"`
+	Outbox struct {
+		// Sink is "log" (one JSON log line per message) or "webhook".
+		Sink     string   `yaml:"sink"`
+		Interval Duration `yaml:"interval"`
+		Webhook  struct {
+			URL string `yaml:"url"`
+		} `yaml:"webhook"`
+		// WebhookSecret comes from STIT_OUTBOX_WEBHOOK_SECRET only.
+		WebhookSecret string `yaml:"-"`
+	} `yaml:"outbox"`
+	Rollout struct {
+		Stages       []int    `yaml:"stages"`
+		Soak         Duration `yaml:"soak"`
+		SilenceHalt  Duration `yaml:"silenceHalt"`
+		TickInterval Duration `yaml:"tickInterval"`
+	} `yaml:"rollout"`
+	BundleTTL           Duration `yaml:"bundleTTL"`
+	LeaseTTL            Duration `yaml:"leaseTTL"`
+	PrivilegedFreshness Duration `yaml:"privilegedFreshness"`
+	MinAgentVersion     string   `yaml:"minAgentVersion"`
+	MaxDelegationDepth  int      `yaml:"maxDelegationDepth"`
+	Health              Health   `yaml:"health"`
+	// Dev is read only when the binary runs with --dev.
+	Dev struct {
+		// Users replaces the built-in Workshop people.
+		Users []DevUser `yaml:"users"`
+		// TokenTTL is the lifetime of development tokens (default 1h).
+		TokenTTL Duration `yaml:"tokenTTL"`
+		// ClientID is the OIDC client id of the CLI (default "stit-cli").
+		ClientID string `yaml:"clientID"`
+	} `yaml:"dev"`
+}
+
+// ApplyEnv applies the environment overrides.
+func (c *Control) ApplyEnv(env Getenv) {
+	if v := env("STIT_DATABASE_URL"); v != "" {
+		c.Store.URL = v
+	}
+	c.Outbox.WebhookSecret = env("STIT_OUTBOX_WEBHOOK_SECRET")
+}
+
+// Validate checks the configuration. dev is true when the binary was started
+// with --dev.
+func (c *Control) Validate(dev bool) error {
+	var p problems
+	checkName(&p, "trustDomain", c.TrustDomain)
+	c.Store.check(&p, "store", "STIT_DATABASE_URL")
+	p.require("keys.dir", c.Keys.Dir)
+	checkListen(&p, "api.listen", c.API.Listen)
+	checkListen(&p, "instance.listen", c.Instance.Listen)
+	c.Instance.TLS.check(&p, "instance.tls", true)
+	if dev {
+		// The development identity provider signs in whoever asks.
+		if c.API.Listen != "" && !IsLoopback(c.API.Listen) {
+			p.add("--dev requires api.listen on a loopback address (got %q): the development identity provider has no passwords", c.API.Listen)
+		}
+		if c.API.TLS.Cert != "" || c.API.TLS.Key != "" {
+			c.API.TLS.check(&p, "api.tls", false)
+		}
+	} else {
+		c.API.TLS.check(&p, "api.tls", false)
+		c.Auth.OIDC.check(&p, "auth.oidc")
+		if len(c.Dev.Users) > 0 {
+			p.add("dev.users is only allowed together with --dev")
+		}
+	}
+	checkHTTPSURL(&p, "signer.url", c.Signer.URL)
+	if c.Signer.Name != "" {
+		checkName(&p, "signer.name", c.Signer.Name)
+	}
+	seen := map[string]bool{}
+	for i, t := range c.Tenants {
+		key := fmt.Sprintf("tenants[%d]", i)
+		checkName(&p, key+".name", t.Name)
+		if seen[t.Name] {
+			p.add("%s.name %q is listed twice", key, t.Name)
+		}
+		seen[t.Name] = true
+		if len(t.Environments) == 0 {
+			p.add("%s.environments must name at least one environment", key)
+		}
+		for j, e := range t.Environments {
+			checkName(&p, fmt.Sprintf("%s.environments[%d]", key, j), e)
+		}
+	}
+	for i, r := range c.Relays {
+		if _, _, err := net.SplitHostPort(r); err != nil {
+			p.add("relays[%d] must be host:port (got %q)", i, r)
+		}
+	}
+	switch c.Outbox.Sink {
+	case "", "log":
+	case "webhook":
+		if u, err := url.Parse(c.Outbox.Webhook.URL); err != nil || u.Scheme != "https" || u.Host == "" {
+			p.add("outbox.webhook.url must be an https URL")
+		}
+		if len(c.Outbox.WebhookSecret) < 16 {
+			p.add("the webhook sink needs STIT_OUTBOX_WEBHOOK_SECRET (at least 16 characters)")
+		}
+	default:
+		p.add("outbox.sink must be \"log\" or \"webhook\"")
+	}
+	for i, s := range c.Rollout.Stages {
+		if s < 1 || s > 100 || i > 0 && s <= c.Rollout.Stages[i-1] {
+			p.add("rollout.stages must be increasing percentages")
+			break
+		}
+	}
+	if n := len(c.Rollout.Stages); n > 0 && c.Rollout.Stages[n-1] != 100 {
+		p.add("rollout.stages must end at 100")
+	}
+	if c.Health.Listen != "" {
+		checkListen(&p, "health.listen", c.Health.Listen)
+	}
+	return p.err()
+}
+
+// ---- stit-signer -----------------------------------------------------------
+
+// Signer is the configuration of stit-signer, the independent cosigner of
+// policy bundles. It has no secrets besides the key file.
+type Signer struct {
+	TrustDomain string `yaml:"trustDomain"`
+	// Listen is served with mutual TLS; only the control plane's
+	// certificate is admitted. TLS.Cert carries
+	// spiffe://<trustDomain>/signer/<name>.
+	Listen string   `yaml:"listen"`
+	TLS    TLSFiles `yaml:"tls"`
+	// KeyDir holds cosign.key (mode 0600).
+	KeyDir string `yaml:"keyDir"`
+	// ControlKeys are the release keys of the control plane: key id to
+	// public key (base64url). ControlKeysFile is a JSON file with the same
+	// map, as written by `stit keys generate`.
+	ControlKeys     map[string]string `yaml:"controlKeys"`
+	ControlKeysFile string            `yaml:"controlKeysFile"`
+	// Approvers maps a reviewer (the subject of their sign-in) to the
+	// device keys they may sign approvals with (`stit device pubkey`).
+	// ApproversFile is a YAML or JSON file with the same map.
+	Approvers     map[string][]string `yaml:"approvers"`
+	ApproversFile string              `yaml:"approversFile"`
+	// MinApprovals is how many distinct reviewers other than the author
+	// must have signed (default 1). Zero is refused unless the binary runs
+	// with --dev.
+	MinApprovals *int `yaml:"minApprovals"`
+	// MaxValidity bounds the validity window of a bundle (default 1h).
+	MaxValidity Duration `yaml:"maxValidity"`
+	// StatePath is the file in which the signer remembers what it signed.
+	StatePath string `yaml:"statePath"`
+	Health    Health `yaml:"health"`
+}
+
+// ApplyEnv applies the environment overrides (none).
+func (c *Signer) ApplyEnv(Getenv) {}
+
+// Approvals returns the effective minimum number of approvals.
+func (c *Signer) Approvals() int {
+	if c.MinApprovals == nil {
+		return 1
+	}
+	return *c.MinApprovals
+}
+
+// Validate checks the configuration.
+func (c *Signer) Validate(dev bool) error {
+	var p problems
+	checkName(&p, "trustDomain", c.TrustDomain)
+	checkListen(&p, "listen", c.Listen)
+	c.TLS.check(&p, "tls", true)
+	p.require("keyDir", c.KeyDir)
+	if len(c.ControlKeys) == 0 && c.ControlKeysFile == "" {
+		p.add("controlKeys or controlKeysFile is required")
+	}
+	switch n := c.Approvals(); {
+	case n < 0:
+		p.add("minApprovals cannot be negative")
+	case n == 0 && !dev:
+		p.add("minApprovals: 0 disables the approval check and is only accepted with --dev")
+	case n > 0 && len(c.Approvers) == 0 && c.ApproversFile == "":
+		p.add("approvers or approversFile is required when minApprovals is above zero")
+	}
+	if !dev {
+		p.require("statePath", c.StatePath)
+	}
+	if c.Health.Listen != "" {
+		checkListen(&p, "health.listen", c.Health.Listen)
+	}
+	return p.err()
+}
+
+// ---- stit-relay ------------------------------------------------------------
+
+// Relay is the configuration of stit-relay: one relay of one zone.
+type Relay struct {
+	TrustDomain string `yaml:"trustDomain"`
+	Zone        string `yaml:"zone"`
+	// Tunnel is where connectors dial in (mutual TLS, ALPN stit-tunnel/1).
+	Tunnel struct {
+		Listen string `yaml:"listen"`
+	} `yaml:"tunnel"`
+	// Clients is where users connect (TLS, the relay's certificate).
+	Clients struct {
+		Listen string `yaml:"listen"`
+	} `yaml:"clients"`
+	// TLS.Cert carries spiffe://<trustDomain>/relay/<zone>.
+	TLS TLSFiles `yaml:"tls"`
+	// Trust is the trust file (`stit keys generate`); the relay uses the
+	// grant keys in it to refuse garbage before it reaches a connector.
+	Trust                string   `yaml:"trust"`
+	MaxFlows             int      `yaml:"maxFlows"`
+	MaxFlowsPerConnector int      `yaml:"maxFlowsPerConnector"`
+	HelloInterval        Duration `yaml:"helloInterval"`
+	SetupTimeout         Duration `yaml:"setupTimeout"`
+	Health               Health   `yaml:"health"`
+}
+
+// ApplyEnv applies the environment overrides (none).
+func (c *Relay) ApplyEnv(Getenv) {}
+
+// Validate checks the configuration.
+func (c *Relay) Validate() error {
+	var p problems
+	checkName(&p, "trustDomain", c.TrustDomain)
+	checkName(&p, "zone", c.Zone)
+	checkListen(&p, "tunnel.listen", c.Tunnel.Listen)
+	checkListen(&p, "clients.listen", c.Clients.Listen)
+	c.TLS.check(&p, "tls", true)
+	p.require("trust", c.Trust)
+	if c.MaxFlows < 0 || c.MaxFlowsPerConnector < 0 {
+		p.add("maxFlows and maxFlowsPerConnector cannot be negative")
+	}
+	if c.Health.Listen != "" {
+		checkListen(&p, "health.listen", c.Health.Listen)
+	}
+	return p.err()
+}
+
+// ---- enforcement points (gateway, broker) ----------------------------------
+
+// Point is what every Go enforcement point configures: who it is, where the
+// control plane is and what it pins.
+type Point struct {
+	TrustDomain string `yaml:"trustDomain"`
+	Tenant      string `yaml:"tenant"`
+	Environment string `yaml:"environment"`
+	// Name is the instance name; it must equal the name in the certificate.
+	Name string `yaml:"name"`
+	// Identity is the workload certificate of this instance and the
+	// deployment CA.
+	Identity TLSFiles `yaml:"identity"`
+	Control  struct {
+		// URL is the base URL of the control plane's instance API.
+		URL string `yaml:"url"`
+	} `yaml:"control"`
+	// Trust is the trust file.
+	Trust string `yaml:"trust"`
+	// StateDir keeps the active bundle and the newest revocation notice
+	// across restarts.
+	StateDir string `yaml:"stateDir"`
+	// SyncWaitSeconds is the long-poll duration (default 20; it must stay
+	// below a third of the lease lifetime).
+	SyncWaitSeconds int `yaml:"syncWaitSeconds"`
+	Queue           struct {
+		// Capacity bounds the local audit queue (default 10000).
+		Capacity int `yaml:"capacity"`
+		// Persist keeps the queue in StateDir, encrypted with the key from
+		// STIT_QUEUE_KEY (32 bytes, base64).
+		Persist bool `yaml:"persist"`
+		// Key comes from STIT_QUEUE_KEY only.
+		Key string `yaml:"-"`
+	} `yaml:"queue"`
+}
+
+func (c *Point) applyEnv(env Getenv) { c.Queue.Key = env("STIT_QUEUE_KEY") }
+
+func (c *Point) check(p *problems, needControl bool) {
+	checkName(p, "trustDomain", c.TrustDomain)
+	checkName(p, "tenant", c.Tenant)
+	checkName(p, "environment", c.Environment)
+	checkName(p, "name", c.Name)
+	c.Identity.check(p, "identity", true)
+	if needControl {
+		checkHTTPSURL(p, "control.url", c.Control.URL)
+		p.require("trust", c.Trust)
+		if c.SyncWaitSeconds < 0 || c.SyncWaitSeconds > 20 {
+			p.add("syncWaitSeconds must be between 0 and 20")
+		}
+		if c.Queue.Persist {
+			if c.StateDir == "" {
+				p.add("queue.persist needs stateDir")
+			}
+			if c.Queue.Key == "" {
+				p.add("queue.persist needs STIT_QUEUE_KEY (32 random bytes, base64)")
+			}
+		}
+	}
+}
+
+// Backend is where the gateway forwards the requests of one workload.
+type Backend struct {
+	// URL is the base URL of the application. It comes from here, never
+	// from a request.
+	URL string `yaml:"url"`
+	// MTLS makes the gateway present its certificate and require the
+	// backend to hold the workload certificate of the same name.
+	MTLS bool `yaml:"mtls"`
+}
+
+// SecretSource says where a secret referenced by policy comes from: an
+// environment variable or a file that only the gateway can read.
+type SecretSource struct {
+	Env  string `yaml:"env"`
+	File string `yaml:"file"`
+}
+
+// Gateway is the configuration of stit-gateway.
+//
+// Environment: STIT_QUEUE_KEY; the variables named under secrets.
+type Gateway struct {
+	Point `yaml:",inline"`
+	// Listen is the public listener. With TLS configured the gateway
+	// terminates TLS itself; without it, it expects a TLS terminating load
+	// balancer listed in trustedProxies.
+	Listen string   `yaml:"listen"`
+	TLS    TLSFiles `yaml:"tls"`
+	// Scheme is what clients used to reach the gateway (default "https").
+	Scheme string `yaml:"scheme"`
+	Auth   struct {
+		// OIDC verifies end-user tokens. Without it no request is
+		// authenticated and only anonymous routes work.
+		OIDC *OIDC `yaml:"oidc"`
+	} `yaml:"auth"`
+	// Backends and Static are keyed by workload name.
+	Backends   map[string]Backend `yaml:"backends"`
+	Static     map[string]string  `yaml:"static"`
+	Quarantine struct {
+		Dir       string `yaml:"dir"`
+		Published string `yaml:"published"`
+	} `yaml:"quarantine"`
+	// Secrets resolves the secret references of webhook routes
+	// ("secret:payment-webhook").
+	Secrets        map[string]SecretSource `yaml:"secrets"`
+	TrustedProxies []string                `yaml:"trustedProxies"`
+	MaxHeaderBytes int                     `yaml:"maxHeaderBytes"`
+	MaxConns       int                     `yaml:"maxConns"`
+	BodyTimeout    Duration                `yaml:"bodyTimeout"`
+	BackendTimeout Duration                `yaml:"backendTimeout"`
+	Health         Health                  `yaml:"health"`
+}
+
+// ApplyEnv applies the environment overrides.
+func (c *Gateway) ApplyEnv(env Getenv) { c.applyEnv(env) }
+
+// Proxies parses TrustedProxies.
+func (c *Gateway) Proxies() ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, s := range c.TrustedProxies {
+		pf, err := netip.ParsePrefix(s)
+		if err != nil {
+			a, aerr := netip.ParseAddr(s)
+			if aerr != nil {
+				return nil, fmt.Errorf("trustedProxies: %q is neither an address nor a prefix", s)
+			}
+			pf = netip.PrefixFrom(a, a.BitLen())
+		}
+		out = append(out, pf)
+	}
+	return out, nil
+}
+
+// Validate checks the configuration.
+func (c *Gateway) Validate() error {
+	var p problems
+	c.check(&p, true)
+	checkListen(&p, "listen", c.Listen)
+	if c.TLS.Cert != "" || c.TLS.Key != "" {
+		c.TLS.check(&p, "tls", false)
+	}
+	switch c.Scheme {
+	case "", "https", "http":
+	default:
+		p.add("scheme must be https or http")
+	}
+	if c.Auth.OIDC != nil {
+		c.Auth.OIDC.check(&p, "auth.oidc")
+	}
+	names := make([]string, 0, len(c.Backends))
+	for n := range c.Backends {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		b := c.Backends[n]
+		u, err := url.Parse(b.URL)
+		if err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
+			p.add("backends.%s.url must be an http or https URL", n)
+			continue
+		}
+		if b.MTLS && u.Scheme != "https" {
+			p.add("backends.%s: mtls needs an https URL", n)
+		}
+	}
+	for ref, s := range c.Secrets {
+		if (s.Env == "") == (s.File == "") {
+			p.add("secrets.%q needs exactly one of env and file", ref)
+		}
+	}
+	if (c.Quarantine.Dir == "") != (c.Quarantine.Published == "") {
+		p.add("quarantine.dir and quarantine.published go together")
+	}
+	if _, err := c.Proxies(); err != nil {
+		p.add("%v", err)
+	}
+	if c.Health.Listen != "" {
+		checkListen(&p, "health.listen", c.Health.Listen)
+	}
+	return p.err()
+}
+
+// Broker domains.
+const (
+	DomainOrders    = "orders"
+	DomainLicensing = "licensing"
+	DomainLedger    = "ledger"
+)
+
+// Broker is the configuration of stit-broker. One process serves one
+// domain of the Workshop example:
+//
+//   - orders: the operations on orders (audience "orders-broker");
+//   - licensing: licence issuing through the isolated licence signer
+//     (audience "license-broker", critical);
+//   - ledger: the payment ledger of the licensing domain, which receives the
+//     payment provider's notifications. It holds the payment key so that the
+//     licence broker does not.
+//
+// Environment: STIT_BROKER_DATABASE_URL overrides store.url; STIT_QUEUE_KEY;
+// STIT_PROVIDER_SECRET is the payment provider's webhook secret (ledger).
+type Broker struct {
+	Point  `yaml:",inline"`
+	Domain string `yaml:"domain"`
+	// Audience overrides the grant audience of the domain.
+	Audience string `yaml:"audience"`
+	// Critical brokers do nothing without a current lease. Default: true
+	// for licensing, false for orders.
+	Critical *bool `yaml:"critical"`
+	// Listen is served with mutual TLS (orders, licensing): the caller is
+	// a workload identified by its certificate. The ledger serves TLS
+	// without client certificates; the provider is authenticated by its
+	// signature.
+	Listen string `yaml:"listen"`
+	// Store is the broker's own database, not the control plane's.
+	Store     Store    `yaml:"store"`
+	CacheTTL  Duration `yaml:"cacheTTL"`
+	Licensing struct {
+		Signer struct {
+			// URL is the base URL of stit-license-signer; Name the name
+			// in its certificate.
+			URL  string `yaml:"url"`
+			Name string `yaml:"name"`
+		} `yaml:"signer"`
+		// ReconcileInterval is how often reserved issuances are finished
+		// (default 30s).
+		ReconcileInterval Duration `yaml:"reconcileInterval"`
+	} `yaml:"licensing"`
+	Ledger struct {
+		// KeyDir holds payment.key (mode 0600).
+		KeyDir string `yaml:"keyDir"`
+		// ProviderSecret comes from STIT_PROVIDER_SECRET only.
+		ProviderSecret string `yaml:"-"`
+	} `yaml:"ledger"`
+	Health Health `yaml:"health"`
+}
+
+// ApplyEnv applies the environment overrides.
+func (c *Broker) ApplyEnv(env Getenv) {
+	c.applyEnv(env)
+	if v := env("STIT_BROKER_DATABASE_URL"); v != "" {
+		c.Store.URL = v
+	}
+	c.Ledger.ProviderSecret = env("STIT_PROVIDER_SECRET")
+}
+
+// GrantAudience returns the audience of the domain.
+func (c *Broker) GrantAudience() string {
+	if c.Audience != "" {
+		return c.Audience
+	}
+	if c.Domain == DomainLicensing {
+		return "license-broker"
+	}
+	return "orders-broker"
+}
+
+// IsCritical returns the effective criticality.
+func (c *Broker) IsCritical() bool {
+	if c.Critical != nil {
+		return *c.Critical
+	}
+	return c.Domain == DomainLicensing
+}
+
+// Validate checks the configuration.
+func (c *Broker) Validate() error {
+	var p problems
+	checkListen(&p, "listen", c.Listen)
+	c.Store.check(&p, "store", "STIT_BROKER_DATABASE_URL")
+	switch c.Domain {
+	case DomainOrders:
+		c.check(&p, true)
+	case DomainLicensing:
+		c.check(&p, true)
+		checkHTTPSURL(&p, "licensing.signer.url", c.Licensing.Signer.URL)
+	case DomainLedger:
+		c.check(&p, false)
+		p.require("ledger.keyDir", c.Ledger.KeyDir)
+		if len(c.Ledger.ProviderSecret) < 16 {
+			p.add("the ledger needs STIT_PROVIDER_SECRET (at least 16 characters)")
+		}
+	default:
+		p.add("domain must be orders, licensing or ledger")
+	}
+	if c.Health.Listen != "" {
+		checkListen(&p, "health.listen", c.Health.Listen)
+	}
+	return p.err()
+}
+
+// ---- stit-license-signer ---------------------------------------------------
+
+// LicenseSigner is the configuration of stit-license-signer, the isolated
+// holder of the licence key.
+//
+// Environment: STIT_LICENSE_DATABASE_URL overrides journal.url.
+type LicenseSigner struct {
+	TrustDomain string `yaml:"trustDomain"`
+	// Listen is served with mutual TLS. TLS.Cert carries
+	// spiffe://<trustDomain>/signer/<name>.
+	Listen string   `yaml:"listen"`
+	TLS    TLSFiles `yaml:"tls"`
+	// KeyDir holds entitle.key (mode 0600).
+	KeyDir string `yaml:"keyDir"`
+	// LedgerKeys are the pinned keys of the payment ledger: key id to
+	// public key (base64url). LedgerKeysFile is a JSON file with that map.
+	LedgerKeys     map[string]string `yaml:"ledgerKeys"`
+	LedgerKeysFile string            `yaml:"ledgerKeysFile"`
+	// Catalog maps a product to the rights its purchase includes.
+	Catalog map[string][]string `yaml:"catalog"`
+	// Journal is the signer's own record of what it issued.
+	Journal Store `yaml:"journal"`
+	// Allow lists the SPIFFE ids of the licence brokers that may call.
+	Allow  []string `yaml:"allow"`
+	Health Health   `yaml:"health"`
+}
+
+// ApplyEnv applies the environment overrides.
+func (c *LicenseSigner) ApplyEnv(env Getenv) {
+	if v := env("STIT_LICENSE_DATABASE_URL"); v != "" {
+		c.Journal.URL = v
+	}
+}
+
+// Validate checks the configuration.
+func (c *LicenseSigner) Validate() error {
+	var p problems
+	checkName(&p, "trustDomain", c.TrustDomain)
+	checkListen(&p, "listen", c.Listen)
+	c.TLS.check(&p, "tls", true)
+	p.require("keyDir", c.KeyDir)
+	if len(c.LedgerKeys) == 0 && c.LedgerKeysFile == "" {
+		p.add("ledgerKeys or ledgerKeysFile is required")
+	}
+	if len(c.Catalog) == 0 {
+		p.add("catalog must name at least one product")
+	}
+	c.Journal.check(&p, "journal", "STIT_LICENSE_DATABASE_URL")
+	if len(c.Allow) == 0 {
+		p.add("allow must list the licence brokers that may call")
+	}
+	for i, a := range c.Allow {
+		if !strings.HasPrefix(a, "spiffe://"+c.TrustDomain+"/") {
+			p.add("allow[%d] must be a SPIFFE id of trust domain %s", i, c.TrustDomain)
+		}
+	}
+	if c.Health.Listen != "" {
+		checkListen(&p, "health.listen", c.Health.Listen)
+	}
+	return p.err()
+}
