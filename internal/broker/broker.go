@@ -97,6 +97,12 @@ type Operation struct {
 	// Run performs the effect and returns the full result; the broker
 	// applies the field and size limits of the policy afterwards.
 	Run func(c *Call) (any, *Failure)
+	// Completed returns the recorded outcome of exactly this intent, if the
+	// effect has already taken place. A caller that lost the answer (its
+	// zone died after the commit) asks again with the same intent and is
+	// told what happened, instead of "the order already has a refund".
+	// Optional; only consulted for binding operations.
+	Completed func(tx store.Tx, c *Call) (any, bool, error)
 }
 
 // Broker serves the operations of one audience.
@@ -201,6 +207,9 @@ type Response struct {
 	Policy    string `json:"policy"`
 	Revision  int64  `json:"revision"`
 	Result    any    `json:"result"`
+	// Replayed marks an answer taken from the record of an earlier
+	// execution of the same intent.
+	Replayed bool `json:"replayed,omitempty"`
 }
 
 // Handler returns the broker's HTTP interface.
@@ -350,6 +359,31 @@ func (b *Broker) execute(r *http.Request, opName string) (*Response, *Failure) {
 	res := describe(op, rec)
 	res.Type, res.ID = op.ResourceType, req.Resource.ID
 	id := decision.Identity{Verified: true, Tenant: claims.Tenant, Environment: claims.Environment, Subject: claims.Subject, Groups: claims.Groups, Roles: claims.Roles, Workload: peer.Name}
+	call := &Call{Context: ctx, Broker: b, Claims: claims, Policy: pol, Identity: id, Resource: res, Record: rec, Params: params, Amount: req.Amount}
+	if binding && op.Completed != nil {
+		var prior any
+		var found bool
+		err := b.Store.Tx(ctx, claims.Tenant, func(tx store.Tx) error {
+			var err error
+			prior, found, err = op.Completed(tx, call)
+			return err
+		})
+		if err != nil {
+			return deny(refuse(http.StatusServiceUnavailable, CodeStore, err.Error()), claims)
+		}
+		if found {
+			// Nothing happens here: no check is spent, no budget is
+			// charged, no effect is repeated. The answer is the record.
+			b.record(false, audit.Event{Type: "broker.operation", Tenant: claims.Tenant, Service: b.Audience, Subject: claims.Subject, Grant: claims.ID, Session: claims.Session, Reason: "replayed",
+				Detail: map[string]any{"operation": opName, "resource": req.Resource.ID, "workload": peer.Name, "policy": claims.Policy, "intent": claims.Intent, "amount": req.Amount}})
+			result, f := limitResult(prior, pol.Spec.Result)
+			if f != nil {
+				return deny(f, claims)
+			}
+			b.count("replayed")
+			return &Response{Operation: opName, Policy: claims.Policy, Revision: act.Engine.Revision, Result: result, Replayed: true}, nil
+		}
+	}
 	d := act.Engine.CompleteOperation(ctx, claims.Policy, decision.OperationRequest{Identity: id, Workload: peer.Name, Operation: opName, Resource: res, Amount: req.Amount})
 	if !d.Allow {
 		status := http.StatusForbidden
@@ -373,7 +407,6 @@ func (b *Broker) execute(r *http.Request, opName string) (*Response, *Failure) {
 	if f := b.record(binding, ev); f != nil {
 		return deny(f, claims)
 	}
-	call := &Call{Context: ctx, Broker: b, Claims: claims, Policy: pol, Identity: id, Resource: res, Record: rec, Params: params, Amount: req.Amount}
 	result, f := op.Run(call)
 	if f != nil {
 		return deny(f, claims)

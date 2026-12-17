@@ -95,11 +95,14 @@ type Relay struct {
 	Clock        func() time.Time
 	Log          *slog.Logger
 
-	mu     sync.Mutex
-	conns  map[string][]*connector // by tenant/env/site
-	next   uint64
-	flows  atomic.Int64
-	counts map[string]int64
+	mu      sync.Mutex
+	conns   map[string][]*connector // by tenant/env/site
+	clients map[net.Conn]struct{}   // hijacked client connections carrying flows
+	servers []*http.Server
+	closed  bool
+	next    uint64
+	flows   atomic.Int64
+	counts  map[string]int64
 }
 
 type connector struct {
@@ -227,6 +230,11 @@ func (r *Relay) attach(raw net.Conn, cfg *tls.Config) {
 	}
 	key := siteKey(id.Tenant, id.Environment, id.Site)
 	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		tc.Close()
+		return
+	}
 	if r.conns == nil {
 		r.conns = map[string][]*connector{}
 	}
@@ -396,7 +404,58 @@ func (r *Relay) ServeClients(ln net.Listener) error {
 		// half-close is the TLS close_notify.
 		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
 	}
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		ln.Close()
+		return http.ErrServerClosed
+	}
+	r.servers = append(r.servers, srv)
+	r.mu.Unlock()
 	return srv.Serve(ln)
+}
+
+// Close stops the relay the way a lost zone does: no new connections, every
+// connector detached, every flow cut. Flows do not survive their relay;
+// clients open new ones through another zone and connectors redial.
+func (r *Relay) Close() {
+	r.mu.Lock()
+	r.closed = true
+	var raws []net.Conn
+	for _, cs := range r.conns {
+		for _, c := range cs {
+			raws = append(raws, c.raw)
+		}
+	}
+	for c := range r.clients {
+		raws = append(raws, c)
+	}
+	servers := r.servers
+	r.servers = nil
+	r.mu.Unlock()
+	for _, srv := range servers {
+		srv.Close()
+	}
+	for _, c := range raws {
+		c.Close()
+	}
+}
+
+func (r *Relay) track(c net.Conn, add bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !add {
+		delete(r.clients, c)
+		return true
+	}
+	if r.closed {
+		return false
+	}
+	if r.clients == nil {
+		r.clients = map[net.Conn]struct{}{}
+	}
+	r.clients[c] = struct{}{}
+	return true
 }
 
 func (r *Relay) refuse(w http.ResponseWriter, status int, reason string) {
@@ -503,6 +562,11 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer conn.Close()
+	if !r.track(conn, true) {
+		pw.Close()
+		return
+	}
+	defer r.track(conn, false)
 	conn.SetDeadline(time.Time{})
 	if _, err := io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\nStit-Flow: "+flow+"\r\n\r\n"); err != nil {
 		pw.Close()

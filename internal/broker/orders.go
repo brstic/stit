@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -158,7 +159,22 @@ func RegisterOrders(b *Broker) {
 	// A refund moves money once. The refund record, the order's state and
 	// the ledger entry change in one transaction, and the refund record is
 	// keyed by the order: a second refund of the same order cannot exist.
-	b.Register("order.refund", Operation{ResourceType: "order", Load: loadDoc(KindOrder), Run: func(c *Call) (any, *Failure) {
+	b.Register("order.refund", Operation{ResourceType: "order", Load: loadDoc(KindOrder), Completed: func(tx store.Tx, c *Call) (any, bool, error) {
+		var prior map[string]any
+		if _, err := tx.GetDoc(KindRefund, c.Claims.Resource, &prior); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+		// The same refund: same intent, same amount, asked for by the same
+		// person. Anything else is somebody else's question about an order
+		// that already has a refund, and goes through the checks.
+		if prior["intent"] != c.Claims.Intent || prior["amount"] != float64(c.Amount) || prior["by"] != c.Claims.Subject {
+			return nil, false, nil
+		}
+		return prior, true, nil
+	}, Run: func(c *Call) (any, *Failure) {
 		id := c.Claims.Resource
 		var out map[string]any
 		var fail *Failure

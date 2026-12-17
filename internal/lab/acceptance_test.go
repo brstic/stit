@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,6 +25,7 @@ import (
 	"github.com/brstic/stit/internal/identity"
 	"github.com/brstic/stit/internal/jose"
 	"github.com/brstic/stit/internal/lease"
+	"github.com/brstic/stit/internal/pathprobe"
 	"github.com/brstic/stit/internal/relay"
 	"github.com/brstic/stit/internal/store"
 	"github.com/brstic/stit/internal/tunnel"
@@ -1047,4 +1051,380 @@ func sealed(t *testing.T, payloadType string, payload []byte, signers ...any) js
 		}
 	}
 	return e.Marshal()
+}
+
+// T02: the protection mark of a private service follows what was really
+// observed about direct paths to it. A path nobody tested gives no mark; a
+// path found open takes the mark away; a change of the network layout voids
+// the proof.
+func TestT02DirectPathsAreClosedOrUnverified(t *testing.T) {
+	addrs, err := pathprobe.HostAddresses()
+	if err != nil || len(addrs) == 0 {
+		t.Skip("this machine has no address besides loopback to probe from")
+	}
+	l, err := New(Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(l.Close)
+	_, portText, _ := net.SplitHostPort(l.Dests["orders-db"].Addr)
+	port, _ := strconv.Atoi(portText)
+
+	level := func() (float64, string) {
+		t.Helper()
+		r := l.H.Do("ana", "GET", "/v1/exposure/orders-db", nil)
+		if r.Status != 200 {
+			t.Fatalf("exposure: %d %s", r.Status, r.Raw)
+		}
+		return r.Body["coverage"].(map[string]any)["level"].(float64), string(r.Raw)
+	}
+	submit := func(rep *pathprobe.Report) {
+		t.Helper()
+		results, _ := json.Marshal(rep)
+		for _, e := range rep.Evidence() {
+			r := l.H.Do("oto", "POST", "/v1/evidence", map[string]any{"subject": e.Subject, "claim": e.Claim, "passed": e.Passed, "detail": e.Detail,
+				"reference": "pathprobe from " + rep.Vantage, "results": json.RawMessage(results)})
+			if r.Status != 201 {
+				t.Fatalf("evidence %s: %d %s", e.Claim, r.Status, r.Raw)
+			}
+		}
+	}
+	probe := func(vantage string) *pathprobe.Report {
+		t.Helper()
+		rep, err := pathprobe.Probe(context.Background(), pathprobe.Target{Service: "orders-db", Port: port, Addresses: addrs}, pathprobe.Options{Vantage: vantage, Timeout: 2 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range rep.Paths {
+			t.Logf("%-8s %-20s %-10s %s", vantage, p.Claim, p.Verdict, p.Reason)
+		}
+		return rep
+	}
+	// The host agent's view: which sockets listen where.
+	agent := identity.Agent(TrustDomain, Tenant, Environment, Site, "agent-db-1")
+	var held struct {
+		rev  int64
+		hash string
+		acks []map[string]any
+	}
+	report := func(listeners ...string) {
+		t.Helper()
+		var ls []map[string]any
+		for _, a := range listeners {
+			ip, _ := netip.ParseAddr(a)
+			fam, scope := "ipv4", "any"
+			if ip.Is6() {
+				fam = "ipv6"
+			}
+			if ip.IsLoopback() {
+				scope = "loopback"
+			}
+			ls = append(ls, map[string]any{"proto": "tcp", "family": fam, "address": a, "port": port, "scope": scope, "pid": 1, "process": "postgres", "uid": 70})
+		}
+		inv := map[string]any{"collectedAt": time.Now().Unix(), "host": map[string]string{"hostname": "db-1"}, "listeners": ls,
+			"interfaces": []map[string]any{{"name": "eth0", "addresses": addrs}}}
+		// Twice: a sync that hands the instance a bundle is answered by the
+		// next one, which acknowledges it, as a real agent does.
+		for i := 0; i < 2; i++ {
+			req := map[string]any{"instance": agent.Name, "kind": "agent", "version": "test", "inventory": inv, "revision": held.rev, "bundleHash": held.hash, "acks": held.acks}
+			held.acks = nil
+			r := l.Peer(agent, "POST", "/agent/v1/sync", req, nil)
+			if r.Status != 200 {
+				t.Fatalf("agent sync: %d %s", r.Status, r.Raw)
+			}
+			if b := bundleOf(r.Raw); b != nil {
+				env, err := dsse.Parse(b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var m struct {
+					Revision int64 `json:"revision"`
+				}
+				payload, _ := jose.UnB64(env.Payload)
+				json.Unmarshal(payload, &m)
+				held.rev, held.hash = m.Revision, env.Hash()
+				held.acks = []map[string]any{{"instance": agent.Name, "revision": m.Revision, "hash": held.hash, "status": "active", "at": time.Now().Unix()}}
+			}
+		}
+	}
+
+	// Nothing was looked at: no mark.
+	if lv, raw := level(); lv != 0 || !strings.Contains(raw, "nema dokaza") {
+		t.Fatalf("level %v before any check: %s", lv, raw)
+	}
+	// The host says the service listens on loopback only, and a probe from
+	// outside is refused on every address it could try. Still no mark: the
+	// private segment has not been tested by anyone.
+	report("127.0.0.1")
+	outside := probe(pathprobe.VantageOutside)
+	for _, p := range outside.Paths {
+		if p.Verdict == pathprobe.Open {
+			t.Fatalf("a loopback-only service is reachable: %+v", outside.Attempts)
+		}
+	}
+	submit(outside)
+	if lv, raw := level(); lv != 0 || !strings.Contains(raw, "privatni segment") {
+		t.Fatalf("level %v with an untested segment: %s", lv, raw)
+	}
+	// A report with nothing conclusive in it is not evidence of anything.
+	empty, err := pathprobe.Probe(context.Background(), pathprobe.Target{Service: "orders-db", Port: port, Addresses: []string{"192.0.2.1"}},
+		pathprobe.Options{Vantage: pathprobe.VantageSegment, Timeout: 300 * time.Millisecond})
+	if err != nil || len(empty.Evidence()) != 0 {
+		t.Fatalf("a silent address produced evidence: %+v %v", empty, err)
+	}
+	// The probe from inside the segment is refused as well: level 1.
+	inside := probe(pathprobe.VantageSegment)
+	if inside.Paths[0].Verdict != pathprobe.Closed {
+		t.Fatalf("segment probe: %+v", inside)
+	}
+	submit(inside)
+	if lv, raw := level(); lv != 1 {
+		t.Fatalf("level %v with every path proven closed: %s", lv, raw)
+	}
+	served := total(l)
+
+	// Somebody rebinds the service to a network address "for a quick test".
+	stray, err := net.Listen("tcp", net.JoinHostPort(addrs[0], portText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			c, err := stray.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	again := probe(pathprobe.VantageSegment)
+	if again.Paths[0].Verdict != pathprobe.Open {
+		t.Fatalf("the open path was not found: %+v", again)
+	}
+	submit(again)
+	if lv, raw := level(); lv != 0 || !strings.Contains(raw, "poslednja provera nije prošla") {
+		t.Fatalf("level %v with an open direct path: %s", lv, raw)
+	}
+	// The host agent sees the same thing from its side, as a finding.
+	report("127.0.0.1", addrs[0])
+	if f := l.H.Do("ana", "GET", "/v1/findings", nil); !strings.Contains(string(f.Raw), "direct-listener") {
+		t.Fatalf("no finding for the stray listener: %s", f.Raw)
+	}
+	// Closed again and proven again: the mark returns - by a new proof, not
+	// by the old one.
+	stray.Close()
+	report("127.0.0.1")
+	if lv, _ := level(); lv != 0 {
+		t.Fatalf("level %v came back without a new probe", lv)
+	}
+	submit(probe(pathprobe.VantageSegment))
+	if lv, raw := level(); lv != 1 {
+		t.Fatalf("level %v after the path was closed and probed again: %s", lv, raw)
+	}
+	if f := l.H.Do("ana", "GET", "/v1/findings", nil); strings.Contains(string(f.Raw), "direct-listener") {
+		t.Fatalf("the finding stayed: %s", f.Raw)
+	}
+
+	// The service moves to another address: what was proven was proven about
+	// the old layout.
+	moved := strings.Replace(string(l.Source), l.Dests["orders-db"].Addr, "127.0.0.1:1", 1)
+	if moved == string(l.Source) {
+		t.Fatal("the destination was not found in the policy source")
+	}
+	if _, r := l.H.Release([]byte(moved)); r.Status != 202 {
+		t.Fatalf("release: %d %s", r.Status, r.Raw)
+	}
+	if !Wait(10*time.Second, func() bool {
+		report("127.0.0.1")
+		r := l.H.Do("ana", "GET", "/v1/exposure/orders-db", nil)
+		return r.Body["revision"] == float64(2)
+	}) {
+		t.Fatal("the second revision was not rolled out")
+	}
+	if lv, raw := level(); lv != 0 || !strings.Contains(raw, "privatni segment") {
+		t.Fatalf("level %v after the network layout changed: %s", lv, raw)
+	}
+	if n := total(l); n != served {
+		t.Fatalf("the probes reached the service %d times", n-served)
+	}
+}
+
+// revisionOf reads the revision number of a bundle envelope.
+func revisionOf(b json.RawMessage) int64 {
+	env, err := dsse.Parse(b)
+	if err != nil {
+		return 0
+	}
+	payload, _ := jose.UnB64(env.Payload)
+	var m struct {
+		Revision int64 `json:"revision"`
+	}
+	json.Unmarshal(payload, &m)
+	return m.Revision
+}
+
+// T11: a policy that would cut the operators off does not spread. The
+// simulation refuses the obvious case; a candidate that the first instances
+// cannot take is stopped at them; emergency access works throughout.
+func TestT11PolicyThatCutsManagementDoesNotSpread(t *testing.T) {
+	l, _ := startWith(t, Options{}, 4)
+	works := func(when string) {
+		t.Helper()
+		for user, svc := range map[string][2]string{"oto": {"orders-broker", "incident"}, "mila": {"orders-db", "maintenance"}} {
+			s, err := l.Open(user, svc[0], svc[1])
+			if err != nil {
+				t.Fatalf("%s: session of %s: %v %s", when, user, err, s.Result.Raw)
+			}
+			for relay := range l.Relays {
+				c, err := l.Dial(relay, svc[0], s)
+				if err != nil {
+					t.Fatalf("%s: %s through relay %d: %v", when, svc[0], relay, err)
+				}
+				if err := echo(c, when); err != nil {
+					t.Fatalf("%s: %v", when, err)
+				}
+				c.Close()
+			}
+		}
+	}
+	revisions := func() map[string]int64 {
+		out := map[string]int64{}
+		for _, c := range l.Relays[0].Relay.Connectors() {
+			if c.Hello != nil {
+				out[c.Hello.Instance] = c.Hello.Revision
+			}
+		}
+		return out
+	}
+	works("before")
+	base := revisions()
+
+	// The organisation states what must never be lost: operators reach the
+	// broker for incidents.
+	if r := l.H.Do("vera", "PUT", "/v1/management", map[string]any{"invariants": []map[string]string{{"service": "orders-broker", "principal": "group:ops"}}}, control.Header("If-None-Match", "*")); r.Status != 200 {
+		t.Fatalf("management invariant: %d %s", r.Status, r.Raw)
+	}
+
+	// 1. A revision that hands the operators' rule to somebody else.
+	src := string(l.Source)
+	i := strings.Index(src, "name: orders-broker-ops")
+	j := i + strings.Index(src[i:], `principals: ["group:ops"]`)
+	if i < 0 || j < i {
+		t.Fatal("the example changed")
+	}
+	locked := src[:j] + `principals: ["group:dba"]` + src[j+len(`principals: ["group:ops"]`):]
+	number, hash, r := l.H.Propose([]byte(locked))
+	if r.Status != 201 {
+		t.Fatalf("propose: %d %s", r.Status, r.Raw)
+	}
+	if a := l.H.Approve("vera", number, hash); a.Status != 201 {
+		t.Fatalf("approve: %d %s", a.Status, a.Raw)
+	}
+	sim := l.H.Do("oto", "POST", "/v1/simulations", map[string]any{"revision": number})
+	if rep, _ := sim.Body["report"].(map[string]any); sim.Status != 200 || len(rep["breaksManagement"].([]any)) != 1 {
+		t.Fatalf("the simulation did not flag the lock-out: %d %s", sim.Status, sim.Raw)
+	}
+	if rel := l.H.Do("oto", "POST", "/v1/releases", map[string]any{"revision": number, "hash": hash}); rel.Status != 422 || rel.Code() != "release_breaks_management" {
+		t.Fatalf("the release was not refused: %d %s", rel.Status, rel.Raw)
+	}
+	time.Sleep(700 * time.Millisecond) // two hello rounds
+	for name, rev := range revisions() {
+		if rev != base[name] {
+			t.Fatalf("%s moved to revision %d after a refused release", name, rev)
+		}
+	}
+	works("after the refused release")
+
+	// 2. A candidate the simulation has no objection to, which the first
+	// instances cannot take (here: it arrives damaged).
+	changed := strings.Replace(src, "maxSessionSeconds: 1800", "maxSessionSeconds: 1200", 1)
+	if changed == src {
+		t.Fatal("the example changed")
+	}
+	number, hash, r = l.H.Propose([]byte(changed))
+	if r.Status != 201 {
+		t.Fatalf("propose: %d %s", r.Status, r.Raw)
+	}
+	if a := l.H.Approve("vera", number, hash); a.Status != 201 {
+		t.Fatalf("approve: %d %s", a.Status, a.Raw)
+	}
+	var mu sync.Mutex
+	offered := map[string]bool{}
+	candidate := int64(0)
+	l.SetTamper(func(instance string, resp []byte) []byte {
+		b := bundleOf(resp)
+		if b == nil {
+			return resp
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		rev := revisionOf(b)
+		if candidate == 0 || rev != candidate {
+			if candidate == 0 && rev > base[instance] {
+				candidate = rev
+			} else {
+				return resp
+			}
+		}
+		offered[instance] = true
+		return withBundle(resp, json.RawMessage(strings.Replace(string(b), `"payload":"`, `"payload":"AA`, 1)))
+	})
+	rel := l.H.Do("oto", "POST", "/v1/releases", map[string]any{"revision": number, "hash": hash})
+	if rel.Status != 202 {
+		t.Fatalf("release: %d %s", rel.Status, rel.Raw)
+	}
+	id, _ := rel.Body["id"].(string)
+	var view control.Result
+	if !Wait(20*time.Second, func() bool {
+		view = l.H.Do("ana", "GET", "/v1/releases/"+id, nil)
+		st, _ := view.Body["release"].(map[string]any)
+		return st["state"] == control.StateHalted
+	}) {
+		t.Fatalf("the rollout was not halted: %s", view.Raw)
+	}
+	l.SetTamper(nil)
+	mu.Lock()
+	n := len(offered)
+	mu.Unlock()
+	if n == 0 || n > 1 {
+		t.Fatalf("the candidate was offered to %d of 4 instances; the first stage is one", n)
+	}
+	t.Logf("halted: %v; candidate offered to %d of 4 instances", view.Body["release"].(map[string]any)["reason"], n)
+	if evs := l.H.Do("ana", "GET", "/v1/audit?action=release.halt", nil); len(evs.Body["events"].([]any)) != 1 {
+		t.Fatalf("the halt is not on the record: %s", evs.Raw)
+	}
+	// Nobody runs the candidate, and everything works as before.
+	if err := l.WaitAvailable("orders-db", 4, 15*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	revs := l.H.Do("ana", "GET", "/v1/policies", nil)
+	for _, x := range revs.Body["revisions"].([]any) {
+		m := x.(map[string]any)
+		if m["number"].(float64) == float64(number) && m["state"] == "active" {
+			t.Fatal("the halted revision is shown as active")
+		}
+	}
+	works("after the halted rollout")
+
+	// 3. The independent way in: emergency access, with its own record and
+	// its own notification, usable while the release is in this state.
+	bg := l.H.Do("hana", "POST", "/v1/break-glass", map[string]any{"service": "orders-db", "reason": "rollout halted, checking the database", "incident": "INC-11", "minutes": 10}, l.H.WithProof("hana"))
+	if bg.Status != 201 {
+		t.Fatalf("break-glass: %d %s", bg.Status, bg.Raw)
+	}
+	c, err := l.Dialer(1).Dial(context.Background(), "orders-db", bg.Body["grant"].(string), bg.Body["audience"].(string), l.H.Devices["hana"])
+	if err != nil {
+		t.Fatalf("emergency flow: %v", err)
+	}
+	if err := echo(c, "emergency"); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	if evs := l.H.Do("ana", "GET", "/v1/audit?action=breakglass.open", nil); len(evs.Body["events"].([]any)) != 1 {
+		t.Fatalf("emergency access is not on the record: %s", evs.Raw)
+	}
+	// It is not a way around prohibitions or roles.
+	if r := l.H.Do("oto", "POST", "/v1/break-glass", map[string]any{"service": "orders-db", "reason": "I would like to look around", "minutes": 10}, l.H.WithProof("oto")); r.Status != 403 {
+		t.Fatalf("emergency access without the role: %d %s", r.Status, r.Raw)
+	}
 }

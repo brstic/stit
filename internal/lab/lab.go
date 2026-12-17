@@ -120,6 +120,7 @@ type Node struct {
 func (n *Node) Stop() {
 	n.tunnelLn.Close()
 	n.clientLn.Close()
+	n.Relay.Close()
 }
 
 // Proc is a running connector or agent process.
@@ -207,8 +208,7 @@ func (c *capture) Flush()                      {}
 func (l *Lab) instanceHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := l.harness().Server.InstanceHandler()
-		t := l.tamper.Load()
-		if t == nil || r.URL.Path != "/agent/v1/sync" {
+		if r.URL.Path != "/agent/v1/sync" {
 			h.ServeHTTP(w, r)
 			return
 		}
@@ -221,7 +221,9 @@ func (l *Lab) instanceHandler() http.Handler {
 		c := &capture{ResponseWriter: w, status: http.StatusOK}
 		h.ServeHTTP(c, r)
 		body := c.body.Bytes()
-		if c.status == http.StatusOK {
+		// Read after the answer exists: a sync may have been waiting in its
+		// long poll since before the hook was installed.
+		if t := l.tamper.Load(); t != nil && c.status == http.StatusOK {
 			body = (*t)(name, body)
 		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
@@ -697,4 +699,13 @@ func (l *Lab) Dialer(i int) *tunnel.Dialer {
 // Dial opens a flow of the session through relay i.
 func (l *Lab) Dial(i int, service string, s *Session) (*tunnel.Conn, error) {
 	return l.Dialer(i).Dial(context.Background(), service, s.Grant, s.Audience, s.Key)
+}
+
+// Pool returns a client that fails over between the lab's zones.
+func (l *Lab) Pool() *tunnel.Pool {
+	p := &tunnel.Pool{Attempt: 2 * time.Second}
+	for i := range l.Relays {
+		p.Dialers = append(p.Dialers, l.Dialer(i))
+	}
+	return p
 }

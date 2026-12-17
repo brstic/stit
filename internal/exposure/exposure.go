@@ -498,13 +498,31 @@ func unknowns(in Input, r *Report, service, workload string) {
 }
 
 // validEvidence returns the newest passing, unexpired evidence that matches
-// the current policy hash and (when given) image digest.
+// the current policy hash and (when given) image digest - unless a source's
+// latest word on the claim is that it does not hold. An older success never
+// outlives a newer failure: a path found open today is open, whatever a probe
+// said last week. Evidence submitted by people counts as one source, so a
+// later submission supersedes an earlier one; every instance is a source of
+// its own, because each sees a different host.
 func validEvidence(in Input, subject, claim, image string) *Evidence {
-	var best *Evidence
+	latest := map[string]*Evidence{}
 	for i := range in.Evidence {
 		e := &in.Evidence[i]
-		if e.Subject != subject || e.Claim != claim || !e.Passed || !fresh(in, e, image) {
+		if e.Subject != subject || e.Claim != claim || !fresh(in, e, image) {
 			continue
+		}
+		src := e.Source
+		if strings.HasPrefix(src, "submitted:") {
+			src = "submitted"
+		}
+		if cur := latest[src]; cur == nil || e.CollectedAt.After(cur.CollectedAt) {
+			latest[src] = e
+		}
+	}
+	var best *Evidence
+	for _, e := range latest {
+		if !e.Passed {
+			return nil
 		}
 		if best == nil || e.CollectedAt.After(best.CollectedAt) {
 			best = e

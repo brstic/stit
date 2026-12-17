@@ -464,8 +464,19 @@ func TestT07ApprovalIsBoundToWhatWasApproved(t *testing.T) {
 	if n, total := b.refunds(t); n != 1 || total != 800000 {
 		t.Fatalf("ledger: %d refunds, %d", n, total)
 	}
-	if r := b.Do(good); r.Status == 200 {
-		t.Fatal("the same approval executed twice")
+	// Asking again with the same intent tells the caller what happened - it
+	// is the answer to a lost reply, taken from the record - and executes
+	// nothing. Under another intent the approval is worth nothing.
+	if r := b.Do(good); r.Status == 200 && !strings.Contains(string(r.Raw), `"replayed":true`) {
+		t.Fatalf("the same approval executed twice: %s", r.Raw)
+	}
+	another := good
+	another.Intent = "refund-o-1001-again"
+	if r := b.Do(another); r.Status == 200 {
+		t.Fatalf("the approval was used for another intent: %s", r.Raw)
+	}
+	if n, total := b.refunds(t); n != 1 || total != 800000 {
+		t.Fatalf("ledger after the repeats: %d refunds, %d", n, total)
 	}
 	// An approval does not wait forever.
 	late := refund("sava", "o-2001", 700000, "refund-o-2001")

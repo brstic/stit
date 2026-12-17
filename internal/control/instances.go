@@ -162,6 +162,14 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 		for i := range req.Acks {
 			a := req.Acks[i]
 			a.Instance = peer.Name
+			// A bundle the instance could not even read carries no revision
+			// number it could report. While a candidate is on its way to
+			// this instance, such a rejection counts against the candidate:
+			// whatever arrived instead of it, the instance does not run it,
+			// and a rollout must not wait for that for ever.
+			if a.Status == "rejected" && a.Revision == 0 && inst.Issued != nil && (inst.Active == nil || inst.Active.Hash != inst.Issued.Policy.Hash) {
+				a.Revision = inst.Issued.Revision
+			}
 			if inst.Issued == nil || a.Revision != inst.Issued.Revision {
 				// An answer about a bundle this control plane did not send to
 				// the instance: something else is offering it bundles (a
