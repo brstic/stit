@@ -1,0 +1,49 @@
+# stit-egress - the proxy through which workloads open their own connections.
+#
+#   stit-egress --config /etc/stit/egress.yaml
+#
+# Workloads use it as an HTTP proxy (HTTPS_PROXY / HTTP_PROXY). For a
+# destination whose rule restricts methods or paths, the workload sends the
+# request in plain form (http://api.payments.example:443/v1/charges) and the
+# proxy speaks TLS to the destination; a CONNECT tunnel to it is refused.
+#
+# Secrets:
+#   STIT_QUEUE_KEY   32 random bytes, base64 (only with queue.persist)
+
+trustDomain: stit.example
+tenant: workshop
+environment: production
+# Instance name. The proxy is an edge enforcement point: its certificate is
+# spiffe://<trustDomain>/tenant/<tenant>/env/<environment>/gateway/<name>.
+name: egress-1
+
+identity:
+  cert: /etc/stit/tls/egress.crt
+  key: /etc/stit/tls/egress.key
+  ca: /etc/stit/tls/ca.crt
+
+control:
+  url: https://control.example.internal:9443
+trust: /etc/stit/trust.json
+stateDir: /var/lib/stit/egress
+queue:
+  persist: false
+
+# Shared proxy: TLS with this instance's certificate, and every workload
+# presents its own workload certificate; the workload is the name in it.
+listen: 0.0.0.0:3128
+
+# Sidecar instead: one proxy per workload, on loopback, plain HTTP. Every
+# request on the listener is this workload's.
+# listen: 127.0.0.1:3128
+# workload: shop-web
+
+# DNS server the proxy asks (host:port). Empty: the system resolver.
+# resolver: 10.0.0.53:53
+
+# maxBodyBytes: 1048576
+# timeout: 30s
+# idleTimeout: 5m
+
+health:
+  listen: 127.0.0.1:9180

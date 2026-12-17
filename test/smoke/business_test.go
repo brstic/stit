@@ -109,6 +109,7 @@ func TestGatewayAndBroker(t *testing.T) {
 	issue("signer", "--role", "signer", "--name", "policy", "--host", "127.0.0.1")
 	issue("gateway", append([]string{"--role", "gateway", "--name", "gateway-1"}, scope...)...)
 	issue("broker", append([]string{"--role", "broker", "--name", "orders-broker", "--host", "127.0.0.1"}, scope...)...)
+	issue("egress", append([]string{"--role", "gateway", "--name", "egress-1"}, scope...)...)
 	issue("shop-web", append([]string{"--role", "workload", "--name", "shop-web"}, scope...)...)
 	issue("other", append([]string{"--role", "workload", "--name", "reporting"}, scope...)...)
 	caCert := filepath.Join(pki, "ca", "ca.crt")
@@ -139,8 +140,9 @@ func TestGatewayAndBroker(t *testing.T) {
 	t.Cleanup(backend.Close)
 
 	// ---- configuration -------------------------------------------------------
-	ports := freePorts(t, 7)
+	ports := freePorts(t, 9)
 	apiPort, instancePort, signerPort, gatewayPort, brokerPort, gatewayHealth, brokerHealth := ports[0], ports[1], ports[2], ports[3], ports[4], ports[5], ports[6]
+	egressPort, egressHealth := ports[7], ports[8]
 	certs := func(d, base string) string {
 		return fmt.Sprintf("{cert: %s, key: %s, ca: %s}", filepath.Join(pki, d, base+".crt"), filepath.Join(pki, d, base+".key"), filepath.Join(pki, d, "ca.crt"))
 	}
@@ -190,6 +192,11 @@ backends:
   shop-web: {url: "%s"}
 health: {listen: "127.0.0.1:%d"}
 `, gatewayPort, backend.URL, gatewayHealth))
+	// The egress proxy as a sidecar of shop-web.
+	egressCfg := r.write("config/egress.yaml", point("egress-1", "egress", "gateway")+fmt.Sprintf(`listen: 127.0.0.1:%d
+workload: shop-web
+health: {listen: "127.0.0.1:%d"}
+`, egressPort, egressHealth))
 	brokerCfg := r.write("config/broker.yaml", point("orders-broker", "broker", "broker")+fmt.Sprintf(`domain: orders
 listen: 127.0.0.1:%d
 %s
@@ -200,7 +207,7 @@ health: {listen: "127.0.0.1:%d"}
 		cmd.Env = append(os.Environ(), env...)
 		return cmd
 	}
-	for bin, cfg := range map[string]string{"stit-signer": signerCfg, "stit-gateway": gatewayCfg} {
+	for bin, cfg := range map[string]string{"stit-signer": signerCfg, "stit-gateway": gatewayCfg, "stit-egress": egressCfg} {
 		if out, ok := r.check(bin, "--config", cfg); !ok {
 			t.Fatalf("%s --check: %s", bin, out)
 		}
@@ -232,6 +239,7 @@ health: {listen: "127.0.0.1:%d"}
 	r.start("signer", filepath.Join(r.bin, "stit-signer"), "--config", signerCfg)
 	control := r.startEnv("control", controlEnv, filepath.Join(r.bin, "stit-control"), "--dev", "--config", controlCfg)
 	gateway := r.start("gateway", filepath.Join(r.bin, "stit-gateway"), "--config", gatewayCfg)
+	egressProc := r.start("egress", filepath.Join(r.bin, "stit-egress"), "--config", egressCfg)
 	broker := r.startEnv("broker", brokerEnv, filepath.Join(r.bin, "stit-broker"), "--config", brokerCfg)
 
 	public := r.httpsClient(caCert, "", "")
@@ -242,6 +250,26 @@ health: {listen: "127.0.0.1:%d"}
 	brokerHealthURL := fmt.Sprintf("http://127.0.0.1:%d", brokerHealth)
 	r.waitOK(plain, gatewayHealthURL+"/healthz", gateway, 10*time.Second)
 	r.waitOK(plain, brokerHealthURL+"/healthz", broker, 10*time.Second)
+	egressHealthURL := fmt.Sprintf("http://127.0.0.1:%d", egressHealth)
+	r.waitOK(plain, egressHealthURL+"/healthz", egressProc, 10*time.Second)
+	// The workload's own requests, through its sidecar proxy.
+	egressURL, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", egressPort))
+	viaProxy := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(egressURL)}}
+	out := func(method, target string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, target, strings.NewReader("{}"))
+		resp, err := viaProxy.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s through the egress proxy: %v", method, target, err)
+		}
+		defer resp.Body.Close()
+		io.Copy(io.Discard, resp.Body)
+		return resp.StatusCode, resp.Header.Get("Stit-Reason")
+	}
+	// Without a policy nothing leaves.
+	if code, reason := out("POST", "http://api.payments.example:443/v1/charges"); code != http.StatusServiceUnavailable || reason != "no_policy" {
+		t.Fatalf("egress without policy: %d %q", code, reason)
+	}
 
 	gatewayURL := fmt.Sprintf("http://127.0.0.1:%d", gatewayPort)
 	get := func(host, path string) (int, string) {
@@ -280,14 +308,34 @@ health: {listen: "127.0.0.1:%d"}
 	r.ok(home("olga"), "policy", "propose", "--summary", "smoke", policy)
 	r.ok(home("vera"), "approve", "policy", "1", "--yes")
 	// A release goes to the instances known when it starts.
-	if out := r.ok(home("oto"), "instances", "list", "--wait", "2", "--timeout", "30s"); !strings.Contains(out, "gateway-1") || !strings.Contains(out, "orders-broker") {
+	if out := r.ok(home("oto"), "instances", "list", "--wait", "3", "--timeout", "30s"); !strings.Contains(out, "gateway-1") || !strings.Contains(out, "orders-broker") || !strings.Contains(out, "egress-1") {
 		t.Fatalf("instances: %s", out)
 	}
-	if out := r.ok(home("oto"), "policy", "release", "1", "--wait", "60s"); !strings.Contains(out, "completed on 2 instances") {
+	if out := r.ok(home("oto"), "policy", "release", "1", "--wait", "60s"); !strings.Contains(out, "completed on 3 instances") {
 		t.Fatalf("release: %s", out)
 	}
 	r.waitOK(plain, gatewayHealthURL+"/readyz", gateway, 15*time.Second)
 	r.waitOK(plain, brokerHealthURL+"/readyz", broker, 15*time.Second)
+	r.waitOK(plain, egressHealthURL+"/readyz", egressProc, 15*time.Second)
+
+	// ---- egress ----------------------------------------------------------------
+	// A destination nobody named is refused before anything is resolved; a
+	// named one gets as far as the proxy's own resolver (.example does not
+	// resolve). Methods, paths and final addresses are tested against a
+	// controlled resolver in internal/egress.
+	for _, c := range []struct {
+		method, target string
+		code           int
+		reason         string
+	}{
+		{"GET", "http://exfil.example/upload", http.StatusForbidden, "egress_not_allowed"},
+		{"GET", "http://169.254.169.254/latest/meta-data/", http.StatusForbidden, "egress_destination_protected"},
+		{"POST", "http://api.payments.example:443/v1/charges", http.StatusBadGateway, "name_not_resolved"},
+	} {
+		if code, reason := out(c.method, c.target); code != c.code || reason != c.reason {
+			t.Fatalf("egress %s %s: %d %q, want %d %q", c.method, c.target, code, reason, c.code, c.reason)
+		}
+	}
 
 	// ---- gateway ---------------------------------------------------------------
 	if code, body := get("shop.workshop.example", "/"); code != http.StatusOK || body != "shop GET /" {

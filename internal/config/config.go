@@ -737,6 +737,64 @@ func (c *Gateway) Validate() error {
 	return p.err()
 }
 
+// Egress is the configuration of stit-egress, the proxy through which
+// workloads open connections of their own. It runs with a gateway identity
+// (an edge enforcement point) and enforces the EgressPolicy of each
+// workload from the bundle it verified.
+//
+// Two ways to know which workload is asking:
+//
+//   - workload empty: the listener speaks TLS with this instance's
+//     certificate and requires a client certificate; the workload is the
+//     name in the client's SPIFFE identity;
+//   - workload set: a sidecar for exactly one workload. The listener must be
+//     on loopback and plain HTTP; every request on it is that workload's.
+//
+// Environment: STIT_QUEUE_KEY.
+type Egress struct {
+	Point    `yaml:",inline"`
+	Listen   string `yaml:"listen"`
+	Workload string `yaml:"workload"`
+	// Resolver is the DNS server (host:port) the proxy asks. Empty uses the
+	// system resolver. Point it at the resolver the organisation controls.
+	Resolver string `yaml:"resolver"`
+	// MaxBodyBytes bounds a forwarded request body (default 1 MiB).
+	MaxBodyBytes int64 `yaml:"maxBodyBytes"`
+	// Timeout bounds a forwarded exchange (default 30s); IdleTimeout ends a
+	// tunnel that carries nothing (default 5m).
+	Timeout     Duration `yaml:"timeout"`
+	IdleTimeout Duration `yaml:"idleTimeout"`
+	Health      Health   `yaml:"health"`
+}
+
+// ApplyEnv applies the environment overrides.
+func (c *Egress) ApplyEnv(env Getenv) { c.applyEnv(env) }
+
+// Validate checks the configuration.
+func (c *Egress) Validate() error {
+	var p problems
+	c.check(&p, true)
+	checkListen(&p, "listen", c.Listen)
+	if c.Workload != "" {
+		checkName(&p, "workload", c.Workload)
+		if c.Listen != "" && !IsLoopback(c.Listen) {
+			p.add("listen: a sidecar for one workload (workload set) must listen on loopback")
+		}
+	}
+	if c.Resolver != "" {
+		if _, _, err := net.SplitHostPort(c.Resolver); err != nil {
+			p.add("resolver must be host:port (got %q)", c.Resolver)
+		}
+	}
+	if c.MaxBodyBytes < 0 || c.Timeout < 0 || c.IdleTimeout < 0 {
+		p.add("maxBodyBytes, timeout and idleTimeout must not be negative")
+	}
+	if c.Health.Listen != "" {
+		checkListen(&p, "health.listen", c.Health.Listen)
+	}
+	return p.err()
+}
+
 // Broker domains.
 const (
 	DomainOrders    = "orders"

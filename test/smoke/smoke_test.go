@@ -140,7 +140,7 @@ func binaries(t *testing.T) string {
 			return
 		}
 		build := exec.Command("go", "build", "-o", buildDir+string(os.PathSeparator),
-			"./cmd/stit", "./cmd/stit-control", "./cmd/stit-signer", "./cmd/stit-relay", "./cmd/stit-gateway", "./cmd/stit-broker", "./cmd/stit-license-signer")
+			"./cmd/stit", "./cmd/stit-control", "./cmd/stit-signer", "./cmd/stit-relay", "./cmd/stit-gateway", "./cmd/stit-broker", "./cmd/stit-license-signer", "./cmd/stit-egress")
 		build.Dir = repoRoot(t)
 		if out, err := build.CombinedOutput(); err != nil {
 			buildErr = fmt.Errorf("go build: %v\n%s", err, out)

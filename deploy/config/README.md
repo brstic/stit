@@ -29,6 +29,7 @@ with the schema owner's URL, one database of a cluster at a time; `seed`
 | `broker-licensing.yaml` | `stit-broker` | domain `licensing` |
 | `broker-ledger.yaml` | `stit-broker` | domain `ledger` (payment ledger) |
 | `license-signer.yaml` | `stit-license-signer` | holder of the licence key |
+| `egress.yaml` | `stit-egress` | egress proxy for workloads: shared (mutual TLS) or a sidecar of one workload |
 | `connector.json` | `stit-connector` (Rust) | generate it, see below |
 | `agent.json` | `stit-agent` (Rust) | generate it, see below |
 

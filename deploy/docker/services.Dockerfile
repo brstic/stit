@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # The Go binaries of STIT: stit (CLI), stit-control, stit-signer, stit-relay,
-# stit-gateway, stit-broker, stit-license-signer. One image, the process is
+# stit-gateway, stit-broker, stit-license-signer, stit-egress. One image, the process is
 # chosen by the command. Build from the repository root:
 #
 #   docker build -f deploy/docker/services.Dockerfile -t stit/stit:dev .
@@ -25,7 +25,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
       -ldflags "-s -w -X github.com/brstic/stit/internal/run.Version=${VERSION}" \
       -o /out/ \
       ./cmd/stit ./cmd/stit-control ./cmd/stit-signer ./cmd/stit-relay \
-      ./cmd/stit-gateway ./cmd/stit-broker ./cmd/stit-license-signer
+      ./cmd/stit-gateway ./cmd/stit-broker ./cmd/stit-license-signer \
+      ./cmd/stit-egress
 
 FROM debian:${DEBIAN_VERSION}-slim
 # ca-certificates: the identity provider and webhooks are reached over public

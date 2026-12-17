@@ -33,12 +33,12 @@ Landlock, seccomp i rlimit-e na Linux-u i odbija start ako obavezni mehanizam
 nedostaje.
 
 Delovi koji postoje samo kao biblioteka sa testovima, bez binarnog fajla koji
-ih pokreće: izlazni proxy ([internal/egress](../internal/egress/)), sonda
-direktnih puteva ([internal/pathprobe](../internal/pathprobe/), koristi je samo
+ih pokreće: sonda direktnih puteva ([internal/pathprobe](../internal/pathprobe/), koristi je samo
 test T02) i generatori systemd jedinice, nftables pravila i Kubernetes
 NetworkPolicy ([internal/sandbox](../internal/sandbox/)). Slanje obaveštenja o
 opozivu kroz relej (`Relay.Broadcast`) nema pozivaoca; opoziv do konektora
 stiže samo kroz sync. Detektor anomalija dobija samo metriku `refused`.
+Izlazni proxy se pokreće kao [`stit-egress`](../cmd/stit-egress/).
 
 ### Nije implementirano
 
@@ -224,7 +224,7 @@ Kontrole po akteru i testovi koji ih dokazuju opisani su u
 | 2. Odredišta iz registra, kontrolisan resolver | implementirano | Proxy sam razrešava imena; `TestRegisteredServiceIsReachedByNameOnly` |
 | 2. Provera konačne IP adrese pri svakoj konekciji, uključujući preusmeravanja | implementirano | Svaka razrešena adresa se proverava, preusmeravanja se ne prate; `TestTheFinalAddressDecides`; klase adresa u [internal/netguard](../internal/netguard/) |
 | 3. Aplikativni posrednik za metodu i putanju | implementirano | Proxy sam otvara TLS kad pravilo ima metode ili putanje; `TestAllowedRequestLeavesEncryptedAndChecked` |
-| Izlazni proxy kao pokrenuta komponenta | delimično | Paket i testovi postoje. Nijedan binarni fajl u `cmd/` ga ne pokreće |
+| Izlazni proxy kao pokrenuta komponenta | implementirano | [`cmd/stit-egress`](../cmd/stit-egress/) sa sinhronizacijom politike; `TestGatewayAndBroker` u [test/smoke](../test/smoke/) ga pokreće kao sidecar i proverava odbijanje i propuštanje |
 | 4. Slanje mejla po šablonu i potvrđenom primaocu | nije implementirano | Nema takve operacije |
 | 5. Ograničenje kolona i objekata pre ulaska u proces | implementirano | `result.fields`, `maxRows`, `maxBytes` u `OperationPolicy`, tvrdnja `lim` u dozvoli; `TestReadOwnOrder`, `TestT05ForeignDataNeverLeaves` |
 
