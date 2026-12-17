@@ -1,0 +1,296 @@
+# STIT single-host evaluation stack.
+#
+#   cp .env.example .env        # set POSTGRES_PASSWORD
+#   docker compose up -d --build
+#   docker compose exec -e STIT_HOME=/var/lib/stit/users/olga cli stit login ...
+#
+# The walk-through is in README.md next to this file.
+#
+# EVALUATION ONLY. What makes it unfit for anything else:
+#   - stit-control runs with --dev: sign-in is a pick from a list, without
+#     passwords. Its user API therefore listens on loopback inside the
+#     container and is reachable only through the "cli" service.
+#   - one "init" container creates the CA key and every service's keys;
+#   - PostgreSQL has one superuser and no TLS; the stand-ins are not
+#     applications.
+# See "From evaluation to production" in README.md.
+
+name: stit-eval
+
+x-stit: &stit
+  image: stit/stit:${STIT_VERSION:-dev}
+  build:
+    context: ..
+    dockerfile: deploy/docker/services.Dockerfile
+    args:
+      VERSION: ${STIT_VERSION:-dev}
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:mode=1777,size=16m"]
+
+x-agent: &agent
+  image: stit/agent:${STIT_VERSION:-dev}
+  build:
+    context: ..
+    dockerfile: deploy/docker/agent.Dockerfile
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-standin: &standin
+  # STAND-IN, not part of STIT: a public image running a script from
+  # ./compose/standin.
+  image: python:3-alpine
+  restart: unless-stopped
+  user: "65534:65534"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment:
+    PYTHONDONTWRITEBYTECODE: "1"
+    PYTHONUNBUFFERED: "1"
+  volumes:
+    - ./compose/standin:/standin:ro
+
+# The probe of every Go service: its loopback health listener, asked by the
+# binary itself (--probe), so the image needs no HTTP client.
+x-live: &live
+  interval: 5s
+  timeout: 3s
+  retries: 12
+  start_period: 5s
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: stit
+      POSTGRES_DB: stit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env (see .env.example)}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./compose/postgres-init.sql:/docker-entrypoint-initdb.d/10-stit.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stit -d stit"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [db]
+
+  # One shot: CA, certificates, keys, trust file, device keys, configuration.
+  # It is the only container that sees every volume, and the only one that
+  # runs as root (to hand the files to the runtime uid).
+  init:
+    <<: *stit
+    restart: "no"
+    read_only: false
+    cap_drop: []
+    user: "0:0"
+    network_mode: none
+    command: ["sh", "/init.sh"]
+    environment:
+      OUT: /out
+      USERS: /var/lib/stit/users
+      RUN_UID: "10001"
+      RUN_GID: "10001"
+      RENEW: ${RENEW:-0}
+      RECONFIGURE: ${RECONFIGURE:-0}
+    volumes:
+      - ./compose/init.sh:/init.sh:ro
+      - ca:/out/ca
+      - etc-control:/out/control
+      - etc-signer:/out/signer
+      - etc-relay-a:/out/relay-a
+      - etc-relay-b:/out/relay-b
+      - etc-connector:/out/connector
+      - etc-gateway:/out/gateway
+      - etc-broker:/out/broker
+      - users:/var/lib/stit/users
+
+  control:
+    <<: *stit
+    command: ["stit-control", "--config", "/etc/stit/control.yaml", "--dev"]
+    environment:
+      STIT_DATABASE_URL: postgres://stit:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env (see .env.example)}@postgres:5432/stit?sslmode=disable
+    volumes:
+      - etc-control:/etc/stit:ro
+      - state-control:/var/lib/stit
+    depends_on:
+      init: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
+    healthcheck:
+      <<: *live
+      test: ["CMD", "stit-control", "--probe", "http://127.0.0.1:8081/readyz"]
+    networks: [db, signing, instances]
+    ports:
+      # Not the control plane's: a local port that `stit connect -L
+      # 0.0.0.0:15432` opens in the cli container, which shares this network
+      # namespace.
+      - "127.0.0.1:15432:15432"
+
+  # The operator's and the users' terminal. It shares the network namespace
+  # of "control", which is how the loopback-only user API is reached:
+  #   docker compose exec -e STIT_HOME=/var/lib/stit/users/olga cli stit ...
+  cli:
+    <<: *stit
+    network_mode: "service:control"
+    command: ["sleep", "infinity"]
+    working_dir: /var/lib/stit/users
+    volumes:
+      - users:/var/lib/stit/users
+    depends_on:
+      control: {condition: service_healthy}
+
+  signer:
+    <<: *stit
+    command: ["stit-signer", "--config", "/etc/stit/signer.yaml"]
+    volumes:
+      - etc-signer:/etc/stit:ro
+      - state-signer:/var/lib/stit
+    depends_on:
+      init: {condition: service_completed_successfully}
+    healthcheck:
+      <<: *live
+      test: ["CMD", "stit-signer", "--probe", "http://127.0.0.1:8081/healthz"]
+    networks: [signing]
+
+  relay-a:
+    <<: *stit
+    command: ["stit-relay", "--config", "/etc/stit/relay.yaml"]
+    volumes:
+      - etc-relay-a:/etc/stit:ro
+    depends_on:
+      init: {condition: service_completed_successfully}
+    healthcheck:
+      <<: *live
+      test: ["CMD", "stit-relay", "--probe", "http://127.0.0.1:8081/healthz"]
+    networks: [instances]
+
+  relay-b:
+    <<: *stit
+    command: ["stit-relay", "--config", "/etc/stit/relay.yaml"]
+    volumes:
+      - etc-relay-b:/etc/stit:ro
+    depends_on:
+      init: {condition: service_completed_successfully}
+    healthcheck:
+      <<: *live
+      test: ["CMD", "stit-relay", "--probe", "http://127.0.0.1:8081/healthz"]
+    networks: [instances]
+
+  connector:
+    <<: *agent
+    command: ["stit-connector", "--config", "/etc/stit/connector.json"]
+    volumes:
+      - etc-connector:/etc/stit:ro
+      - state-connector:/var/lib/stit
+    depends_on:
+      init: {condition: service_completed_successfully}
+      control: {condition: service_healthy}
+      relay-a: {condition: service_healthy}
+      relay-b: {condition: service_healthy}
+    networks: [instances, site]
+
+  gateway:
+    <<: *stit
+    command: ["stit-gateway", "--config", "/etc/stit/gateway.yaml"]
+    volumes:
+      - etc-gateway:/etc/stit:ro
+      - state-gateway:/var/lib/stit
+    depends_on:
+      init: {condition: service_completed_successfully}
+      control: {condition: service_healthy}
+    healthcheck:
+      <<: *live
+      test: ["CMD", "stit-gateway", "--probe", "http://127.0.0.1:8081/healthz"]
+    networks: [instances, apps]
+    ports:
+      - "127.0.0.1:8443:8443"
+
+  # Writes the example orders once; a record that exists is left alone. It
+  # waits for the control plane so that the two databases are not migrated at
+  # the same moment (both create the cluster-wide role stit_app).
+  broker-seed:
+    <<: *stit
+    restart: "no"
+    command: ["stit-broker", "--config", "/etc/stit/broker.yaml", "seed"]
+    environment: &broker-env
+      STIT_BROKER_DATABASE_URL: postgres://stit:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env (see .env.example)}@postgres:5432/stit_orders?sslmode=disable
+    volumes:
+      - etc-broker:/etc/stit:ro
+    depends_on:
+      init: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
+      control: {condition: service_healthy}
+    networks: [db]
+
+  broker:
+    <<: *stit
+    command: ["stit-broker", "--config", "/etc/stit/broker.yaml"]
+    environment: *broker-env
+    volumes:
+      - etc-broker:/etc/stit:ro
+      - state-broker:/var/lib/stit
+    depends_on:
+      broker-seed: {condition: service_completed_successfully}
+      control: {condition: service_healthy}
+    healthcheck:
+      <<: *live
+      test: ["CMD", "stit-broker", "--probe", "http://127.0.0.1:8081/healthz"]
+    networks: [db, instances]
+
+  # STAND-IN for the application behind the gateway (workload "shop-web").
+  shop-web:
+    <<: *standin
+    command: ["python", "/standin/shop.py", "8080"]
+    networks: [apps]
+
+  # STAND-IN for a private service at the protected site. Point a service of
+  # the example policy at it before proposing:  destination: private-echo:7007
+  private-echo:
+    <<: *standin
+    command: ["python", "/standin/echo.py", "7007"]
+    networks: [site]
+
+# One network per kind of conversation, so that the stack has the same shape
+# as a real deployment: nothing but the control plane reaches the signer, and
+# only the connector reaches the private service.
+networks:
+  # control plane and broker to PostgreSQL
+  db:
+    internal: true
+  # control plane to the independent signer
+  signing:
+    internal: true
+  # instance API, relays, connector, gateway, broker
+  instances: {}
+  # connector to the protected service
+  site:
+    internal: true
+  # gateway to the application
+  apps:
+    internal: true
+
+volumes:
+  pgdata: {}
+  # CA private key and staging; mounted by "init" only.
+  ca: {}
+  # One per service: its configuration, certificate and keys, nobody else's.
+  etc-control: {}
+  etc-signer: {}
+  etc-relay-a: {}
+  etc-relay-b: {}
+  etc-connector: {}
+  etc-gateway: {}
+  etc-broker: {}
+  state-control: {}
+  state-signer: {}
+  state-connector: {}
+  state-gateway: {}
+  state-broker: {}
+  # CLI homes of the development users (device keys, tokens).
+  users: {}

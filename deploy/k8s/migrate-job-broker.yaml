@@ -1,0 +1,59 @@
+# Database migrations of the orders broker. NOT part of kustomization.yaml:
+# apply it by hand before the first rollout and before every upgrade, AFTER
+# job/stit-control-migrate has completed (both create the cluster-wide role
+# stit_app when it is missing, and the migration lock is per database):
+#
+#   kubectl -n stit delete job stit-broker-orders-migrate --ignore-not-found
+#   kubectl -n stit apply -f migrate-job-broker.yaml
+#   kubectl -n stit wait --for=condition=complete job/stit-broker-orders-migrate --timeout=120s
+#
+# It connects as the OWNER of the schema of the broker's database (Secret
+# stit-broker-orders-migrate-env, key STIT_BROKER_DATABASE_URL). The running
+# broker uses a different role that is only a member of stit_app.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: stit-broker-orders-migrate
+  namespace: stit
+  labels:
+    app.kubernetes.io/part-of: stit
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: stit-broker-orders-migrate
+        app.kubernetes.io/part-of: stit
+        stit.example/postgres-client: "true"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: registry.example/stit/stit:0.1.0   # same image as kustomization.yaml
+          command: ["stit-broker", "--config", "/etc/stit/config/broker-orders.yaml", "migrate"]
+          envFrom:
+            - secretRef:
+                name: stit-broker-orders-migrate-env
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: config, mountPath: /etc/stit/config, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: stit-broker-orders-config

@@ -1,0 +1,31 @@
+# stit-broker, domain orders, in Kubernetes (ConfigMap
+# stit-broker-orders-config). Every key is explained in
+# deploy/config/broker-orders.yaml.
+# Secret: STIT_BROKER_DATABASE_URL comes from the Secret
+# stit-broker-orders-env.
+trustDomain: stit.example
+tenant: workshop
+environment: production
+# One name, one certificate, one pod (see gateway.yaml).
+name: orders-broker-1
+identity:
+  cert: /etc/stit/identity/broker.crt
+  key: /etc/stit/identity/broker.key
+  ca: /etc/stit/identity/ca.crt
+control:
+  url: https://stit-control.stit.svc:9443
+trust: /etc/stit/trust/trust.json
+stateDir: /var/lib/stit
+queue:
+  persist: false
+
+domain: orders
+listen: 0.0.0.0:8443
+store:
+  driver: postgres
+  # The service's database role does not own the schema: migrations run as a
+  # Job with the owner's URL (`stit-broker ... migrate`, migrate-job-broker.yaml).
+  migrate: false
+
+health:
+  listen: 0.0.0.0:8081

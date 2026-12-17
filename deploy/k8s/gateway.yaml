@@ -1,0 +1,119 @@
+# STIT public HTTP gateway.
+#
+# Needs, created by hand (README.md):
+#   Secret    stit-gateway-identity   gateway.crt, gateway.key, ca.crt (identity towards the control plane and backends)
+#   Secret    stit-gateway-tls        tls.crt, tls.key (public certificate; type kubernetes.io/tls)
+#   Secret    stit-gateway-env        PAYMENT_WEBHOOK_SECRET, STIT_QUEUE_KEY ... (optional)
+#   ConfigMap stit-trust              trust.json
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stit-gateway-1
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-gateway
+    app.kubernetes.io/part-of: stit
+    stit.example/instance: gateway-1
+spec:
+  # One pod per gateway identity: the name in the configuration, the
+  # certificate and the pod belong together, and the control plane counts
+  # rollout confirmations per name. To scale out, copy this Deployment as
+  # stit-gateway-2 with name: gateway-2, its own ConfigMap and its own
+  # identity Secret; the Service below selects both. Do not raise replicas.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stit-gateway
+      stit.example/instance: gateway-1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: stit-gateway
+        app.kubernetes.io/part-of: stit
+        stit.example/instance: gateway-1
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: stit/stit
+          command: ["stit-gateway", "--config", "/etc/stit/config/gateway.yaml"]
+          envFrom:
+            - secretRef:
+                name: stit-gateway-env
+                optional: true
+          ports:
+            - {name: https, containerPort: 8443}
+            - {name: health, containerPort: 8081}
+          livenessProbe:
+            httpGet: {path: /healthz, port: health}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          # Not ready until a signed policy is active: a gateway without one
+          # answers 503 to everything and should not receive traffic.
+          readinessProbe:
+            httpGet: {path: /readyz, port: health}
+            periodSeconds: 5
+            timeoutSeconds: 4
+          resources:
+            requests: {cpu: 250m, memory: 128Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: config, mountPath: /etc/stit/config, readOnly: true}
+            - {name: trust, mountPath: /etc/stit/trust, readOnly: true}
+            - {name: identity, mountPath: /etc/stit/identity, readOnly: true}
+            - {name: tls, mountPath: /etc/stit/tls, readOnly: true}
+            - {name: state, mountPath: /var/lib/stit}
+      volumes:
+        - name: config
+          configMap:
+            name: stit-gateway-config
+        - name: trust
+          configMap:
+            name: stit-trust
+        - name: identity
+          secret:
+            secretName: stit-gateway-identity
+            defaultMode: 0440
+        - name: tls
+          secret:
+            secretName: stit-gateway-tls
+            defaultMode: 0440
+        # Bundle and queue. See stateDir in config/gateway.yaml for when
+        # this should be a PersistentVolumeClaim.
+        - name: state
+          emptyDir:
+            sizeLimit: 1Gi
+---
+# Layer 4 in front of the gateway, which terminates TLS itself. Local
+# traffic policy keeps the client address, which the gateway's rate limits
+# use. Do not add a TLS-terminating load balancer without also setting
+# trustedProxies in the gateway's configuration.
+apiVersion: v1
+kind: Service
+metadata:
+  name: stit-gateway
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-gateway
+    app.kubernetes.io/part-of: stit
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: stit-gateway
+  ports:
+    - {name: https, port: 443, targetPort: https}

@@ -1,0 +1,13 @@
+# Build context of services.Dockerfile: the Go module and the example policy.
+# Careful with patterns: examples/workshop/target is the example policy and
+# must stay in the context (do not add a blanket "target" rule).
+.git
+agent
+ui
+docs
+deploy
+test
+testdata
+scripts
+**/node_modules
+**/*_test.go

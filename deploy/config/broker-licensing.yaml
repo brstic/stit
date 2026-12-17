@@ -1,0 +1,58 @@
+# stit-broker, domain "licensing" - licence issuing through the isolated
+# licence signer (grant audience "license-broker", critical).
+#
+#   stit-broker --config /etc/stit/broker-licensing.yaml
+#   stit-broker --config /etc/stit/broker-licensing.yaml seed    example purchases (evaluation)
+#
+# Secrets:
+#   STIT_BROKER_DATABASE_URL   overrides store.url
+#   STIT_QUEUE_KEY             32 random bytes, base64 (only with queue.persist)
+
+trustDomain: stit.example
+tenant: workshop
+environment: production
+name: license-broker-1
+
+identity:
+  cert: /etc/stit/tls/broker.crt
+  key: /etc/stit/tls/broker.key
+  ca: /etc/stit/tls/ca.crt
+
+control:
+  url: https://control.example.internal:9443
+trust: /etc/stit/trust.json
+stateDir: /var/lib/stit/broker-licensing
+# syncWaitSeconds: 20
+queue:
+  # capacity: 10000
+  persist: false
+
+domain: licensing
+# audience: license-broker
+# Default true for this domain: without a current lease nothing is issued.
+# critical: true
+
+listen: 0.0.0.0:8443
+
+# The licensing database. The payment ledger (broker-ledger.yaml) writes the
+# payment confirmations into the same database.
+store:
+  driver: postgres
+  url: postgres://stit_licensing@db.example.internal:5432/stit_licensing?sslmode=verify-full
+  # appRole: stit_app
+  migrate: false
+
+# cacheTTL: 2s
+
+licensing:
+  signer:
+    # Base URL of stit-license-signer and the name in its certificate
+    # (spiffe://<trustDomain>/signer/<name>).
+    url: https://license-signer.example.internal:7446
+    name: license
+  # How often issuances that were reserved while the signer was unreachable
+  # are finished by asking it for the outcome (default 30s).
+  # reconcileInterval: 30s
+
+health:
+  listen: 127.0.0.1:8081

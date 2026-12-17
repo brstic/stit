@@ -1,0 +1,25 @@
+{
+  "instance": "agent-web-1",
+  "tenant": "workshop",
+  "environment": "production",
+  "site": "belgrade-dc",
+  "trustDomain": "stit.example",
+  "control": {"url": "https://control.example.internal:9443", "serverName": "control.stit.internal"},
+  "tls": {
+    "cert": "/etc/stit/tls/agent.crt",
+    "key": "/etc/stit/tls/agent.key",
+    "ca": "/etc/stit/tls/ca.crt"
+  },
+  "trust": {
+    "bundleSigners": {"threshold": 2, "keys": {"REPLACE-bundle-key-id": "REPLACE-base64url", "REPLACE-cosign-key-id": "REPLACE-base64url"}},
+    "revocationSigners": {"threshold": 1, "keys": {"REPLACE-revocation-key-id": "REPLACE-base64url"}},
+    "leaseKeys": {"REPLACE-lease-key-id": "REPLACE-base64url"}
+  },
+  "stateDir": "/var/lib/stit/agent",
+  "targets": ["site:belgrade-dc"],
+  "syncWaitSeconds": 20,
+  "inventoryIntervalSeconds": 300,
+  "probeIntervalSeconds": 300,
+  "probeTimeoutSeconds": 30,
+  "sandboxBin": "/usr/local/bin/stit-sandbox"
+}

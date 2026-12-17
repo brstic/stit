@@ -1,0 +1,181 @@
+# STIT control plane: Deployment, Services, the volume of the audit anchor.
+#
+# Needs, created by hand (README.md):
+#   Secret stit-control-tls       control.crt, control.key, ca.crt (instance API, mTLS)
+#   Secret stit-control-api-tls   tls.crt, tls.key (user API; type kubernetes.io/tls)
+#   Secret stit-control-keys      grant.key, lease.key, revocation.key, bundle.key, audit.key
+#   Secret stit-control-env       STIT_DATABASE_URL (and STIT_OUTBOX_WEBHOOK_SECRET)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stit-control
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-control
+    app.kubernetes.io/part-of: stit
+spec:
+  # One replica. The control plane wakes waiting instances and serialises
+  # releases inside the process; running two has not been validated. A
+  # restart is tolerated by design: instances keep enforcing the last signed
+  # policy, and what needs a fresh lease (critical services) stops after the
+  # lease time.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stit-control
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: stit-control
+        app.kubernetes.io/part-of: stit
+        # Selected by the network policy that opens the way to PostgreSQL.
+        stit.example/postgres-client: "true"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Why this container exists: stit-control refuses a signing key file
+        # that anybody but its owner can read, and a Secret volume cannot
+        # deliver that to a non-root process. With fsGroup the kubelet makes
+        # the files root:10001 and adds the group read bit (0440); without
+        # fsGroup they are root-only and uid 10001 cannot read them at all.
+        # So the keys are copied into an in-memory volume as files owned by
+        # uid 10001 with mode 0600. They never touch a disk of the node.
+        - name: keys
+          image: stit/stit
+          command:
+            - sh
+            - -c
+            - umask 077 && cp /secrets/keys/*.key /run/stit/keys/ && chmod 0600 /run/stit/keys/*.key
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: keys-secret, mountPath: /secrets/keys, readOnly: true}
+            - {name: keys, mountPath: /run/stit/keys}
+      containers:
+        - name: control
+          image: stit/stit
+          command: ["stit-control", "--config", "/etc/stit/config/control.yaml"]
+          envFrom:
+            - secretRef:
+                name: stit-control-env
+          ports:
+            - {name: api, containerPort: 8443}
+            - {name: instance, containerPort: 9443}
+            - {name: health, containerPort: 8081}
+          startupProbe:
+            httpGet: {path: /healthz, port: health}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /healthz, port: health}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: {path: /readyz, port: health}
+            periodSeconds: 5
+            timeoutSeconds: 4
+          resources:
+            requests: {cpu: 250m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: config, mountPath: /etc/stit/config, readOnly: true}
+            - {name: tls, mountPath: /etc/stit/tls, readOnly: true}
+            - {name: api-tls, mountPath: /etc/stit/api-tls, readOnly: true}
+            - {name: keys, mountPath: /run/stit/keys, readOnly: true}
+            - {name: state, mountPath: /var/lib/stit}
+      volumes:
+        - name: config
+          configMap:
+            name: stit-control-config
+        # TLS keys: readable by the pod's group only (0440 with fsGroup);
+        # the TLS loader accepts that, it refuses only world-readable keys.
+        - name: tls
+          secret:
+            secretName: stit-control-tls
+            defaultMode: 0440
+        - name: api-tls
+          secret:
+            secretName: stit-control-api-tls
+            defaultMode: 0440
+        - name: keys-secret
+          secret:
+            secretName: stit-control-keys
+            defaultMode: 0440
+        - name: keys
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: state
+          persistentVolumeClaim:
+            claimName: stit-control-state
+---
+# Audit anchors: the control plane writes the head of the audit chain here.
+# Prefer storage its administrators cannot rewrite (object lock, WORM).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: stit-control-state
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-control
+    app.kubernetes.io/part-of: stit
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+# Instance API (mutual TLS): connectors, gateways, brokers, host agents.
+apiVersion: v1
+kind: Service
+metadata:
+  name: stit-control
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-control
+    app.kubernetes.io/part-of: stit
+spec:
+  selector:
+    app.kubernetes.io/name: stit-control
+  ports:
+    - {name: instance, port: 9443, targetPort: instance}
+---
+# User API (people and the stit CLI). ClusterIP on purpose: how it reaches
+# your staff - an internal load balancer, an ingress with TLS passthrough, a
+# VPN - is your decision. The control plane terminates TLS itself; do not put
+# a TLS-terminating proxy in front of it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: stit-control-api
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-control
+    app.kubernetes.io/part-of: stit
+spec:
+  selector:
+    app.kubernetes.io/name: stit-control
+  ports:
+    - {name: api, port: 443, targetPort: api}

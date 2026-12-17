@@ -1,0 +1,244 @@
+# STIT relays, one Deployment per zone.
+#
+# Needs, created by hand (README.md):
+#   Secret    stit-relay-zone-a-tls, stit-relay-zone-b-tls   relay.crt, relay.key, ca.crt
+#   ConfigMap stit-trust                                     trust.json
+#
+# A relay reads its certificate once: after replacing the Secret,
+#   kubectl -n stit rollout restart deployment/stit-relay-zone-a
+# and, when it is ready again, the other zone.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stit-relay-zone-a
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-relay
+    app.kubernetes.io/part-of: stit
+    stit.example/zone: zone-a
+spec:
+  # One pod per zone: a zone is one relay identity (certificate
+  # .../relay/zone-a). Availability comes from the other zone, not from
+  # replicas: users and connectors hold connections to both.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stit-relay
+      stit.example/zone: zone-a
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: stit-relay
+        app.kubernetes.io/part-of: stit
+        stit.example/zone: zone-a
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      # Put the zones on different failure domains. Replace the value with a
+      # zone of your cluster, or remove the selector on a single-zone one.
+      nodeSelector:
+        topology.kubernetes.io/zone: REPLACE-zone-a
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: relay
+          image: stit/stit
+          command: ["stit-relay", "--config", "/etc/stit/config/relay-zone-a.yaml"]
+          ports:
+            - {name: clients, containerPort: 7443}
+            - {name: tunnel, containerPort: 7444}
+            - {name: health, containerPort: 8081}
+          livenessProbe:
+            httpGet: {path: /healthz, port: health}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: {path: /readyz, port: health}
+            periodSeconds: 5
+            timeoutSeconds: 4
+          resources:
+            requests: {cpu: 250m, memory: 128Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: config, mountPath: /etc/stit/config, readOnly: true}
+            - {name: trust, mountPath: /etc/stit/trust, readOnly: true}
+            - {name: tls, mountPath: /etc/stit/tls, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: stit-relay-zone-a-config
+        - name: trust
+          configMap:
+            name: stit-trust
+        - name: tls
+          secret:
+            secretName: stit-relay-zone-a-tls
+            defaultMode: 0440
+---
+# Client port: what users dial (relays: in the control plane's
+# configuration). Layer 4; the relay terminates TLS itself.
+apiVersion: v1
+kind: Service
+metadata:
+  name: stit-relay-zone-a
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-relay
+    app.kubernetes.io/part-of: stit
+    stit.example/zone: zone-a
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: stit-relay
+    stit.example/zone: zone-a
+  ports:
+    - {name: clients, port: 7443, targetPort: clients}
+---
+# Tunnel port: what connectors dial. ClusterIP, for connectors in this
+# cluster; connectors elsewhere need their own exposure of this port,
+# limited to their addresses.
+apiVersion: v1
+kind: Service
+metadata:
+  name: stit-relay-zone-a-tunnel
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-relay
+    app.kubernetes.io/part-of: stit
+    stit.example/zone: zone-a
+spec:
+  selector:
+    app.kubernetes.io/name: stit-relay
+    stit.example/zone: zone-a
+  ports:
+    - {name: tunnel, port: 7444, targetPort: tunnel}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stit-relay-zone-b
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-relay
+    app.kubernetes.io/part-of: stit
+    stit.example/zone: zone-b
+spec:
+  # One pod per zone: a zone is one relay identity (certificate
+  # .../relay/zone-b). Availability comes from the other zone, not from
+  # replicas: users and connectors hold connections to both.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stit-relay
+      stit.example/zone: zone-b
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: stit-relay
+        app.kubernetes.io/part-of: stit
+        stit.example/zone: zone-b
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      # Put the zones on different failure domains. Replace the value with a
+      # zone of your cluster, or remove the selector on a single-zone one.
+      nodeSelector:
+        topology.kubernetes.io/zone: REPLACE-zone-b
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: relay
+          image: stit/stit
+          command: ["stit-relay", "--config", "/etc/stit/config/relay-zone-b.yaml"]
+          ports:
+            - {name: clients, containerPort: 7443}
+            - {name: tunnel, containerPort: 7444}
+            - {name: health, containerPort: 8081}
+          livenessProbe:
+            httpGet: {path: /healthz, port: health}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: {path: /readyz, port: health}
+            periodSeconds: 5
+            timeoutSeconds: 4
+          resources:
+            requests: {cpu: 250m, memory: 128Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: config, mountPath: /etc/stit/config, readOnly: true}
+            - {name: trust, mountPath: /etc/stit/trust, readOnly: true}
+            - {name: tls, mountPath: /etc/stit/tls, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: stit-relay-zone-b-config
+        - name: trust
+          configMap:
+            name: stit-trust
+        - name: tls
+          secret:
+            secretName: stit-relay-zone-b-tls
+            defaultMode: 0440
+---
+# Client port: what users dial (relays: in the control plane's
+# configuration). Layer 4; the relay terminates TLS itself.
+apiVersion: v1
+kind: Service
+metadata:
+  name: stit-relay-zone-b
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-relay
+    app.kubernetes.io/part-of: stit
+    stit.example/zone: zone-b
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: stit-relay
+    stit.example/zone: zone-b
+  ports:
+    - {name: clients, port: 7443, targetPort: clients}
+---
+# Tunnel port: what connectors dial. ClusterIP, for connectors in this
+# cluster; connectors elsewhere need their own exposure of this port,
+# limited to their addresses.
+apiVersion: v1
+kind: Service
+metadata:
+  name: stit-relay-zone-b-tunnel
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-relay
+    app.kubernetes.io/part-of: stit
+    stit.example/zone: zone-b
+spec:
+  selector:
+    app.kubernetes.io/name: stit-relay
+    stit.example/zone: zone-b
+  ports:
+    - {name: tunnel, port: 7444, targetPort: tunnel}

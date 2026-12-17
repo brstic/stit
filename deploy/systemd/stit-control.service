@@ -1,0 +1,71 @@
+# STIT control plane.
+#
+# Files (see README.md in this directory):
+#   /etc/stit/control.yaml        configuration (root:stit-control 0640)
+#   /etc/stit/control.env         STIT_DATABASE_URL=... (root:root 0600, optional)
+#   /etc/stit/keys/{grant,lease,revocation,bundle,audit}.key   stit-control 0600
+#   /etc/stit/tls/control.key, api.key                         stit-control 0600
+#   /var/lib/stit/control         state (audit anchor), created by systemd
+[Unit]
+Description=STIT control plane
+After=network-online.target
+Wants=network-online.target
+# Give up after 5 failed starts in a minute instead of spinning.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=stit-control
+Group=stit-control
+# systemd reads the file as root before dropping privileges; the service
+# user cannot read it back from disk.
+EnvironmentFile=-/etc/stit/control.env
+ExecStartPre=/usr/local/bin/stit-control --config /etc/stit/control.yaml --check
+ExecStart=/usr/local/bin/stit-control --config /etc/stit/control.yaml
+Restart=on-failure
+RestartSec=2s
+# Exit status 2 is a usage error; restarting does not fix it.
+RestartPreventExitStatus=2
+# Requests in flight get 10 s inside the process; long polls are cut after.
+TimeoutStopSec=20s
+LimitNOFILE=65536
+
+ConfigurationDirectory=stit
+StateDirectory=stit/control
+StateDirectoryMode=0700
+
+# --- hardening -------------------------------------------------------------
+# No capabilities, no privilege gain, a read-only view of the system with a
+# private /tmp, and only the system calls an ordinary network service needs.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

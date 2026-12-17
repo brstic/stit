@@ -1,0 +1,70 @@
+# STIT host agent (Rust): read-only inventory of the host, per-workload
+# sandbox profiles from the signed bundle, isolation probes and their
+# evidence. It opens one connection - to the control plane - and listens on
+# nothing.
+#
+#   /etc/stit/agent.json        configuration (root:root 0640); generate it
+#                               with `stit config connector --kind agent`
+#   /etc/stit/tls/agent.key     root 0600
+#   /var/lib/stit/agent         bundle, revocations, profiles/, event sequence
+#
+# THIS UNIT IS DELIBERATELY LOOSER THAN THE OTHERS. Read before tightening:
+#
+# 1. The agent runs `stit-sandbox probe` for every workload: the probe applies
+#    the workload's sandbox profile (dedicated uid/gid, rlimits, no_new_privs,
+#    Landlock, seccomp) and then attempts what the profile must stop: reading
+#    and writing files, connecting to TCP and unix sockets, executing
+#    programs. The result is evidence the control plane shows to people.
+#    Every restriction systemd puts on this unit is inherited by the probe:
+#    with ProtectSystem=strict or ProtectHome= a write or read probe is
+#    refused by the mount, with RestrictAddressFamilies= or IPAddressDeny= a
+#    connect probe fails before the profile is asked, with SystemCallFilter=
+#    or MemoryDenyWriteExecute= an exec probe can fail in systemd's filter -
+#    and each would be reported as "the sandbox holds" when it was this unit
+#    that held. So the file system, network and system call sandboxing
+#    options are NOT used here.
+# 2. Switching to the workload's uid/gid needs CAP_SETUID and CAP_SETGID, so
+#    the agent runs as root with exactly these capabilities and
+#    NoNewPrivileges is not set by systemd (the sandbox sets no_new_privs
+#    itself, after the switch, and reports whether that worked).
+# 3. The inventory attributes listening sockets to processes of every user
+#    (/proc/<pid>/fd), which needs CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH,
+#    and the complete /proc (no ProtectProc=, no ProcSubset=).
+#
+# What remains are the capability bound and options that only filter system
+# calls no probe makes. Options that build a private mount or device view
+# (ProtectKernelModules=, ProtectKernelLogs=, ProtectClock=, ProtectHostname=,
+# PrivateDevices=, PrivateTmp=) are left out for the reason in point 1.
+[Unit]
+Description=STIT host agent
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=root
+Group=root
+Environment=STIT_LOG_LEVEL=info
+ExecStart=/usr/local/bin/stit-agent run --config /etc/stit/agent.json
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=45s
+LimitNOFILE=65536
+
+ConfigurationDirectory=stit
+StateDirectory=stit/agent
+StateDirectoryMode=0700
+
+# --- what can be restricted without falsifying probes ------------------------
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+AmbientCapabilities=
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

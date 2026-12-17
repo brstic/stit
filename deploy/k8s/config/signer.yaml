@@ -1,0 +1,19 @@
+# stit-signer in Kubernetes (ConfigMap stit-signer-config).
+# Every key is explained in deploy/config/signer.yaml.
+trustDomain: stit.example
+listen: 0.0.0.0:7445
+tls:
+  cert: /etc/stit/tls/signer.crt
+  key: /etc/stit/tls/signer.key
+  ca: /etc/stit/tls/ca.crt
+# In-memory volume filled by the init container; see signer.yaml.
+keyDir: /run/stit/keys
+# ConfigMap stit-signer-pins, created from files (README.md).
+controlKeysFile: /etc/stit/pins/control-keys.json
+approversFile: /etc/stit/pins/approvers.yaml
+minApprovals: 1
+# PersistentVolumeClaim stit-signer-state: what was signed must survive the
+# pod, or an old revision could be signed again.
+statePath: /var/lib/stit/state.json
+health:
+  listen: 0.0.0.0:8081

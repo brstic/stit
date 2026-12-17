@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: stit
+  labels:
+    app.kubernetes.io/part-of: stit
+    # Pod Security Admission: every pod here meets the "restricted" profile
+    # (non-root, no privilege escalation, no capabilities, default seccomp).
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

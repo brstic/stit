@@ -1,0 +1,109 @@
+# STIT operation broker, domain orders. The licensing broker, the payment
+# ledger and the licence signer follow the same pattern with their own
+# configuration (deploy/config/broker-licensing.yaml, broker-ledger.yaml,
+# license-signer.yaml), their own Secrets and - for the ledger's payment key
+# and the licence signer's key - the init container shown in control.yaml.
+#
+# Needs, created by hand (README.md):
+#   Secret    stit-broker-orders-identity   broker.crt, broker.key, ca.crt
+#   Secret    stit-broker-orders-env        STIT_BROKER_DATABASE_URL (and STIT_QUEUE_KEY)
+#   ConfigMap stit-trust                    trust.json
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stit-broker-orders-1
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-broker
+    app.kubernetes.io/part-of: stit
+    stit.example/domain: orders
+    stit.example/instance: orders-broker-1
+spec:
+  # One pod per broker identity; see gateway.yaml for how to add a second.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stit-broker
+      stit.example/instance: orders-broker-1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: stit-broker
+        app.kubernetes.io/part-of: stit
+        stit.example/domain: orders
+        stit.example/instance: orders-broker-1
+        # Selected by the network policy that opens the way to PostgreSQL.
+        stit.example/postgres-client: "true"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: broker
+          image: stit/stit
+          command: ["stit-broker", "--config", "/etc/stit/config/broker-orders.yaml"]
+          envFrom:
+            - secretRef:
+                name: stit-broker-orders-env
+          ports:
+            - {name: operations, containerPort: 8443}
+            - {name: health, containerPort: 8081}
+          livenessProbe:
+            httpGet: {path: /healthz, port: health}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: {path: /readyz, port: health}
+            periodSeconds: 5
+            timeoutSeconds: 4
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: config, mountPath: /etc/stit/config, readOnly: true}
+            - {name: trust, mountPath: /etc/stit/trust, readOnly: true}
+            - {name: identity, mountPath: /etc/stit/identity, readOnly: true}
+            - {name: state, mountPath: /var/lib/stit}
+      volumes:
+        - name: config
+          configMap:
+            name: stit-broker-orders-config
+        - name: trust
+          configMap:
+            name: stit-trust
+        - name: identity
+          secret:
+            secretName: stit-broker-orders-identity
+            defaultMode: 0440
+        - name: state
+          emptyDir:
+            sizeLimit: 1Gi
+---
+# Workloads call the broker over mutual TLS with their own certificate.
+apiVersion: v1
+kind: Service
+metadata:
+  name: stit-broker-orders
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-broker
+    app.kubernetes.io/part-of: stit
+    stit.example/domain: orders
+spec:
+  selector:
+    app.kubernetes.io/name: stit-broker
+    stit.example/domain: orders
+  ports:
+    - {name: operations, port: 8443, targetPort: operations}

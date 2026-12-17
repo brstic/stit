@@ -1,0 +1,3 @@
+# Local values of the evaluation stack; never commit them.
+.env
+stit-eval-ca.crt

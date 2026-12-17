@@ -1,0 +1,21 @@
+# Disruption budgets. Only where there is more than one pod to choose from:
+# a budget on a single-replica Deployment (control plane, signer, connector)
+# would only block node drains.
+#
+# Relays: the zones are separate Deployments of one pod each; this budget
+# spans both, so a voluntary disruption never takes the last relay.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: stit-relay
+  namespace: stit
+  labels:
+    app.kubernetes.io/part-of: stit
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stit-relay
+# Gateways and brokers: once a second instance exists (stit-gateway-2, see
+# gateway.yaml), add the same kind of budget with the selector
+# app.kubernetes.io/name: stit-gateway.

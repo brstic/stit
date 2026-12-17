@@ -1,0 +1,97 @@
+# STIT connector (Rust). It runs at the protected site - in the cluster or
+# network where the private services are - and dials out to the relays and
+# the control plane; nothing connects to it. If the protected site is this
+# cluster, apply it here; if it is another one, apply namespace.yaml, this
+# file and the connector rules of networkpolicies.yaml there and use the
+# public names of the relays and the control plane in its configuration.
+#
+# Needs, created by hand (README.md):
+#   Secret    stit-connector-tls      connector.crt, connector.key, ca.crt
+#   ConfigMap stit-connector-config   connector.json, written by `stit config connector`
+#                                     (it carries the pinned public keys, so
+#                                     it cannot be a static file in this
+#                                     directory)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stit-connector
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-connector
+    app.kubernetes.io/part-of: stit
+spec:
+  # One pod per connector identity (.../site/<site>/connector/connector-1).
+  # A second connector for the same site is a second Deployment with its
+  # own certificate, configuration and volume.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stit-connector
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: stit-connector
+        app.kubernetes.io/part-of: stit
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Live flows get a few seconds, then queued events are delivered.
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: connector
+          image: stit/agent
+          command: ["stit-connector", "--config", "/etc/stit/config/connector.json"]
+          env:
+            - {name: STIT_LOG_LEVEL, value: info}
+          # No probes: the connector listens on nothing and has no health
+          # endpoint. It exits when it cannot start, and its state is
+          # visible at the control plane (last sync, active revision).
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: config, mountPath: /etc/stit/config, readOnly: true}
+            - {name: tls, mountPath: /etc/stit/tls, readOnly: true}
+            - {name: state, mountPath: /var/lib/stit}
+      volumes:
+        - name: config
+          configMap:
+            name: stit-connector-config
+        - name: tls
+          secret:
+            secretName: stit-connector-tls
+            defaultMode: 0440
+        - name: state
+          persistentVolumeClaim:
+            claimName: stit-connector-state
+---
+# Active bundle, revocations and the event sequence: with them a restarted
+# connector serves at once and never accepts a policy older than the one it
+# had.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: stit-connector-state
+  namespace: stit
+  labels:
+    app.kubernetes.io/name: stit-connector
+    app.kubernetes.io/part-of: stit
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi

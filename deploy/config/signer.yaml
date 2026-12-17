@@ -1,0 +1,50 @@
+# stit-signer - the independent second signer of policy bundles.
+#
+#   stit-signer --config /etc/stit/signer.yaml
+#
+# Run it on a different host and under a different administrator than the
+# control plane: its whole purpose is that taking over the control plane is
+# not enough to distribute a policy. It needs no secrets besides its key file.
+
+trustDomain: stit.example
+
+# Mutual TLS; only the control plane's certificate is admitted.
+listen: 0.0.0.0:7445
+tls:
+  # Must carry spiffe://<trustDomain>/signer/<name>.
+  cert: /etc/stit/tls/signer.crt
+  key: /etc/stit/tls/signer.key
+  ca: /etc/stit/tls/ca.crt
+
+# Holds cosign.key (mode 0600, owned by the service user).
+keyDir: /etc/stit/keys
+
+# Release keys of the control plane: key id -> public key (base64url).
+# `stit keys generate` writes the file (signer/control-keys.json).
+controlKeysFile: /etc/stit/control-keys.json
+# controlKeys:
+#   bundle-AbCdEfGhIj: <base64url public key>
+
+# Reviewers and the device keys they sign approvals with. The name is the
+# subject of their sign-in; the key is the output of `stit device pubkey`.
+# approversFile is a YAML or JSON file with the same map.
+approvers:
+  vera:
+    - REPLACE_WITH_OUTPUT_OF_stit_device_pubkey
+# approversFile: /etc/stit/approvers.yaml
+
+# Distinct reviewers other than the author that must have signed (default 1).
+# 0 is accepted only with --dev.
+minApprovals: 1
+
+# Upper bound of a bundle's validity window (default 1h). Must not be below
+# the control plane's bundleTTL.
+# maxValidity: 1h
+
+# Where the signer remembers the highest revision and the revocations it
+# signed per target. Losing this file lets an old state be signed again:
+# keep it on durable storage and back it up.
+statePath: /var/lib/stit/signer/state.json
+
+health:
+  listen: 127.0.0.1:8081

@@ -1,0 +1,95 @@
+# stit-gateway - the public HTTP gateway of one environment.
+#
+#   stit-gateway --config /etc/stit/gateway.yaml
+#
+# Secrets:
+#   STIT_QUEUE_KEY   32 random bytes, base64 (only with queue.persist)
+#   the variables or files named under "secrets"
+
+trustDomain: stit.example
+tenant: workshop
+environment: production
+# Instance name. The identity certificate must be
+# spiffe://<trustDomain>/tenant/<tenant>/env/<environment>/gateway/<name>.
+# Every instance has its own name and certificate.
+name: gateway-1
+
+# Workload certificate of this instance and the deployment CA.
+identity:
+  cert: /etc/stit/tls/gateway.crt
+  key: /etc/stit/tls/gateway.key
+  ca: /etc/stit/tls/ca.crt
+
+control:
+  # Base URL of the control plane's instance API (https, no path).
+  url: https://control.example.internal:9443
+
+# Trust file from `stit keys generate` (public).
+trust: /etc/stit/trust.json
+
+# Keeps the active bundle and the newest revocation notice across restarts.
+stateDir: /var/lib/stit/gateway
+# Long-poll duration, 0-20 (default 20); below a third of the lease lifetime.
+# syncWaitSeconds: 20
+
+queue:
+  # Bound of the local audit queue (default 10000).
+  # capacity: 10000
+  # Keep the queue in stateDir, encrypted with STIT_QUEUE_KEY.
+  persist: false
+
+# Public listener. With "tls" the gateway terminates TLS itself (HTTP/1.1).
+# Without it, it must sit behind a TLS terminating proxy that is listed in
+# trustedProxies (or listen on loopback).
+listen: 0.0.0.0:8443
+tls:
+  cert: /etc/stit/tls/public.crt
+  key: /etc/stit/tls/public.key
+# What clients used to reach the gateway: https (default) or http.
+# scheme: https
+
+auth:
+  # Verifies end-user tokens. Without it only anonymous routes work.
+  oidc:
+    issuer: https://login.example.com/realms/shop
+    audience: shop-web
+    # defaultRisk: low
+    # ca: /etc/stit/tls/idp-ca.crt
+
+# Where the requests of a workload are forwarded. The key is the workload
+# name in policy. With mtls the gateway presents its certificate and requires
+# the backend to hold the workload certificate of the same name.
+backends:
+  shop-web:
+    url: https://10.0.3.10:8443
+    mtls: true
+
+# Directories served for routes marked "static: true", by workload.
+# static:
+#   shop-web: /srv/shop/static
+
+# Uploads land in "dir" and leave only through a recorded release, which
+# copies them to "published". Without it upload routes are refused.
+# quarantine:
+#   dir: /var/lib/stit/gateway/quarantine
+#   published: /var/lib/stit/gateway/published
+
+# Secret references of webhook routes. Exactly one of env and file each; a
+# file must not be accessible by everybody.
+secrets:
+  "secret:payment-webhook":
+    env: PAYMENT_WEBHOOK_SECRET
+    # file: /etc/stit/secrets/payment-webhook
+
+# The only peers whose X-Forwarded-For is believed (addresses or prefixes).
+# trustedProxies: [10.0.0.0/24]
+
+# Limits; absent means the built-in default (16 KiB of request head, 10000
+# connections, 15s to read a body, 30s for the exchange with the backend).
+# maxHeaderBytes: 16384
+# maxConns: 10000
+# bodyTimeout: 15s
+# backendTimeout: 30s
+
+health:
+  listen: 127.0.0.1:8081

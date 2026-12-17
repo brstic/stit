@@ -1,0 +1,145 @@
+# stit-control - the control plane.
+#
+#   stit-control --config /etc/stit/control.yaml            run
+#   stit-control --config /etc/stit/control.yaml migrate    apply migrations, exit
+#   stit-control --config /etc/stit/control.yaml --check    validate this file, exit
+#
+# The file is decoded strictly: an unknown key is an error. Durations are
+# written as "30s", "15m", "1h". Secrets do not belong here:
+#
+#   STIT_DATABASE_URL            overrides store.url
+#   STIT_OUTBOX_WEBHOOK_SECRET   signs outbox deliveries (sink: webhook)
+
+# Trust domain of the deployment CA (the host part of every SPIFFE id).
+trustDomain: stit.example
+
+# Grant issuer id. Enforcement points pin it; it must equal "issuer" in the
+# trust file written by `stit keys generate` (default there: stit-control).
+issuer: stit-control
+
+store:
+  # "postgres" for production. "memory" keeps nothing across a restart.
+  driver: postgres
+  # Connection string WITHOUT the password, or leave it out and set
+  # STIT_DATABASE_URL in the environment (preferred).
+  url: postgres://stit_control@db.example.internal:5432/stit?sslmode=verify-full
+  # Role every transaction switches to (default "stit_app", created by the
+  # migrations). "none" when the connection already logs in as that role.
+  # appRole: stit_app
+  # Apply pending migrations at start. Needs a connection that owns the
+  # schema; otherwise leave it off and run the migrate subcommand from a
+  # deployment job.
+  migrate: false
+
+keys:
+  # grant.key, lease.key, revocation.key, bundle.key, audit.key - mode 0600,
+  # owned by the service user (`stit keys generate`, directory "control").
+  dir: /etc/stit/keys
+
+# User API: bearer tokens of the identity provider, served with TLS. Use the
+# certificate browsers and the CLI should trust (a public CA, or the
+# deployment CA when users are given trust.json). "ca" is not used here.
+api:
+  listen: 0.0.0.0:8443
+  tls:
+    cert: /etc/stit/tls/api.crt
+    key: /etc/stit/tls/api.key
+
+# Instance API: connectors, agents, gateways, brokers and workloads. Mutual
+# TLS with the deployment CA; the certificate must be spiffe://<trustDomain>/control.
+instance:
+  listen: 0.0.0.0:9443
+  tls:
+    cert: /etc/stit/tls/control.crt
+    key: /etc/stit/tls/control.key
+    ca: /etc/stit/tls/ca.crt
+
+auth:
+  oidc:
+    # Issuer URL of the organisation's identity provider (https). Its
+    # discovery document and key set are fetched from there.
+    issuer: https://login.example.com/realms/workshop
+    # Client id the tokens must be issued for.
+    audience: stit
+    # Risk assumed when the provider sends no stit_risk claim: low, medium or
+    # high. Empty treats an absent signal as unknown, which policy treats as high.
+    # defaultRisk: low
+    # PEM file with the CA of the issuer's certificate, when it is not signed
+    # by a public CA.
+    # ca: /etc/stit/tls/idp-ca.crt
+
+# The independent cosigner (stit-signer), reached with mutual TLS.
+signer:
+  url: https://signer.example.internal:7445
+  # Name the signer's certificate must carry (spiffe://<trustDomain>/signer/<name>).
+  # Empty accepts any certificate with the signer role.
+  name: policy
+
+# Client addresses of the relays, handed to users together with a session.
+relays:
+  - relay-a.example.com:7443
+  - relay-b.example.com:7443
+
+# Organisations and environments the background loops look after (rollout
+# timers, audit checkpoints). Environments that instances report from are
+# added automatically; list the others here.
+tenants:
+  - name: workshop
+    environments: [production]
+
+audit:
+  # Signed checkpoints of the audit chain are appended here. Use storage the
+  # database administrators cannot write. Empty disables checkpoints.
+  anchorDir: /var/lib/stit/control/anchor
+  # checkpointInterval: 5m
+
+outbox:
+  # "log": one JSON log line per message. "webhook": POST to webhook.url,
+  # signed with STIT_OUTBOX_WEBHOOK_SECRET (header Stit-Signature).
+  sink: log
+  # interval: 5s
+  # webhook:
+  #   url: https://alerts.example.com/hooks/stit
+
+rollout:
+  # Share of instances per stage; increasing, ending at 100.
+  stages: [5, 25, 100]
+  # Minimum time a stage must stay healthy before the next (default 0).
+  soak: 10m
+  # Halt when an instance that received the candidate goes quiet this long.
+  # silenceHalt: 45s
+  # How often rollouts are advanced without an instance asking.
+  # tickInterval: 5s
+
+# How long a bundle authorises anything without a refresh (default 15m).
+# bundleTTL: 15m
+# How long a critical service runs without the control plane (default and
+# maximum 60s).
+# leaseTTL: 60s
+# How recent the sign-in must be for a privileged change (default 15m).
+# privilegedFreshness: 15m
+# Written into every bundle; older agents refuse it (default 0.1.0).
+# minAgentVersion: 0.1.0
+# Bound on chains of delegated tasks (default 3).
+# maxDelegationDepth: 3
+
+# Plain HTTP listener with /healthz and /readyz for probes. Serves nothing
+# else. Leave it out to disable.
+health:
+  listen: 127.0.0.1:8081
+
+# Read only with --dev (INSECURE: sign-in is a pick from a list). With --dev
+# api.listen must be a loopback address, api.tls may be omitted and auth.oidc
+# is ignored.
+# dev:
+#   tokenTTL: 1h
+#   clientID: stit-cli
+#   users:
+#     - subject: olga
+#       name: Olga
+#       tenant: workshop
+#       groups: [dev]
+#       roles: []
+#       stitRoles: [service-owner]
+#       amr: [hwk]
+#       risk: low

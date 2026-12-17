@@ -1,0 +1,42 @@
+# stit-broker, domain "ledger" - the payment ledger of the licensing domain.
+# It receives the payment provider's notifications
+# (POST /v1/payments/notifications, header X-Payment-Signature) and records
+# what was paid, signed with the payment key, so that the licence broker
+# never holds that key.
+#
+#   stit-broker --config /etc/stit/broker-ledger.yaml
+#
+# Secrets:
+#   STIT_PROVIDER_SECRET       the provider's webhook secret (required, >= 16 chars)
+#   STIT_BROKER_DATABASE_URL   overrides store.url
+
+trustDomain: stit.example
+tenant: workshop
+environment: production
+name: payment-ledger
+
+# The ledger serves TLS with this certificate without asking the caller for
+# one: the provider is authenticated by its signature. It does not talk to
+# the control plane, so control, trust, stateDir, syncWaitSeconds and queue
+# are not used in this domain.
+identity:
+  cert: /etc/stit/tls/ledger.crt
+  key: /etc/stit/tls/ledger.key
+  ca: /etc/stit/tls/ca.crt
+
+domain: ledger
+listen: 0.0.0.0:8444
+
+# The licensing database (the same as in broker-licensing.yaml).
+store:
+  driver: postgres
+  url: postgres://stit_ledger@db.example.internal:5432/stit_licensing?sslmode=verify-full
+  # appRole: stit_app
+  migrate: false
+
+ledger:
+  # Holds payment.key (mode 0600; `stit keys generate --licensing`, directory "ledger").
+  keyDir: /etc/stit/keys
+
+health:
+  listen: 127.0.0.1:8081

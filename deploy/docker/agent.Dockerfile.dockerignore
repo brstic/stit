@@ -1,0 +1,4 @@
+# Build context of agent.Dockerfile: the Rust workspace only.
+*
+!agent
+agent/target

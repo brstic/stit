@@ -1,0 +1,39 @@
+# stit-relay - one relay of one zone.
+#
+#   stit-relay --config /etc/stit/relay.yaml
+#
+# The relay holds no policy, no destination addresses and no secrets besides
+# its TLS key. A rotated certificate is picked up by a restart.
+
+trustDomain: stit.example
+# Zone name; the certificate must be spiffe://<trustDomain>/relay/<zone>.
+zone: zone-a
+
+# Connectors dial in here (mutual TLS, ALPN stit-tunnel/1).
+tunnel:
+  listen: 0.0.0.0:7444
+# Users connect here (TLS with the relay's certificate). This is the address
+# listed under "relays" in control.yaml.
+clients:
+  listen: 0.0.0.0:7443
+
+tls:
+  cert: /etc/stit/tls/relay.crt
+  key: /etc/stit/tls/relay.key
+  ca: /etc/stit/tls/ca.crt
+
+# Trust file from `stit keys generate` (public). The relay uses the grant
+# keys in it to refuse garbage before it reaches a connector.
+trust: /etc/stit/trust.json
+
+# Bound on the flows through this relay and on one connector's share of
+# them; 0 or absent means no bound.
+# maxFlows: 0
+# maxFlowsPerConnector: 0
+# How often connectors are asked for their state (default 10s).
+# helloInterval: 10s
+# Bound on handshakes and on the wait for a connector's answer (default 15s).
+# setupTimeout: 15s
+
+health:
+  listen: 127.0.0.1:8081

@@ -1,0 +1,59 @@
+# Database migrations of the control plane. NOT part of kustomization.yaml:
+# apply it by hand before the first rollout and before every upgrade,
+#
+#   kubectl -n stit delete job stit-control-migrate --ignore-not-found
+#   kubectl -n stit apply -f migrate-job.yaml
+#   kubectl -n stit wait --for=condition=complete job/stit-control-migrate --timeout=120s
+#
+# It connects as the OWNER of the schema (Secret stit-control-migrate-env,
+# key STIT_DATABASE_URL), creates the tables and the role stit_app. The
+# running service uses a different role that is only a member of stit_app.
+# The label stit.example/postgres-client is what the network policy that
+# opens the way to PostgreSQL selects.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: stit-control-migrate
+  namespace: stit
+  labels:
+    app.kubernetes.io/part-of: stit
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: stit-control-migrate
+        app.kubernetes.io/part-of: stit
+        stit.example/postgres-client: "true"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: registry.example/stit/stit:0.1.0   # same image as kustomization.yaml
+          command: ["stit-control", "--config", "/etc/stit/config/control.yaml", "migrate"]
+          envFrom:
+            - secretRef:
+                name: stit-control-migrate-env
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: config, mountPath: /etc/stit/config, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: stit-control-config

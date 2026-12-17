@@ -1,0 +1,27 @@
+{
+  "instance": "connector-1",
+  "tenant": "workshop",
+  "environment": "production",
+  "site": "belgrade-dc",
+  "trustDomain": "stit.example",
+  "relays": [
+    {"address": "relay-a.example.com:7444", "serverName": "relay.stit.internal"},
+    {"address": "relay-b.example.com:7444", "serverName": "relay.stit.internal"}
+  ],
+  "control": {"url": "https://control.example.internal:9443", "serverName": "control.stit.internal"},
+  "tls": {
+    "cert": "/etc/stit/tls/connector.crt",
+    "key": "/etc/stit/tls/connector.key",
+    "ca": "/etc/stit/tls/ca.crt"
+  },
+  "trust": {
+    "grantIssuers": {"REPLACE-grant-key-id": {"issuer": "stit-control", "publicKey": "REPLACE-base64url"}},
+    "bundleSigners": {"threshold": 2, "keys": {"REPLACE-bundle-key-id": "REPLACE-base64url", "REPLACE-cosign-key-id": "REPLACE-base64url"}},
+    "revocationSigners": {"threshold": 1, "keys": {"REPLACE-revocation-key-id": "REPLACE-base64url"}},
+    "leaseKeys": {"REPLACE-lease-key-id": "REPLACE-base64url"}
+  },
+  "stateDir": "/var/lib/stit/connector",
+  "targets": ["site:belgrade-dc"],
+  "syncWaitSeconds": 20,
+  "proofMaxAgeSeconds": 30
+}

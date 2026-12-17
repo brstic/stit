@@ -1,0 +1,58 @@
+# stit-control in Kubernetes (ConfigMap stit-control-config).
+# Every key is explained in deploy/config/control.yaml.
+# Secret: STIT_DATABASE_URL comes from the Secret stit-control-env.
+trustDomain: stit.example
+issuer: stit-control
+
+store:
+  driver: postgres
+  # The service's database role does not own the schema: migrations run as a
+  # Job with the owner's URL (migrate-job.yaml).
+  migrate: false
+
+keys:
+  # In-memory volume filled by the init container; see control.yaml.
+  dir: /run/stit/keys
+
+api:
+  listen: 0.0.0.0:8443
+  tls:
+    cert: /etc/stit/api-tls/tls.crt
+    key: /etc/stit/api-tls/tls.key
+
+instance:
+  listen: 0.0.0.0:9443
+  tls:
+    cert: /etc/stit/tls/control.crt
+    key: /etc/stit/tls/control.key
+    ca: /etc/stit/tls/ca.crt
+
+auth:
+  oidc:
+    issuer: https://login.example.com/realms/workshop
+    audience: stit
+
+signer:
+  url: https://stit-signer.stit.svc:7445
+  name: policy
+
+# What users dial: the public names of the relay Services.
+relays:
+  - relay-a.example.com:7443
+  - relay-b.example.com:7443
+
+tenants:
+  - name: workshop
+    environments: [production]
+
+audit:
+  anchorDir: /var/lib/stit/anchor
+  checkpointInterval: 10m
+
+outbox:
+  sink: log
+
+health:
+  # All interfaces: the kubelet probes from outside the pod. The listener
+  # serves only /healthz and /readyz and no NetworkPolicy opens the port.
+  listen: 0.0.0.0:8081

@@ -1,0 +1,60 @@
+# kubectl apply -k deploy/k8s        (after the Secrets and ConfigMaps that
+#                                     README.md lists exist, and after the
+#                                     REPLACE markers are replaced)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - networkpolicies.yaml
+  - control.yaml
+  - signer.yaml
+  - relay.yaml
+  - connector.yaml
+  - gateway.yaml
+  - broker-orders.yaml
+  - pdb.yaml
+# Not listed on purpose:
+#   migrate-job.yaml       applied by hand before a rollout (see the file)
+#   migrate-job-broker.yaml  the same for the broker's database, afterwards
+#   secrets.example.yaml   documentation of the Secrets' shape, no values
+
+# The images built from deploy/docker. Pin a digest in production.
+images:
+  - name: stit/stit
+    newName: registry.example/stit/stit
+    newTag: 0.1.0
+  - name: stit/agent
+    newName: registry.example/stit/agent
+    newTag: 0.4.2
+
+# Non-secret configuration, one ConfigMap per process so that a pod mounts
+# only its own file.
+configMapGenerator:
+  - name: stit-control-config
+    namespace: stit
+    files: [config/control.yaml]
+  - name: stit-signer-config
+    namespace: stit
+    files: [config/signer.yaml]
+  - name: stit-relay-zone-a-config
+    namespace: stit
+    files: [config/relay-zone-a.yaml]
+  - name: stit-relay-zone-b-config
+    namespace: stit
+    files: [config/relay-zone-b.yaml]
+  - name: stit-gateway-config
+    namespace: stit
+    files: [config/gateway.yaml]
+  - name: stit-broker-orders-config
+    namespace: stit
+    files: [config/broker-orders.yaml]
+
+generatorOptions:
+  # Stable names: migrate-job.yaml, which is applied on its own, refers to
+  # stit-control-config. The price: a changed configuration file does not
+  # restart the pods by itself - `kubectl -n stit rollout restart
+  # deployment/<name>` after applying.
+  disableNameSuffixHash: true
+  labels:
+    app.kubernetes.io/part-of: stit

@@ -1,0 +1,15 @@
+# stit-relay, zone-b, in Kubernetes (ConfigMap stit-relay-zone-b-config).
+# Every key is explained in deploy/config/relay.yaml.
+trustDomain: stit.example
+zone: zone-b
+tunnel:
+  listen: 0.0.0.0:7444
+clients:
+  listen: 0.0.0.0:7443
+tls:
+  cert: /etc/stit/tls/relay.crt
+  key: /etc/stit/tls/relay.key
+  ca: /etc/stit/tls/ca.crt
+trust: /etc/stit/trust/trust.json
+health:
+  listen: 0.0.0.0:8081

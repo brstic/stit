@@ -1,0 +1,64 @@
+# STIT relay, one instance per zone:  systemctl enable --now stit-relay@zone-a
+#
+#   /etc/stit/relay-<zone>.yaml   configuration (root:stit-relay 0640)
+#   /etc/stit/tls/relay.key       stit-relay 0600
+#   /etc/stit/trust.json          public
+#
+# The relay keeps no state. It reads its certificate once: after rotating
+# it, `systemctl restart stit-relay@<zone>` (connectors redial on their own).
+[Unit]
+Description=STIT relay (zone %i)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=stit-relay
+Group=stit-relay
+ExecStartPre=/usr/local/bin/stit-relay --config /etc/stit/relay-%i.yaml --check
+ExecStart=/usr/local/bin/stit-relay --config /etc/stit/relay-%i.yaml
+Restart=on-failure
+RestartSec=2s
+RestartPreventExitStatus=2
+TimeoutStopSec=20s
+# Every flow is two sockets.
+LimitNOFILE=262144
+
+ConfigurationDirectory=stit
+
+# --- hardening -------------------------------------------------------------
+# No capabilities, no privilege gain, a read-only view of the system with a
+# private /tmp, and only the system calls an ordinary network service needs.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

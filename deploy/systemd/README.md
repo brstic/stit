@@ -1,0 +1,201 @@
+# systemd units
+
+Units for every STIT process, hardened with systemd's sandboxing. They were
+written for systemd 247 or newer (Debian 11+, Ubuntu 22.04+, RHEL 9+).
+
+> These units were reviewed by hand. They were **not** run on a systemd host
+> as part of the repository's checks (the build machine has none): run
+> `systemd-analyze verify` and a start on a test host before relying on them.
+
+| Unit | Process | User | State |
+|---|---|---|---|
+| `stit-control.service` | `stit-control` | `stit-control` | `/var/lib/stit/control` |
+| `stit-signer.service` | `stit-signer` | `stit-signer` | `/var/lib/stit/signer` |
+| `stit-relay@<zone>.service` | `stit-relay` | `stit-relay` | none |
+| `stit-gateway.service` | `stit-gateway` | `stit-gateway` | `/var/lib/stit/gateway` |
+| `stit-broker@<domain>.service` | `stit-broker` (`orders`, `licensing`, `ledger`) | `stit-broker-<domain>` | `/var/lib/stit/broker-<domain>` |
+| `stit-license-signer.service` | `stit-license-signer` | `stit-license-signer` | none (journal is in PostgreSQL) |
+| `stit-connector.service` | `stit-connector` (Rust) | `stit-connector` | `/var/lib/stit/connector` |
+| `stit-agent.service` | `stit-agent run` (Rust) | `root`, four capabilities | `/var/lib/stit/agent` |
+
+Which of them share a host is a security decision, not a convenience:
+
+- `stit-signer` and `stit-license-signer` each belong on a host of their own,
+  administered separately from the control plane and the brokers. Their value
+  is that a takeover of the other side does not reach their key.
+- `stit-connector` and `stit-agent` run at the protected site.
+- `stit-relay` and `stit-gateway` face the internet; keep them off the hosts
+  that hold signing keys.
+
+## Install
+
+All paths below match the examples in `../config/`.
+
+```sh
+# 1. Binaries
+install -m 0755 stit stit-control stit-signer stit-relay stit-gateway \
+        stit-broker stit-license-signer /usr/local/bin/        # Go
+install -m 0755 stit-connector stit-agent stit-sandbox /usr/local/bin/   # Rust
+
+# 2. Users (keep only the lines for this host in the file first)
+install -m 0644 stit.sysusers.conf /usr/lib/sysusers.d/stit.conf
+systemd-sysusers
+
+# 3. Units
+install -m 0644 stit-*.service /etc/systemd/system/
+systemctl daemon-reload
+```
+
+### Files and modes
+
+`/etc/stit` itself is `root:root 0755`; what protects a secret is the mode of
+the file. The rule: **every private key is 0600 and owned by the user of the
+one service that reads it; everything else is root-owned.**
+
+```sh
+install -d -m 0755 /etc/stit /etc/stit/tls /etc/stit/keys
+
+# Configuration: readable by the service, writable by root only.
+install -o root -g stit-control -m 0640 control.yaml /etc/stit/control.yaml
+
+# Signing keys (from `stit keys generate`, directory control/). stit-control
+# refuses to start if any group or other permission bit is set on them.
+install -o stit-control -g stit-control -m 0600 control/*.key /etc/stit/keys/
+
+# TLS identity (from `stit ca issue`).
+install -o root         -g root         -m 0644 ca.crt control.crt /etc/stit/tls/
+install -o stit-control -g stit-control -m 0600 control.key        /etc/stit/tls/
+
+# Public trust material.
+install -o root -g root -m 0644 trust.json /etc/stit/trust.json
+
+# Secrets that are not key files: one KEY=value per line, read by systemd as
+# root before it drops privileges. The service user cannot read the file.
+install -o root -g root -m 0600 /dev/null /etc/stit/control.env
+echo 'STIT_DATABASE_URL=postgres://stit_control:...@db.example.internal:5432/stit?sslmode=verify-full' >> /etc/stit/control.env
+```
+
+The same pattern for the others (file names as in each unit's header):
+
+| Service | Config | Environment file (0600 root) | Private keys (0600, owned by the service user) |
+|---|---|---|---|
+| control | `control.yaml` | `control.env`: `STIT_DATABASE_URL`, `STIT_OUTBOX_WEBHOOK_SECRET` | `keys/{grant,lease,revocation,bundle,audit}.key`, `tls/control.key`, `tls/api.key` |
+| signer | `signer.yaml` | - | `keys/cosign.key`, `tls/signer.key` |
+| relay | `relay-<zone>.yaml` | - | `tls/relay.key` |
+| gateway | `gateway.yaml` | `gateway.env`: `STIT_QUEUE_KEY`, webhook secrets | `tls/gateway.key`, `tls/public.key` |
+| broker | `broker-<domain>.yaml` | `broker-<domain>.env`: `STIT_BROKER_DATABASE_URL`, `STIT_QUEUE_KEY`, `STIT_PROVIDER_SECRET` (ledger) | `tls/broker.key` or `tls/ledger.key`; ledger: `keys/payment.key` |
+| license-signer | `license-signer.yaml` | `license-signer.env`: `STIT_LICENSE_DATABASE_URL` | `keys/entitle.key`, `tls/license-signer.key` |
+| connector | `connector.json` | - | `tls/connector.key` |
+| agent | `agent.json` | - | `tls/agent.key` (root) |
+
+Two services on one host that both use a file name (for example two brokers
+and `tls/broker.key`) need different names in their configuration files.
+
+State directories (`/var/lib/stit/<service>`, mode 0700) are created and
+owned by systemd through `StateDirectory=`; do not create them by hand.
+
+### Database
+
+The `migrate` subcommand (`stit-control`, `stit-broker`,
+`stit-license-signer`) must connect as the owner of the schema; it creates
+the tables and the `stit_app` role. The running service should not: give it a
+login role that is a member of `stit_app` and nothing more.
+
+```sh
+# once, and after every upgrade, as the schema owner:
+sudo -u stit-control env STIT_DATABASE_URL='postgres://stit_owner:...@db/stit' \
+    /usr/local/bin/stit-control --config /etc/stit/control.yaml migrate
+# then, in psql as an administrator:
+#   CREATE ROLE stit_control LOGIN PASSWORD '...';
+#   GRANT stit_app TO stit_control;
+```
+
+Keep `store.migrate: false` in the configuration when the service role does
+not own the schema. The brokers and the licence signer are migrated the same
+way, each with its own variable:
+
+```sh
+sudo -u stit-broker env STIT_BROKER_DATABASE_URL='postgres://stit_owner:...@db/stit_orders' \
+    /usr/local/bin/stit-broker --config /etc/stit/broker-orders.yaml migrate
+sudo -u stit-license-signer env STIT_LICENSE_DATABASE_URL='postgres://stit_owner:...@db/stit_license_journal' \
+    /usr/local/bin/stit-license-signer --config /etc/stit/license-signer.yaml migrate
+```
+
+Run the migrations of different databases of one PostgreSQL cluster one
+after the other, not at the same moment: each creates the cluster-wide role
+`stit_app` if it is missing, and the migration lock is per database.
+
+### Start
+
+```sh
+systemctl enable --now stit-control
+systemctl enable --now stit-signer                # on the signer host
+systemctl enable --now stit-relay@zone-a          # /etc/stit/relay-zone-a.yaml
+systemctl enable --now stit-gateway
+systemctl enable --now stit-broker@orders         # /etc/stit/broker-orders.yaml
+systemctl enable --now stit-connector             # at the protected site
+systemctl enable --now stit-agent
+
+journalctl -u stit-control -o cat | jq .          # logs are JSON lines
+stit-control --probe http://127.0.0.1:8081/readyz # if health.listen is set (exit 0 = ready)
+```
+
+Every Go unit runs `<binary> --check` before starting, so a configuration
+error shows up as a failed `ExecStartPre` with the reason in the journal.
+
+### Certificate rotation
+
+Certificates live at most 30 days. Write the new `.crt` and `.key` in place
+(same owner and mode). The Go services notice within 30 seconds;
+`stit-relay@`, `stit-connector` and `stit-agent` need
+`systemctl restart <unit>`. A timer that issues and installs certificates is
+installation specific and not part of this directory.
+
+## What the hardening does
+
+All units except `stit-agent` share one block:
+
+- `User=` a dedicated system user, `CapabilityBoundingSet=` empty,
+  `NoNewPrivileges=yes`, `PrivateUsers=yes` - nothing to escalate with.
+  `stit-gateway` alone keeps `CAP_NET_BIND_SERVICE` (port 443) and therefore
+  no private user namespace.
+- `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`,
+  `PrivateDevices=yes` - the file system is read-only except the unit's
+  `StateDirectory`.
+- `ProtectKernelTunables/Modules/Logs`, `ProtectControlGroups`,
+  `ProtectClock`, `ProtectHostname`, `ProtectProc=invisible`,
+  `ProcSubset=pid` - no view of or handle on the rest of the host.
+- `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX` (+ `AF_NETLINK` for the
+  Rust connector's resolver), `RestrictNamespaces`, `RestrictRealtime`,
+  `RestrictSUIDSGID`, `LockPersonality`, `MemoryDenyWriteExecute`.
+- `SystemCallFilter=@system-service` minus `@privileged`, native architecture
+  only; a filtered call fails with `EPERM` instead of killing the process.
+- `UMask=0077`, `LimitNOFILE=` sized for the role, `Restart=on-failure` with a
+  start limit so a broken configuration does not spin.
+
+`stit-agent.service` is deliberately looser; the reasons are in the unit
+file. In short: it runs as root with four capabilities (switching to a
+workload's uid for a probe, and seeing which process holds which socket),
+and it uses none of the file system, device, network or system call
+sandboxing, because its probes are evidence about the *workload's* sandbox:
+any restriction systemd added to the agent would be inherited by the probe
+and make it pass for the wrong reason. `systemd-analyze security` will rate
+it "exposed"; that is expected.
+
+Check the result on the target host:
+
+```sh
+systemd-analyze verify /etc/systemd/system/stit-*.service
+systemd-analyze security stit-control.service     # expect a low exposure score
+```
+
+Tighten per installation where the addresses are known, for example for the
+signer, which only ever talks to the control plane:
+
+```ini
+# /etc/systemd/system/stit-signer.service.d/network.conf
+[Service]
+IPAddressDeny=any
+IPAddressAllow=10.0.1.10        # the control plane
+IPAddressAllow=localhost
+```

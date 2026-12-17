@@ -1,0 +1,46 @@
+# stit-gateway in Kubernetes (ConfigMap stit-gateway-config).
+# Every key is explained in deploy/config/gateway.yaml.
+# Secrets: webhook secrets and STIT_QUEUE_KEY come from the Secret
+# stit-gateway-env.
+trustDomain: stit.example
+tenant: workshop
+environment: production
+# One name, one certificate, one pod. A second gateway is a second
+# Deployment with its own name and Secret, not a second replica.
+name: gateway-1
+identity:
+  cert: /etc/stit/identity/gateway.crt
+  key: /etc/stit/identity/gateway.key
+  ca: /etc/stit/identity/ca.crt
+control:
+  url: https://stit-control.stit.svc:9443
+trust: /etc/stit/trust/trust.json
+# emptyDir: the bundle is fetched again after a restart. For decisions that
+# must survive a restart before they reach the control plane, use a
+# PersistentVolumeClaim, queue.persist: true and STIT_QUEUE_KEY.
+stateDir: /var/lib/stit
+queue:
+  persist: false
+
+listen: 0.0.0.0:8443
+# The gateway terminates TLS itself; the Service in front of it is layer 4.
+tls:
+  cert: /etc/stit/tls/tls.crt
+  key: /etc/stit/tls/tls.key
+
+auth:
+  oidc:
+    issuer: https://login.example.com/realms/shop
+    audience: shop-web
+
+backends:
+  shop-web:
+    url: https://shop-web.shop.svc:8443
+    mtls: true
+
+secrets:
+  "secret:payment-webhook":
+    env: PAYMENT_WEBHOOK_SECRET
+
+health:
+  listen: 0.0.0.0:8081

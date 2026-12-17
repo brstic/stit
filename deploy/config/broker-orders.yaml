@@ -1,0 +1,52 @@
+# stit-broker, domain "orders" - the operations on orders of the Workshop
+# example (grant audience "orders-broker").
+#
+#   stit-broker --config /etc/stit/broker-orders.yaml
+#   stit-broker --config /etc/stit/broker-orders.yaml seed    example records (evaluation)
+#
+# Secrets:
+#   STIT_BROKER_DATABASE_URL   overrides store.url
+#   STIT_QUEUE_KEY             32 random bytes, base64 (only with queue.persist)
+
+trustDomain: stit.example
+tenant: workshop
+environment: production
+# Instance name. The identity certificate must be
+# spiffe://<trustDomain>/tenant/<tenant>/env/<environment>/broker/<name>.
+name: orders-broker-1
+
+identity:
+  cert: /etc/stit/tls/broker.crt
+  key: /etc/stit/tls/broker.key
+  ca: /etc/stit/tls/ca.crt
+
+control:
+  url: https://control.example.internal:9443
+trust: /etc/stit/trust.json
+stateDir: /var/lib/stit/broker-orders
+# syncWaitSeconds: 20
+queue:
+  # capacity: 10000
+  persist: false
+
+domain: orders
+# Grant audience; default "orders-broker" for this domain.
+# audience: orders-broker
+# Critical brokers do nothing without a current lease (default false here).
+# critical: false
+
+# Mutual TLS: the caller is a workload identified by its certificate.
+listen: 0.0.0.0:8443
+
+# The broker's own database - not the control plane's.
+store:
+  driver: postgres
+  url: postgres://stit_orders@db.example.internal:5432/stit_orders?sslmode=verify-full
+  # appRole: stit_app
+  migrate: false
+
+# Cache authoritative records for this long (default: no cache).
+# cacheTTL: 2s
+
+health:
+  listen: 127.0.0.1:8081

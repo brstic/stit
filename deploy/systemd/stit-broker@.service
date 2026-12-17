@@ -1,0 +1,73 @@
+# STIT operation broker, one instance per domain:
+#   systemctl enable --now stit-broker@orders
+#   systemctl enable --now stit-broker@licensing
+#   systemctl enable --now stit-broker@ledger
+#
+# Each domain runs as its own user (stit-broker-orders, stit-broker-licensing,
+# stit-broker-ledger): the ledger holds the payment key, and the licence
+# broker must not be able to read it.
+#
+#   /etc/stit/broker-<domain>.yaml   configuration (root:stit-broker-<domain> 0640)
+#   /etc/stit/broker-<domain>.env    STIT_BROKER_DATABASE_URL=..., STIT_QUEUE_KEY=...,
+#                                    STIT_PROVIDER_SECRET=... (ledger)   (root:root 0600)
+#   /etc/stit/tls/broker.key | ledger.key     owned by that user, 0600
+#   /etc/stit/keys/payment.key                stit-broker-ledger 0600 (ledger only)
+#   /var/lib/stit/broker-<domain>             state, created by systemd
+[Unit]
+Description=STIT operation broker (%i)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=stit-broker-%i
+Group=stit-broker-%i
+EnvironmentFile=-/etc/stit/broker-%i.env
+ExecStartPre=/usr/local/bin/stit-broker --config /etc/stit/broker-%i.yaml --check
+ExecStart=/usr/local/bin/stit-broker --config /etc/stit/broker-%i.yaml
+Restart=on-failure
+RestartSec=2s
+RestartPreventExitStatus=2
+TimeoutStopSec=20s
+LimitNOFILE=65536
+
+ConfigurationDirectory=stit
+StateDirectory=stit/broker-%i
+StateDirectoryMode=0700
+
+# --- hardening -------------------------------------------------------------
+# No capabilities, no privilege gain, a read-only view of the system with a
+# private /tmp, and only the system calls an ordinary network service needs.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

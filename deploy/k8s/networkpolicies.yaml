@@ -1,0 +1,280 @@
+# Network policies of the stit namespace: everything is denied, then exactly
+# the conversations the platform has are opened.
+#
+#   who            -> whom                         port   why
+#   connector      -> relay (tunnel)               7444   carries user flows to the site
+#   connector      -> control (instance API)       9443   policy, leases, events
+#   gateway        -> control (instance API)       9443
+#   broker         -> control (instance API)       9443
+#   control        -> signer                       7445   co-signature of bundles
+#   control,broker -> PostgreSQL                   5432
+#   control,gateway-> identity provider            443    OIDC discovery and keys
+#   users          -> relay (clients)              7443   from outside
+#   customers      -> gateway                      8443   from outside
+#   staff          -> control (user API)           8443   from where your staff is
+#   workloads      -> broker                       8443
+#   NOBODY         -> signer, except control
+#   relay, signer  -> nothing (they open no connections)
+#
+# These need a CNI plugin that enforces NetworkPolicy (Calico, Cilium, ...);
+# without one they are accepted and do nothing. Health probes come from the
+# kubelet on the node, which such plugins let through; if yours does not,
+# allow port 8081 from the node addresses.
+#
+# Every ipBlock below is a PLACEHOLDER marked REPLACE: set it to the real
+# range before applying.
+
+# 1. Default: no pod in the namespace accepts or opens any connection.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: stit
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+# 2. DNS for the pods that resolve names. Relays and the signer do not: they
+#    only accept connections.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: stit
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: NotIn
+        values: ["stit-relay", "stit-signer"]
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+# 3. Control plane.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: control
+  namespace: stit
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: stit-control
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    # Instance API: enforcement points of this namespace. Instances outside
+    # the cluster (connectors at other sites, host agents) need an ipBlock
+    # with their addresses here and an exposure of the Service stit-control.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: stit-connector
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: stit-gateway
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: stit-broker
+      ports:
+        - {protocol: TCP, port: 9443}
+    # User API: where your staff comes from (VPN range, the ingress
+    # controller's pods, an internal load balancer).
+    - from:
+        - ipBlock:
+            cidr: 10.0.0.0/8   # REPLACE
+      ports:
+        - {protocol: TCP, port: 8443}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: stit-signer
+      ports:
+        - {protocol: TCP, port: 7445}
+    # Identity provider (OIDC discovery, signing keys) and, with
+    # outbox.sink: webhook, the receiver of security events.
+    - to:
+        - ipBlock:
+            cidr: 203.0.113.10/32   # REPLACE: identity provider
+      ports:
+        - {protocol: TCP, port: 443}
+---
+# 4. PostgreSQL, for the pods that carry the label (control plane, brokers,
+#    the migration Job). The database is outside the cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-clients
+  namespace: stit
+spec:
+  podSelector:
+    matchLabels:
+      stit.example/postgres-client: "true"
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.0.20.0/28   # REPLACE: PostgreSQL
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+# 5. Signer: reachable by the control plane and by nothing else; opens no
+#    connection itself.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: signer
+  namespace: stit
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: stit-signer
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: stit-control
+      ports:
+        - {protocol: TCP, port: 7445}
+  egress: []
+---
+# 6. Relays: users from anywhere on the client port, connectors on the
+#    tunnel port; no egress. A relay cannot open a connection to a private
+#    service even if it is taken over - and has no route to one here either.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: relay
+  namespace: stit
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: stit-relay
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {protocol: TCP, port: 7443}
+    # Connectors of this namespace. For connectors elsewhere add an ipBlock
+    # with their egress addresses.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: stit-connector
+      ports:
+        - {protocol: TCP, port: 7444}
+  egress: []
+---
+# 7. Connector: out to the relays, the control plane and the protected
+#    services of its site; nothing connects to it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: connector
+  namespace: stit
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: stit-connector
+  policyTypes: ["Ingress", "Egress"]
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: stit-relay
+      ports:
+        - {protocol: TCP, port: 7444}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: stit-control
+      ports:
+        - {protocol: TCP, port: 9443}
+    # The private services the policy may name for this site. Keep it as
+    # narrow as the site: this rule is the outer bound of what a signed
+    # policy can open, whatever the policy says.
+    - to:
+        - ipBlock:
+            cidr: 10.0.4.0/24   # REPLACE: protected services
+---
+# 8. Gateway: customers from anywhere; out to the control plane, its
+#    backends and the identity provider.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway
+  namespace: stit
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: stit-gateway
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {protocol: TCP, port: 8443}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: stit-control
+      ports:
+        - {protocol: TCP, port: 9443}
+    # Backends: the application's pods.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: shop   # REPLACE: namespace of the application
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: shop-web    # REPLACE
+      ports:
+        - {protocol: TCP, port: 8443}
+    - to:
+        - ipBlock:
+            cidr: 203.0.113.11/32   # REPLACE: identity provider of the customers
+      ports:
+        - {protocol: TCP, port: 443}
+---
+# 9. Brokers: called by the workloads that are allowed to ask for
+#    operations; out to the control plane (PostgreSQL: rule 4).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: broker
+  namespace: stit
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: stit-broker
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: shop   # REPLACE: namespace of the workloads
+      ports:
+        - {protocol: TCP, port: 8443}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: stit-control
+      ports:
+        - {protocol: TCP, port: 9443}
