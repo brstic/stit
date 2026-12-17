@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -160,7 +162,14 @@ type Runner struct {
 	leaseKey map[string][]byte
 	init     sync.Once
 	initErr  error
+	// confirmed: the control plane answered at least once in this process
+	// lifetime. What was read from disk before that may be a restored
+	// backup, older than a revocation, and authorises nothing.
+	confirmed atomic.Bool
 }
+
+// Confirmed reports whether the control plane has answered since start.
+func (r *Runner) Confirmed() bool { return r.confirmed.Load() }
 
 func (r *Runner) now() time.Time {
 	if r.Clock != nil {
@@ -183,6 +192,9 @@ func (r *Runner) setup() error {
 		r.verifier = &bundle.Verifier{Root: root, Tenant: r.ID.Tenant, Environment: r.ID.Environment, Targets: []string{target}, AgentVersion: r.Version, Clock: r.Clock}
 		r.list = revocation.NewList()
 		if r.Dir != nil {
+			if raw, err := os.ReadFile(filepath.Join(r.Dir.Path, noticeName)); err == nil {
+				r.mergeNotice(raw)
+			}
 			// A bundle from disk is verified exactly like one from the
 			// network; an expired or tampered file activates nothing.
 			if env, err := r.Dir.Load(); err == nil && env != nil {
@@ -217,7 +229,7 @@ func (r *Runner) activate(m *bundle.Manifest) error {
 
 // Current implements Source. A bundle past its expiry is not current.
 func (r *Runner) Current() *Active {
-	if r.setup() != nil {
+	if r.setup() != nil || !r.confirmed.Load() {
 		return nil
 	}
 	return r.active.Load()
@@ -264,11 +276,12 @@ func (r *Runner) Once(ctx context.Context) error {
 		r.Queue.Ack(resp.EventsAcked)
 	}
 	if len(resp.Revocations) > 0 && string(resp.Revocations) != "null" {
-		if env, err := dsse.Parse(resp.Revocations); err == nil {
-			if root, err := r.Trust.RevocationRoot(); err == nil {
-				if n, err := revocation.OpenNotice(env, root, r.ID.Tenant, r.ID.Environment); err == nil {
-					r.list.Merge(n.Set)
-				}
+		if r.mergeNotice(resp.Revocations) && r.Dir != nil {
+			// Kept across restarts: a restarted instance must not forget a
+			// revocation only because the bundle on disk predates it.
+			tmp := filepath.Join(r.Dir.Path, noticeName+".tmp")
+			if os.MkdirAll(r.Dir.Path, 0o700) == nil && os.WriteFile(tmp, resp.Revocations, 0o600) == nil {
+				os.Rename(tmp, filepath.Join(r.Dir.Path, noticeName))
 			}
 		}
 	}
@@ -326,7 +339,29 @@ func (r *Runner) Once(ctx context.Context) error {
 			}
 		}
 	}
+	r.confirmed.Store(true)
 	return nil
+}
+
+const noticeName = "revocations.json"
+
+// mergeNotice verifies a signed revocation notice and merges it. It reports
+// whether the notice was authentic.
+func (r *Runner) mergeNotice(raw []byte) bool {
+	env, err := dsse.Parse(raw)
+	if err != nil {
+		return false
+	}
+	root, err := r.Trust.RevocationRoot()
+	if err != nil {
+		return false
+	}
+	n, err := revocation.OpenNotice(env, root, r.ID.Tenant, r.ID.Environment)
+	if err != nil {
+		return false
+	}
+	r.list.Merge(n.Set)
+	return true
 }
 
 // Run syncs until ctx ends, backing off after failures.

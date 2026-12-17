@@ -348,8 +348,8 @@ func (t *pgTx) ListApprovals(env, hash string) ([]Approval, error) {
 
 func (t *pgTx) AppendRevocation(env string, delta revocation.Set) (revocation.Set, error) {
 	var epoch int64
-	err := t.tx.QueryRow(t.ctx, `INSERT INTO revocation_epochs (tenant_id, environment, epoch) VALUES ($1,$2,1)
-		ON CONFLICT (tenant_id, environment) DO UPDATE SET epoch = revocation_epochs.epoch + 1 RETURNING epoch`, t.tenant, env).Scan(&epoch)
+	err := t.tx.QueryRow(t.ctx, `INSERT INTO revocation_epochs (tenant_id, environment, epoch) VALUES ($1,$2,GREATEST(1,$3::bigint))
+		ON CONFLICT (tenant_id, environment) DO UPDATE SET epoch = GREATEST(revocation_epochs.epoch + 1, $3::bigint) RETURNING epoch`, t.tenant, env, delta.Epoch).Scan(&epoch)
 	if err != nil {
 		return revocation.Set{}, mapErr(err)
 	}

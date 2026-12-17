@@ -6,6 +6,7 @@
 package lab
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,6 +53,9 @@ type Options struct {
 	Zones []string
 	// Log receives component logs; default discards.
 	Log *slog.Logger
+	// LeaseTTL shortens the lease of critical services so that tests of
+	// its expiry do not take a minute each. Zero keeps the product default.
+	LeaseTTL time.Duration
 	// Edit may change the policy source before it is released.
 	Edit func(source string) string
 }
@@ -161,6 +166,167 @@ type Lab struct {
 	procs   []*Proc
 	closers []func()
 	ticker  context.CancelFunc
+	opts    Options
+	control *http.Server
+	leaf    *identity.Leaf
+	tamper  atomic.Pointer[Tamper]
+}
+
+// Tamper rewrites what the control plane answers to an instance's sync: it
+// stands for a distribution channel or cache that an attacker controls.
+type Tamper func(instance string, response []byte) []byte
+
+// SetTamper installs or (with nil) removes the rewriting of sync answers.
+func (l *Lab) SetTamper(t Tamper) {
+	if t == nil {
+		l.tamper.Store(nil)
+		return
+	}
+	l.tamper.Store(&t)
+}
+
+// harness returns the control plane currently in service.
+func (l *Lab) harness() *control.Harness {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.H
+}
+
+type capture struct {
+	http.ResponseWriter
+	status int
+	body   bytes.Buffer
+}
+
+func (c *capture) WriteHeader(s int)           { c.status = s }
+func (c *capture) Write(b []byte) (int, error) { return c.body.Write(b) }
+func (c *capture) Flush()                      {}
+
+// instanceHandler is the instance API of the current control plane, with the
+// tamper hook in front of sync answers.
+func (l *Lab) instanceHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := l.harness().Server.InstanceHandler()
+		t := l.tamper.Load()
+		if t == nil || r.URL.Path != "/agent/v1/sync" {
+			h.ServeHTTP(w, r)
+			return
+		}
+		name := ""
+		if r.TLS != nil {
+			if id, err := identity.PeerID(*r.TLS, TrustDomain); err == nil {
+				name = id.Name
+			}
+		}
+		c := &capture{ResponseWriter: w, status: http.StatusOK}
+		h.ServeHTTP(c, r)
+		body := c.body.Bytes()
+		if c.status == http.StatusOK {
+			body = (*t)(name, body)
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.WriteHeader(c.status)
+		w.Write(body)
+	})
+}
+
+// configure applies what every control plane of this lab shares.
+func (l *Lab) configure(h *control.Harness) {
+	h.Real = true
+	h.Server.Log = l.Log
+	if l.opts.LeaseTTL > 0 {
+		h.Server.Config.LeaseTTL = l.opts.LeaseTTL
+	}
+	// Instance API over mutual TLS: the identity is the certificate.
+	h.Server.Peer = func(r *http.Request) (identity.ID, error) {
+		if r.TLS == nil {
+			return identity.ID{}, errors.New("no TLS")
+		}
+		return identity.PeerID(*r.TLS, TrustDomain)
+	}
+	var relays []string
+	for _, n := range l.Relays {
+		relays = append(relays, n.ClientAddr)
+	}
+	h.Server.Config.Relays = relays
+}
+
+// StartControl (re)opens the instance API on its address.
+func (l *Lab) StartControl() error {
+	addr := l.ControlAddr
+	if addr == "" {
+		addr = "127.0.0.1:0"
+	}
+	var ln net.Listener
+	var err error
+	// The port was ours a moment ago; give the kernel a moment to release it.
+	for i := 0; i < 50; i++ {
+		if ln, err = net.Listen("tcp", addr); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		return err
+	}
+	l.ControlAddr = ln.Addr().String()
+	srv := &http.Server{Handler: l.instanceHandler(), TLSConfig: identity.ServerTLS(l.leaf.TLS, l.CA.Pool(), true, "h2", "http/1.1"), ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog: slog.NewLogLogger(l.Log.Handler(), slog.LevelDebug)}
+	l.mu.Lock()
+	l.control = srv
+	l.mu.Unlock()
+	go srv.ServeTLS(ln, "", "")
+	return nil
+}
+
+// StopControl makes the control plane unreachable for instances: listener
+// closed, open connections cut.
+func (l *Lab) StopControl() {
+	l.mu.Lock()
+	srv := l.control
+	l.control = nil
+	l.mu.Unlock()
+	if srv != nil {
+		srv.Close()
+	}
+}
+
+// RestoreControl replaces the control plane with one running on st - a
+// database restored from a backup - with the same keys and address.
+func (l *Lab) RestoreControl(st store.Store) error {
+	l.StopControl()
+	h := control.NewHarness(st, time.Now())
+	l.configure(h)
+	l.mu.Lock()
+	l.H = h
+	l.mu.Unlock()
+	return l.StartControl()
+}
+
+// Peer calls the instance API with the certificate of id, as a workload or
+// an instance would.
+func (l *Lab) Peer(id identity.ID, method, path string, body any, header map[string]string) control.Result {
+	leaf, err := l.CA.Issue(id, time.Hour)
+	if err != nil {
+		return control.Result{Status: 0, Raw: []byte(err.Error())}
+	}
+	raw, _ := json.Marshal(body)
+	req, _ := http.NewRequest(method, "https://"+l.ControlAddr+path, bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	tr := &http.Transport{TLSClientConfig: identity.ClientTLS(&leaf.TLS, l.CA.Pool(), TrustDomain, identity.RoleControl, "")}
+	defer tr.CloseIdleConnections()
+	resp, err := (&http.Client{Transport: tr, Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return control.Result{Status: 0, Raw: []byte(err.Error())}
+	}
+	defer resp.Body.Close()
+	out := control.Result{Status: resp.StatusCode, Header: resp.Header}
+	out.Raw, _ = io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	json.Unmarshal(out.Raw, &out.Body)
+	return out
 }
 
 var destLine = regexp.MustCompile(`(?m)^(\s*destination:\s*)\S+$`)
@@ -210,36 +376,22 @@ func New(o Options) (*Lab, error) {
 			l.Close()
 		}
 	}()
+	l.opts = o
 	h := control.NewHarness(o.Store, time.Now())
-	h.Real = true
 	l.H = h
 	ca, err := identity.NewCA(TrustDomain, 24*time.Hour)
 	if err != nil {
 		return nil, err
 	}
 	l.CA = ca
-	h.Server.Log = o.Log
-
-	// Instance API over mutual TLS: the identity is the certificate.
-	h.Server.Peer = func(r *http.Request) (identity.ID, error) {
-		if r.TLS == nil {
-			return identity.ID{}, errors.New("no TLS")
-		}
-		return identity.PeerID(*r.TLS, TrustDomain)
-	}
-	cl, err := ca.Issue(identity.Control(TrustDomain), 12*time.Hour, "control.stit.internal", "127.0.0.1")
-	if err != nil {
+	l.configure(h)
+	if l.leaf, err = ca.Issue(identity.Control(TrustDomain), 12*time.Hour, "control.stit.internal", "127.0.0.1"); err != nil {
 		return nil, err
 	}
-	cln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
+	if err := l.StartControl(); err != nil {
 		return nil, err
 	}
-	l.ControlAddr = cln.Addr().String()
-	csrv := &http.Server{Handler: h.Server.InstanceHandler(), TLSConfig: identity.ServerTLS(cl.TLS, ca.Pool(), true, "h2", "http/1.1"), ReadHeaderTimeout: 10 * time.Second,
-		ErrorLog: slog.NewLogLogger(o.Log.Handler(), slog.LevelDebug)}
-	go csrv.ServeTLS(cln, "", "")
-	l.closers = append(l.closers, func() { csrv.Close() })
+	l.closers = append(l.closers, l.StopControl)
 
 	var relayAddrs []string
 	for _, zone := range o.Zones {
@@ -278,7 +430,7 @@ func New(o Options) (*Lab, error) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				h.Server.Tick(ctx, Tenant, Environment)
+				l.harness().Server.Tick(ctx, Tenant, Environment)
 			}
 		}
 	}()

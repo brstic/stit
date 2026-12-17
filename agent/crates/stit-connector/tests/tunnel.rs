@@ -751,7 +751,7 @@ async fn a_stale_bundle_is_rejected_and_acknowledged_as_rejected() {
     let mut flow = w.connect("echo").await.unwrap();
     flow.echo(b"x").await;
     w.control.with(|s| s.force_bundle = false);
-    let content = json!({"services": [{"name": "vault", "site": SITE, "protocol": "tcp", "destination": w.dest.echo.to_string(), "critical": true}]}).to_string();
+    let content = json!({"services": [{"name": "vault", "site": SITE, "protocol": "tcp", "policies": ["ops"], "destination": w.dest.echo.to_string(), "critical": true}]}).to_string();
     w.offer_bundle(&content, 3, T0 + 86_400);
     w.wait_revision(43).await;
     assert!(matches!(flow.read_to_end().await, FlowEnd::Reset(..)));
@@ -1016,26 +1016,35 @@ async fn restart_keeps_policy_and_redial_recovers_the_tunnel() {
     );
     w.control.with(|s| s.fail = true);
 
-    // Restart without control: the stored bundle is re-authenticated and
-    // ordinary services work at once; critical ones wait for a lease.
+    // Restart without control: the stored bundle is re-authenticated, but
+    // what was read from disk may be a restored backup, older than a
+    // revocation this instance once knew. Until the control plane answers,
+    // nothing new is opened with it - critical or not.
     w.start_connector().await;
     assert_eq!(w.connector().node.revision(), 42);
     assert_eq!(w.connector().node.bundle_hash(), hash);
+    assert!(!w.connector().node.confirmed());
+    assert_eq!(
+        w.connect("echo").await.err().unwrap(),
+        refused(503, "state_unconfirmed")
+    );
+    assert_eq!(
+        w.connect("vault").await.err().unwrap(),
+        refused(503, "state_unconfirmed")
+    );
+    // The revocations embedded in the bundle are in force again.
+    assert_eq!(w.connector().node.revocations().epoch(), 3);
+    // The control plane returns: the state is confirmed and flows open.
+    // Event numbering continues where the previous process stopped.
+    w.control.with(|s| s.fail = false);
+    w.wait_lease().await;
+    assert!(w.connector().node.confirmed());
     w.connect("echo")
         .await
         .unwrap()
         .echo(b"after restart")
         .await;
-    assert_eq!(
-        w.connect("vault").await.err().unwrap(),
-        refused(503, "lease_expired")
-    );
-    // The revocations embedded in the bundle are in force again.
-    assert_eq!(w.connector().node.revocations().epoch(), 3);
-    // Event numbering continues where the previous process stopped.
-    w.control.with(|s| s.fail = false);
-    w.wait_lease().await;
-    w.wait_event("flow.deny", "lease_expired").await;
+    w.wait_event("flow.deny", "state_unconfirmed").await;
     let (acked, total) = w
         .control
         .with(|s| (s.events_acked(), s.events.len() as u64));
@@ -1118,4 +1127,51 @@ async fn a_full_event_queue_refuses_new_flows() {
         .control
         .with(|s| (s.events_acked(), s.events.len() as u64));
     assert_eq!(acked, total, "dropped events consumed no sequence number");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_withdrawn_rule_takes_its_grants_with_it() {
+    let mut w = World::start().await;
+    // A grant issued under a rule the policy does not have opens nothing.
+    let mut claims = w.claims("echo");
+    claims.policy = "contractors".into();
+    assert_eq!(
+        w.connect_with("echo", &claims).await.err().unwrap(),
+        refused(403, "policy_withdrawn")
+    );
+    let mut claims = w.claims("echo");
+    claims.policy = String::new();
+    assert_eq!(
+        w.connect_with("echo", &claims).await.err().unwrap(),
+        refused(403, "policy_withdrawn")
+    );
+    // Emergency access is not a rule of the policy and is not withdrawn.
+    let mut claims = w.claims("echo");
+    claims.policy = "break-glass".into();
+    w.connect_with("echo", &claims)
+        .await
+        .unwrap()
+        .echo(b"emergency")
+        .await;
+
+    // A release withdraws the rule: the service stays, the flow that was
+    // opened under the rule ends and the grant in hand is dead.
+    let mut flow = w.connect("echo").await.unwrap();
+    flow.echo(b"before").await;
+    let content = json!({"services": [{"name": "echo", "site": SITE, "protocol": "tcp", "policies": ["auditors"], "destination": w.dest.echo.to_string()}]}).to_string();
+    w.offer_bundle(&content, 3, T0 + 86_400);
+    w.wait_revision(43).await;
+    assert!(matches!(flow.read_to_end().await, FlowEnd::Reset(..)));
+    assert_eq!(
+        w.connect("echo").await.err().unwrap(),
+        refused(403, "policy_withdrawn")
+    );
+    w.wait_event("flow.close", "policy_withdrawn").await;
+    let mut claims = w.claims("echo");
+    claims.policy = "auditors".into();
+    w.connect_with("echo", &claims)
+        .await
+        .unwrap()
+        .echo(b"after")
+        .await;
 }

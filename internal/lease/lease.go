@@ -24,6 +24,12 @@ const Typ = "stit-lease+jwt"
 // DefaultTTL is the longest a critical flow may outlive the control channel.
 const DefaultTTL = 60 * time.Second
 
+// MaxTTL is the longest lifetime a lease may have. It is enforced by the
+// verifier, not by configuration: a lease that claims more is not a lease,
+// so no setting and no mistake on the issuing side can stretch the time a
+// critical service runs without the control plane beyond it.
+const MaxTTL = 60 * time.Second
+
 var (
 	ErrInvalid = errors.New("lease: invalid")
 	ErrExpired = errors.New("lease: expired")
@@ -48,6 +54,9 @@ type Claims struct {
 func Issue(c Claims, ttl time.Duration, now time.Time, keyID string, key ed25519.PrivateKey) (string, error) {
 	if ttl <= 0 {
 		return "", errors.New("lease: ttl must be positive")
+	}
+	if ttl > MaxTTL {
+		ttl = MaxTTL
 	}
 	c.IssuedAt = now.Unix()
 	c.Expires = now.Add(ttl).Unix()
@@ -84,7 +93,7 @@ func Verify(compact string, keys map[string]ed25519.PublicKey, tenant, environme
 	if now.Unix() >= c.Expires {
 		return nil, ErrExpired
 	}
-	if c.IssuedAt > now.Add(5*time.Second).Unix() {
+	if c.IssuedAt > now.Add(5*time.Second).Unix() || c.Expires-c.IssuedAt > int64(MaxTTL/time.Second) {
 		return nil, ErrInvalid
 	}
 	return &c, nil

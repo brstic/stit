@@ -503,18 +503,18 @@ impl World {
         let d = &self.dest;
         json!({
             "services": [
-                {"name": "echo", "site": SITE, "protocol": "tcp", "destination": d.echo.to_string(), "critical": false,
+                {"name": "echo", "site": SITE, "protocol": "tcp", "policies": ["ops"], "destination": d.echo.to_string(), "critical": false,
                  "limits": {"maxFlowsPerSession": 2, "idleTimeoutSeconds": 300, "connectTimeoutSeconds": 2}},
-                {"name": "vault", "site": SITE, "protocol": "tcp", "destination": d.echo.to_string(), "critical": true,
+                {"name": "vault", "site": SITE, "protocol": "tcp", "policies": ["ops"], "destination": d.echo.to_string(), "critical": true,
                  "limits": {"maxFlowsPerSession": 8, "idleTimeoutSeconds": 300, "connectTimeoutSeconds": 2}},
-                {"name": "greeter", "site": SITE, "protocol": "tcp", "destination": d.greeter.to_string()},
-                {"name": "stalled", "site": SITE, "protocol": "tcp", "destination": d.stalled.to_string()},
-                {"name": "dead", "site": SITE, "protocol": "tcp", "destination": d.dead.to_string(),
+                {"name": "greeter", "site": SITE, "protocol": "tcp", "policies": ["ops"], "destination": d.greeter.to_string()},
+                {"name": "stalled", "site": SITE, "protocol": "tcp", "policies": ["ops"], "destination": d.stalled.to_string()},
+                {"name": "dead", "site": SITE, "protocol": "tcp", "policies": ["ops"], "destination": d.dead.to_string(),
                  "limits": {"connectTimeoutSeconds": 1}},
-                {"name": "quiet", "site": SITE, "protocol": "tcp", "destination": d.echo.to_string(),
+                {"name": "quiet", "site": SITE, "protocol": "tcp", "policies": ["ops"], "destination": d.echo.to_string(),
                  "limits": {"idleTimeoutSeconds": 1}},
-                {"name": "elsewhere", "site": "novi-sad", "protocol": "tcp", "destination": d.echo.to_string()},
-                {"name": "datagrams", "site": SITE, "protocol": "udp", "destination": d.echo.to_string()}
+                {"name": "elsewhere", "site": "novi-sad", "protocol": "tcp", "policies": ["ops"], "destination": d.echo.to_string()},
+                {"name": "datagrams", "site": SITE, "protocol": "udp", "policies": ["ops"], "destination": d.echo.to_string()}
             ],
             "workloads": [],
             "sectionForAnotherEnforcementPoint": {"ignored": true}

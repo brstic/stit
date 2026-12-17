@@ -30,6 +30,11 @@ type Set struct {
 	Subjects map[string]int64 `json:"subjects,omitempty"`
 }
 
+// AllSubjects in place of a subject name ("tenant/*") voids everything issued
+// to anyone in the organisation at or before the instant. It is how a
+// control plane restored from an old backup closes the gap it cannot see.
+const AllSubjects = "*"
+
 // Subject is what a verifier asks about.
 type Subject struct {
 	GrantID  string
@@ -124,6 +129,9 @@ func (l *List) Revoked(s Subject) bool {
 		return true
 	}
 	if t, ok := l.subjects[s.Tenant+"/"+s.Subject]; ok && s.IssuedAt <= t {
+		return true
+	}
+	if t, ok := l.subjects[s.Tenant+"/"+AllSubjects]; ok && s.Tenant != "" && s.IssuedAt <= t {
 		return true
 	}
 	return false

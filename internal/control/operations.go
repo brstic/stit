@@ -79,6 +79,10 @@ func (s *Server) authorizeOperation(w http.ResponseWriter, r *http.Request) {
 	op := r.PathValue("name")
 	tenant, env, workload := peer.Tenant, peer.Environment, peer.Name
 	ctx := r.Context()
+	if err := s.consistent(ctx, tenant, env); err != nil {
+		s.instanceFail(w, mapError(err))
+		return
+	}
 	jkt, _, err := clientKey(req.JWK)
 	if err != nil {
 		s.instanceFail(w, fail(http.StatusBadRequest, "key_required", "a client key (jwk) is required to bind the grant"))
@@ -356,6 +360,10 @@ func (s *Server) delegateChild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parentID := r.PathValue("id")
+	if err := s.consistent(r.Context(), peer.Tenant, peer.Environment); err != nil {
+		s.instanceFail(w, mapError(err))
+		return
+	}
 	pjkt, err := s.checkProof(r.Context(), r.Header.Get(ProofHeader), parentID)
 	if err != nil {
 		s.instanceFail(w, mapError(err))

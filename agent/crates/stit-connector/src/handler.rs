@@ -87,7 +87,7 @@ pub async fn handle(ctx: Arc<Ctx>, req: Request<RecvStream>, mut respond: SendRe
 fn hello(ctx: &Ctx) -> serde_json::Value {
     let node = &ctx.node;
     let mut out = node.status();
-    let policy = node.policy();
+    let policy = node.serving();
     let critical = node.critical_ok();
     let site = node.config().site.as_str();
     let services: Vec<serde_json::Value> = node
@@ -118,7 +118,9 @@ fn hello(ctx: &Ctx) -> serde_json::Value {
 /// closed and every member runs over TCP. An unknown label is refused rather
 /// than guessed at, so a future datagram protocol cannot be tunnelled by
 /// accident.
-const TCP_PROTOCOLS: [&str; 8] = ["", "tcp", "http", "https", "ssh", "postgres", "mysql", "redis"];
+const TCP_PROTOCOLS: [&str; 8] = [
+    "", "tcp", "http", "https", "ssh", "postgres", "mysql", "redis",
+];
 
 fn is_tcp(s: &stit_core::bundle::Service) -> bool {
     TCP_PROTOCOLS.contains(&s.protocol.as_str()) && !s.destination.is_empty()
@@ -165,9 +167,8 @@ fn printable(s: &str, max: usize) -> &str {
 /// The status for a reason that turned up after the grant was verified.
 fn status_for(reason: &str) -> StatusCode {
     match reason {
-        "no_policy" | "bundle_expired" | "lease_expired" | "revocations_behind" => {
-            StatusCode::SERVICE_UNAVAILABLE
-        }
+        "no_policy" | "state_unconfirmed" | "bundle_expired" | "lease_expired"
+        | "revocations_behind" => StatusCode::SERVICE_UNAVAILABLE,
         _ => StatusCode::FORBIDDEN,
     }
 }
@@ -222,7 +223,7 @@ async fn connect(ctx: Arc<Ctx>, req: Request<RecvStream>, mut respond: SendRespo
         deny!(StatusCode::SERVICE_UNAVAILABLE, "shutting_down");
     }
     // 1. An active bundle exists and has not expired.
-    let active = match node.policy() {
+    let active = match node.serving() {
         Ok(a) => a,
         Err(reason) => deny!(StatusCode::SERVICE_UNAVAILABLE, reason),
     };
@@ -257,6 +258,12 @@ async fn connect(ctx: Arc<Ctx>, req: Request<RecvStream>, mut respond: SendRespo
     ev.subject.clone_from(&claims.subject);
     ev.session.clone_from(&claims.session);
     ev.grant.clone_from(&claims.id);
+    // The rule the grant was issued under must still open this service. A
+    // release that withdraws a rule takes the access it gave with it, for
+    // grants already in somebody's hands too.
+    if !svc.admits(&claims.policy) {
+        deny!(StatusCode::FORBIDDEN, "policy_withdrawn");
+    }
     // A grant that calls the target critical is held to the lease rule even
     // if this bundle does not (yet) mark the service.
     let critical = svc.critical || claims.critical;
@@ -310,6 +317,7 @@ async fn connect(ctx: Arc<Ctx>, req: Request<RecvStream>, mut respond: SendRespo
             critical,
             subject: inspected.revocation_subject(),
             grant_expires: claims.expires,
+            policy: claims.policy.clone(),
         },
     );
     // The world may have moved while the destination was being dialled.

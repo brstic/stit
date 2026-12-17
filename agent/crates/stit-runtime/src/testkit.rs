@@ -440,6 +440,7 @@ impl Signers {
             },
             max_uses: 1,
             session: "sess-1".into(),
+            policy: "ops".into(),
             ..Default::default()
         }
     }

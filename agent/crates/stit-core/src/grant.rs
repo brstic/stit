@@ -171,6 +171,10 @@ pub struct Claims {
     pub critical: bool,
     #[serde(rename = "lim", default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<Limits>,
+    /// The rule the issuer matched. A pointer, not an authority: the
+    /// enforcement point looks it up in its own policy.
+    #[serde(rename = "pol", default, skip_serializing_if = "String::is_empty")]
+    pub policy: String,
 }
 
 /// The proof of possession payload. Strict: no other claims.

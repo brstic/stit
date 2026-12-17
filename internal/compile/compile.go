@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"sort"
 	"strconv"
 
 	"github.com/brstic/stit/internal/canon"
@@ -29,6 +30,10 @@ type Service struct {
 	Destination string               `json:"destination"`
 	Critical    bool                 `json:"critical"`
 	Limits      policy.ServiceLimits `json:"limits"`
+	// Policies names the access rules that open the service. A grant
+	// issued under a rule that is no longer listed opens nothing, so a
+	// release that withdraws a rule also ends what was issued under it.
+	Policies []string `json:"policies"`
 }
 
 // Workload is what a host agent needs to contain and verify a workload.
@@ -97,8 +102,15 @@ func Source(tenant, environment string, src []byte) (*Result, error) {
 		if l.ConnectTimeoutSeconds == 0 {
 			l.ConnectTimeoutSeconds = 5
 		}
+		rules := []string{}
+		for _, a := range set.Access {
+			if a.Spec.Service == name {
+				rules = append(rules, a.Metadata.Name)
+			}
+		}
+		sort.Strings(rules)
 		res.Content.Services = append(res.Content.Services, Service{
-			Name: name, Site: s.Spec.Site, Protocol: s.Spec.Protocol, Destination: s.Spec.Destination, Critical: s.Spec.Critical, Limits: l,
+			Name: name, Site: s.Spec.Site, Protocol: s.Spec.Protocol, Destination: s.Spec.Destination, Critical: s.Spec.Critical, Limits: l, Policies: rules,
 		})
 	}
 	for _, name := range set.WorkloadNames() {

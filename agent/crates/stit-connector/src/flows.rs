@@ -24,6 +24,8 @@ pub struct FlowMeta {
     pub critical: bool,
     pub subject: revocation::Subject,
     pub grant_expires: i64,
+    /// The access rule the grant was issued under.
+    pub policy: String,
 }
 
 struct Entry {
@@ -124,6 +126,7 @@ impl Flows {
                 Ok(bundle) => match bundle.content.service(&m.service, site) {
                     None => Some("service_unknown"),
                     Some(s) if s.destination != m.destination => Some("service_changed"),
+                    Some(s) if !s.admits(&m.policy) => Some("policy_withdrawn"),
                     Some(s) => {
                         if now >= m.grant_expires {
                             Some("grant_expired")
@@ -206,6 +209,7 @@ mod tests {
                 critical: false,
                 subject: Default::default(),
                 grant_expires: 0,
+                policy: "ops".into(),
             },
         );
         assert_eq!(flows.lock().live.len(), 1);

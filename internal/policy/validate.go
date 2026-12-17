@@ -446,7 +446,14 @@ func (c *compiler) workload(ref string, w *Workload) {
 	}
 }
 
+// BreakGlassRule is the rule name carried by emergency grants. No policy
+// document may take it: it must never be something a release can define.
+const BreakGlassRule = "break-glass"
+
 func (c *compiler) access(ref string, a *AccessPolicy) {
+	if a.Metadata.Name == BreakGlassRule {
+		c.err("reserved_name", ref, "the name %q is reserved for emergency access", BreakGlassRule)
+	}
 	sp := a.Spec
 	svc, ok := c.set.Services[sp.Service]
 	if !ok {

@@ -272,7 +272,11 @@ func (t *memTx) AppendRevocation(env string, delta revocation.Set) (revocation.S
 	key := t.tenant + "\x00" + env
 	l := t.revList(env)
 	before := l.Snapshot()
-	delta.Epoch = before.Epoch + 1
+	// A delta may ask for a higher epoch (never a lower one): reconciliation
+	// has to move past what enforcement points already hold.
+	if delta.Epoch <= before.Epoch {
+		delta.Epoch = before.Epoch + 1
+	}
 	l.Merge(delta)
 	t.undo = append(t.undo, func() {
 		restored := revocation.NewList()
@@ -423,4 +427,42 @@ func (m *Memory) IdempotencyAbort(_ context.Context, k IdemKey) error {
 	defer m.mu.Unlock()
 	delete(m.idem, k)
 	return nil
+}
+
+// Backup returns an independent copy of everything durable: documents,
+// revisions, approvals, revocations, the audit trail and the outbox.
+// Counters and replay records start empty in the copy, which is the worst
+// case a restore can produce. It exists to rehearse restores in tests.
+func (m *Memory) Backup() *Memory {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := NewMemory()
+	for tenant, docs := range m.docs {
+		c.docs[tenant] = make(map[string]*Doc, len(docs))
+		for k, d := range docs {
+			cp := *d
+			cp.Body = append(json.RawMessage(nil), d.Body...)
+			c.docs[tenant][k] = &cp
+		}
+	}
+	for k, v := range m.revisions {
+		c.revisions[k] = append([]Revision(nil), v...)
+	}
+	for k, v := range m.approvals {
+		c.approvals[k] = append([]Approval(nil), v...)
+	}
+	for k, l := range m.revoked {
+		n := revocation.NewList()
+		n.Merge(l.Snapshot())
+		c.revoked[k] = n
+	}
+	for k, v := range m.audit {
+		c.audit[k] = append([]AuditEvent(nil), v...)
+	}
+	for k, v := range m.auditIDs {
+		c.auditIDs[k] = v
+	}
+	c.outbox = append([]OutboxItem(nil), m.outbox...)
+	c.outboxSeq = m.outboxSeq
+	return c
 }

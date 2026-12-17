@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/brstic/stit/internal/lease"
 	"io"
 	"log/slog"
 	"net/http"
@@ -75,8 +76,8 @@ func (c *Config) defaults() {
 	if c.BundleTTL == 0 {
 		c.BundleTTL = 15 * time.Minute
 	}
-	if c.LeaseTTL == 0 {
-		c.LeaseTTL = 60 * time.Second
+	if c.LeaseTTL == 0 || c.LeaseTTL > lease.MaxTTL {
+		c.LeaseTTL = lease.MaxTTL
 	}
 	if len(c.Stages) == 0 {
 		c.Stages = []int{5, 25, 100}
@@ -287,6 +288,12 @@ func (s *Server) user(h handler) http.HandlerFunc {
 		if err := s.subjectLive(r.Context(), p, c.env); err != nil {
 			s.writeError(w, c.id, mapError(err))
 			return
+		}
+		if newWork[r.Pattern] {
+			if err := s.consistent(r.Context(), p.Tenant, c.env); err != nil {
+				s.writeError(w, c.id, mapError(err))
+				return
+			}
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			c.body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
@@ -506,6 +513,8 @@ func (s *Server) Handler() http.Handler {
 	h("POST /v1/sessions/{id}/revoke", s.revokeSession)
 	h("POST /v1/subjects/{subject}/revoke", s.revokeSubject)
 	h("GET /v1/revocations", s.revocationStatus)
+	h("GET /v1/recovery", s.getRecovery)
+	h("POST /v1/recovery/reconcile", s.reconcile)
 	h("POST /v1/break-glass", s.breakGlass)
 
 	h("POST /v1/operations/{name}/approvals", s.approveOperation)
@@ -538,6 +547,7 @@ func (s *Server) InstanceHandler() http.Handler {
 	mux.HandleFunc("POST /agent/v1/sync", s.sync)
 	mux.HandleFunc("POST /v1/operations/{name}/authorize", s.authorizeOperation)
 	mux.HandleFunc("POST /v1/delegations/{id}/children", s.delegateChild)
+	mux.HandleFunc("POST /v1/delegations/{id}/sessions", s.delegateSession)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	return mux
 }

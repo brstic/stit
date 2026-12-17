@@ -111,6 +111,8 @@ struct Inner {
     inventory: Option<Json>,
     inventory_gen: u64,
     evidence: Vec<Json>,
+    /// The control plane answered at least once since this process started.
+    confirmed: bool,
 }
 
 /// What a sync request carried, so that delivery can be confirmed.
@@ -304,6 +306,24 @@ impl Node {
             Some(b) if !self.verifier.still_valid(&b.manifest) => Err("bundle_expired"),
             Some(b) => Ok(b),
         }
+    }
+
+    /// Whether the control plane has confirmed this instance's state since
+    /// the process started.
+    pub fn confirmed(&self) -> bool {
+        self.lock().confirmed
+    }
+
+    /// The active bundle if this instance may open new flows with it. State
+    /// read from disk after a start may be a restored backup: older than a
+    /// revocation the instance once knew about. Until the control plane has
+    /// answered once in this process lifetime, that state is used for
+    /// nothing new (`state_unconfirmed`).
+    pub fn serving(&self) -> Result<Arc<ActiveBundle>, &'static str> {
+        if !self.confirmed() {
+            return Err("state_unconfirmed");
+        }
+        self.policy()
     }
 
     pub fn revision(&self) -> i64 {
@@ -712,6 +732,15 @@ impl Node {
             _ => warn!("sync response carried no lease"),
         }
         self.acknowledge_events(events_acked);
+        let first = {
+            let mut inner = self.lock();
+            let first = !inner.confirmed;
+            inner.confirmed = true;
+            first
+        };
+        if first {
+            self.bump();
+        }
         Ok(summary)
     }
 

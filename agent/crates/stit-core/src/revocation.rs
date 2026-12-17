@@ -33,6 +33,10 @@ pub struct Set {
     pub subjects: BTreeMap<String, i64>,
 }
 
+/// In place of a subject name (`"tenant/*"`) voids everything issued to
+/// anyone in the organisation at or before the instant.
+pub const ALL_SUBJECTS: &str = "*";
+
 /// What a verifier asks about.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Subject {
@@ -123,6 +127,10 @@ impl List {
             || l.subjects
                 .get(&format!("{}/{}", s.tenant, s.subject))
                 .is_some_and(|&t| s.issued_at <= t)
+            || (!s.tenant.is_empty()
+                && l.subjects
+                    .get(&format!("{}/{}", s.tenant, ALL_SUBJECTS))
+                    .is_some_and(|&t| s.issued_at <= t))
     }
 
     /// A deterministic copy.

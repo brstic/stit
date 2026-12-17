@@ -14,6 +14,9 @@ pub const TYP: &str = "stit-lease+jwt";
 /// A lease issued up to this many seconds in the future is tolerated.
 pub const SKEW: i64 = 5;
 
+/// The longest lifetime (`exp − iat`, seconds) a lease may claim.
+pub const MAX_TTL: i64 = 60;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// Malformed, unknown key, bad signature, unknown claim, or issued in
@@ -89,6 +92,12 @@ pub fn verify(
         return Err(Error::Expired);
     }
     if c.issued_at > now.saturating_add(SKEW) {
+        return Err(Error::Invalid);
+    }
+    // The bound on how long a critical service runs without the control
+    // plane is a property of the verifier: a lease that claims a longer life
+    // is not a lease, whoever signed it.
+    if c.expires.saturating_sub(c.issued_at) > MAX_TTL {
         return Err(Error::Invalid);
     }
     Ok(c)

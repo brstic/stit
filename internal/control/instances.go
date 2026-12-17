@@ -163,6 +163,13 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 			a := req.Acks[i]
 			a.Instance = peer.Name
 			if inst.Issued == nil || a.Revision != inst.Issued.Revision {
+				// An answer about a bundle this control plane did not send to
+				// the instance: something else is offering it bundles (a
+				// replay, a cache, a forged channel). It changes nothing
+				// here, and it is not ignored.
+				if err := tx.AppendAudit(&store.AuditEvent{Source: peer.Name, Actor: peer.String(), Action: "bundle.foreign", Resource: "instance/" + peer.Name, Outcome: "deny", Reason: string(a.Reason), Detail: mustJSON(a)}); err != nil {
+					return err
+				}
 				continue
 			}
 			inst.Ack = &a
@@ -213,6 +220,9 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		epoch = rset.Epoch
+		if err := s.noteEpoch(tx, env, peer.Name, req.RevocationEpoch, rset.Epoch); err != nil {
+			return err
+		}
 		_, err = tx.PutDoc(kindInstance, envID(env, peer.Name), inst, ver)
 		return err
 	})

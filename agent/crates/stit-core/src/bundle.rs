@@ -189,6 +189,21 @@ pub struct Service {
     pub critical: bool,
     #[serde(default)]
     pub limits: ServiceLimits,
+    /// Names of the access rules that currently open this service. A grant
+    /// issued under a rule that is no longer listed opens nothing.
+    #[serde(default)]
+    pub policies: Vec<String>,
+}
+
+/// The rule name carried by emergency ("break-glass") grants. It is not a
+/// rule of the policy and is therefore never withdrawn by a release.
+pub const BREAK_GLASS: &str = "break-glass";
+
+impl Service {
+    /// Whether a grant issued under `rule` may still be used here.
+    pub fn admits(&self, rule: &str) -> bool {
+        rule == BREAK_GLASS || self.policies.iter().any(|p| p == rule)
+    }
 }
 
 #[derive(Debug, Deserialize)]
