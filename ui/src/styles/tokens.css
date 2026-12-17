@@ -1,0 +1,240 @@
+/* Design tokens. Every colour in the console comes from here; components
+   never name a colour of their own. Light is the default; dark applies when
+   the system asks for it or the user chooses it. */
+
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+    U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+    U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  color-scheme: light;
+
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* type scale */
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.875rem;
+  --text-lg: 1rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 1.875rem;
+
+  /* spacing: 4px grid */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s8: 32px;
+  --s10: 40px;
+  --s12: 48px;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  --sidebar-w: 248px;
+  --content-max: 1360px;
+
+  /* surfaces */
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface-2: #f3f5f8;
+  --surface-3: #e9edf2;
+  --border: #e2e6ec;
+  --border-strong: #c9d0da;
+  --overlay: rgba(15, 23, 34, 0.48);
+
+  /* text */
+  --text: #121923;
+  --text-2: #465264;
+  --text-3: #647084;
+  --text-inverse: #ffffff;
+
+  /* brand */
+  --brand: #2b50d8;
+  --brand-hover: #2343bd;
+  --brand-active: #1c379e;
+  --brand-weak: #eaeefc;
+  --brand-weak-2: #d6defa;
+  --brand-text: #2444c2;
+  --on-brand: #ffffff;
+  --focus: #2b50d8;
+
+  /* meaning. Green is reserved for what an enforcement point or an
+     independent check confirmed. */
+  --ok: #12704a;
+  --ok-bg: #e4f4ec;
+  --ok-border: #b5dfc9;
+  --warn: #8a5300;
+  --warn-bg: #fcf1dc;
+  --warn-border: #efd39a;
+  --danger: #b3261e;
+  --danger-bg: #fcebe9;
+  --danger-border: #f1c1bc;
+  --danger-solid: #c4302b;
+  --danger-solid-hover: #a82620;
+  --unknown: #535a6b;
+  --unknown-bg: #eef0f4;
+  --unknown-border: #cfd4dd;
+  --unknown-hatch: rgba(83, 90, 107, 0.16);
+
+  /* coverage levels 0..4: one hue, growing weight */
+  --level-0: #c9d0da;
+  --level-1: #9db0f0;
+  --level-2: #6f8aea;
+  --level-3: #4467e0;
+  --level-4: #1f3fb5;
+
+  /* diff */
+  --diff-add-bg: #e6f6ec;
+  --diff-add-mark: #12704a;
+  --diff-del-bg: #fdecea;
+  --diff-del-mark: #b3261e;
+
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-md: 0 4px 12px -2px rgba(16, 24, 40, 0.08), 0 2px 4px -2px rgba(16, 24, 40, 0.05);
+  --shadow-lg: 0 20px 40px -12px rgba(16, 24, 40, 0.22), 0 4px 12px -4px rgba(16, 24, 40, 0.08);
+}
+
+/* Dark values. The same set applies in two situations (CSS cannot share a
+   declaration block between a media query and a selector): the system asks
+   for dark and the user has not chosen, or the user chose dark. Keep the two
+   blocks identical. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #0b0f15;
+    --surface: #121821;
+    --surface-2: #171f2a;
+    --surface-3: #1e2835;
+    --border: #232d3b;
+    --border-strong: #34425a;
+    --overlay: rgba(3, 6, 10, 0.66);
+    --text: #e9edf3;
+    --text-2: #aeb8c6;
+    --text-3: #8894a6;
+    --text-inverse: #0b0f15;
+    --brand: #8ea5ff;
+    --brand-hover: #a3b6ff;
+    --brand-active: #b9c8ff;
+    --brand-weak: #17213f;
+    --brand-weak-2: #1f2c57;
+    --brand-text: #a3b6ff;
+    --on-brand: #0a1030;
+    --focus: #a3b6ff;
+    --ok: #62d19b;
+    --ok-bg: #0f271d;
+    --ok-border: #1d4a35;
+    --warn: #f0b955;
+    --warn-bg: #2a200e;
+    --warn-border: #54401a;
+    --danger: #ff8f82;
+    --danger-bg: #301518;
+    --danger-border: #5c2428;
+    --danger-solid: #e5534b;
+    --danger-solid-hover: #ee6a62;
+    --unknown: #aab2c2;
+    --unknown-bg: #1a212c;
+    --unknown-border: #2f3a4b;
+    --unknown-hatch: rgba(170, 178, 194, 0.14);
+    --level-0: #34425a;
+    --level-1: #3a4e9c;
+    --level-2: #5069cc;
+    --level-3: #7089f0;
+    --level-4: #a3b6ff;
+    --diff-add-bg: #10291e;
+    --diff-add-mark: #62d19b;
+    --diff-del-bg: #31161a;
+    --diff-del-mark: #ff8f82;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 2px 4px -2px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 20px 40px -12px rgba(0, 0, 0, 0.7), 0 4px 12px -4px rgba(0, 0, 0, 0.5);
+  }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0b0f15;
+  --surface: #121821;
+  --surface-2: #171f2a;
+  --surface-3: #1e2835;
+  --border: #232d3b;
+  --border-strong: #34425a;
+  --overlay: rgba(3, 6, 10, 0.66);
+  --text: #e9edf3;
+  --text-2: #aeb8c6;
+  --text-3: #8894a6;
+  --text-inverse: #0b0f15;
+  --brand: #8ea5ff;
+  --brand-hover: #a3b6ff;
+  --brand-active: #b9c8ff;
+  --brand-weak: #17213f;
+  --brand-weak-2: #1f2c57;
+  --brand-text: #a3b6ff;
+  --on-brand: #0a1030;
+  --focus: #a3b6ff;
+  --ok: #62d19b;
+  --ok-bg: #0f271d;
+  --ok-border: #1d4a35;
+  --warn: #f0b955;
+  --warn-bg: #2a200e;
+  --warn-border: #54401a;
+  --danger: #ff8f82;
+  --danger-bg: #301518;
+  --danger-border: #5c2428;
+  --danger-solid: #e5534b;
+  --danger-solid-hover: #ee6a62;
+  --unknown: #aab2c2;
+  --unknown-bg: #1a212c;
+  --unknown-border: #2f3a4b;
+  --unknown-hatch: rgba(170, 178, 194, 0.14);
+  --level-0: #34425a;
+  --level-1: #3a4e9c;
+  --level-2: #5069cc;
+  --level-3: #7089f0;
+  --level-4: #a3b6ff;
+  --diff-add-bg: #10291e;
+  --diff-add-mark: #62d19b;
+  --diff-del-bg: #31161a;
+  --diff-del-mark: #ff8f82;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 2px 4px -2px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 20px 40px -12px rgba(0, 0, 0, 0.7), 0 4px 12px -4px rgba(0, 0, 0, 0.5);
+}
