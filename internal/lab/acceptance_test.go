@@ -711,9 +711,19 @@ func TestT10OldAndUnsignedPoliciesAreNotTaken(t *testing.T) {
 		}
 	}
 	denied("after the new revision")
-	if s, err := l.Open("oto", "orders-broker", "incident"); err == nil {
-		t.Fatalf("a new session under the removed rule: %s", s.Result.Raw)
+	// The control plane answers from the released policy. Until the rollout
+	// of the new revision has finished that is still the old one, and what
+	// it issues is refused at the connector (above); once the rollout is
+	// complete it issues nothing under the removed rule.
+	var last *Session
+	if !Wait(15*time.Second, func() bool {
+		s, err := l.Open("oto", "orders-broker", "incident")
+		last = s
+		return err != nil
+	}) {
+		t.Fatalf("a new session under the removed rule: %s", last.Result.Raw)
 	}
+	denied("after the rollout finished")
 
 	rejections := func() int {
 		r := l.H.Do("ana", "GET", "/v1/audit?actionPrefix=bundle.&outcome=deny&limit=100", nil)

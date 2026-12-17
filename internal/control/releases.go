@@ -30,14 +30,14 @@ func (s *Server) engineFor(tenant, env string, rev *store.Revision) (*decision.E
 	if err != nil {
 		return nil, nil, err
 	}
-	return &decision.Engine{Set: res.Set, Revision: rev.Number, Ledger: s.Store, Clock: s.now}, res, nil
+	return &decision.Engine{Set: res.Set, Revision: rev.Number, Ledger: s.ledger(), Clock: s.now}, res, nil
 }
 
 // emptyEngine is the policy of an environment before its first release:
 // nothing is allowed.
 func (s *Server) emptyEngine(tenant, env string) *decision.Engine {
 	set, _ := policy.Compile(tenant, env, &policy.Draft{})
-	return &decision.Engine{Set: set, Ledger: s.Store, Clock: s.now}
+	return &decision.Engine{Set: set, Ledger: s.ledger(), Clock: s.now}
 }
 
 // stable loads the released policy of an environment.

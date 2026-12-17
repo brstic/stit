@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/brstic/stit/internal/anomaly"
 	"github.com/brstic/stit/internal/lease"
 	"io"
 	"log/slog"
@@ -63,6 +64,9 @@ type Config struct {
 	// PrivilegedFreshness is how recent authentication must be for a
 	// privileged change.
 	PrivilegedFreshness time.Duration
+	// AnomalyOff turns the automatic anomaly reaction off (findings are not
+	// produced, no budget is reduced).
+	AnomalyOff bool
 	// MaxDelegationDepth bounds chains of delegated tasks.
 	MaxDelegationDepth int
 	// Relays are the relay addresses handed to clients.
@@ -120,9 +124,10 @@ type Server struct {
 	Clock func() time.Time
 	Log   *slog.Logger
 
-	hub     hub
-	engines engineCache
-	mintMu  sync.Mutex
+	hub       hub
+	engines   engineCache
+	anomalies detectors
+	mintMu    sync.Mutex
 }
 
 // New prepares a server.
@@ -350,9 +355,18 @@ func (s *Server) finish(c *reqCtx, h handler) (int, []byte) {
 		}
 		rec := &recorder{ResponseWriter: c.w}
 		s.writeError(rec, c.id, e)
+		if refusedWork(c.r.Method, e.Status) {
+			s.observe(c.r.Context(), c.p.Tenant, c.env, anomaly.Identity, c.p.Subject, "refused", 1)
+		}
 		return e.Status, rec.buf
 	}
 	return resp.Status, writeJSON(c.w, resp.Status, resp.Header, resp.Body)
+}
+
+// refusedWork reports whether a status is a refusal of something the caller
+// asked to be done: the signal the anomaly detector counts per identity.
+func refusedWork(method string, status int) bool {
+	return method != http.MethodGet && method != http.MethodHead && (status == http.StatusForbidden || status == http.StatusTooManyRequests)
 }
 
 type recorder struct {
@@ -485,6 +499,12 @@ func (s *Server) Handler() http.Handler {
 	h := func(pattern string, fn handler) { mux.HandleFunc(pattern, s.user(fn)) }
 
 	h("GET /v1/me", s.me)
+	h("GET /v1/anomalies", s.getAnomalies)
+	h("POST /v1/anomalies/incident", s.declareIncident)
+	h("POST /v1/anomalies/learning/resume", s.resumeLearning)
+	h("POST /v1/anomalies/restrictions/{id}/lift", s.liftRestriction)
+	h("POST /v1/anomalies/rules", s.proposeRules)
+	h("POST /v1/anomalies/rules/{id}/confirm", s.confirmRules)
 	h("GET /v1/overview", s.overview)
 	h("GET /v1/services", s.listServices)
 	h("GET /v1/exposure/{service}", s.exposureOf)

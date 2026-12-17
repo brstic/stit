@@ -3,6 +3,7 @@ package control
 import (
 	"encoding/json"
 	"errors"
+	"github.com/brstic/stit/internal/anomaly"
 	"io"
 	"net/http"
 	"sort"
@@ -99,6 +100,7 @@ func instanceError(w http.ResponseWriter, status int, code string) {
 // points. The identity comes from the client certificate; the body cannot
 // claim to be somebody else.
 func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
+	var refusals [][2]string // subject, workload
 	peer, err := s.Peer(r)
 	if err != nil {
 		instanceError(w, http.StatusUnauthorized, "identity_required")
@@ -199,10 +201,15 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
+		refusals = refusals[:0]
 		for _, e := range fresh {
 			outcome := "ok"
 			if strings.HasSuffix(e.Type, ".deny") || strings.HasSuffix(e.Type, ".refused") || e.Type == "lease.lost" || e.Type == "sandbox.inactive" {
 				outcome = "deny"
+				if e.Subject != "" {
+					w, _ := e.Detail["workload"].(string)
+					refusals = append(refusals, [2]string{e.Subject, w})
+				}
 			}
 			if err := tx.AppendAudit(&store.AuditEvent{
 				ID: e.ID, Source: peer.Name, SourceSeq: e.Seq, Time: time.Unix(e.Time, 0), Actor: e.Subject, Action: e.Type,
@@ -245,6 +252,12 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Tick(ctx, tenant, env)
+	for _, r := range refusals {
+		s.observe(ctx, tenant, env, anomaly.Identity, r[0], "refused", 1)
+		if r[1] != "" {
+			s.observe(ctx, tenant, env, anomaly.Process, r[1], "refused", 1)
+		}
+	}
 
 	fill := func() bool {
 		something := false

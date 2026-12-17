@@ -90,6 +90,14 @@ func (s *Server) delegateSession(w http.ResponseWriter, r *http.Request) {
 			apiErr = fail(http.StatusForbidden, "tool_not_delegated", "this task may not connect to %s", b.Service)
 			return nil
 		}
+		// The task's own budget first: an exhausted task does not get to
+		// spend the shared budgets of the rule.
+		for _, x := range chain {
+			if x.Spent+1 > x.Budget {
+				apiErr = fail(http.StatusTooManyRequests, "delegation_budget_exhausted", "the budget of task %s is used up", x.ID)
+				return nil
+			}
+		}
 		eng, _, rev, err := s.stable(tx, tenant, env)
 		if err != nil {
 			return err
@@ -111,12 +119,6 @@ func (s *Server) delegateSession(w http.ResponseWriter, r *http.Request) {
 		d = eng.AuthorizeAccess(ctx, req)
 		if !d.Allow {
 			return nil
-		}
-		for _, x := range chain {
-			if x.Spent+1 > x.Budget {
-				apiErr = fail(http.StatusTooManyRequests, "delegation_budget_exhausted", "the budget of task %s is used up", x.ID)
-				return nil
-			}
 		}
 		for _, x := range chain {
 			var cur Delegation

@@ -253,7 +253,7 @@ const (
 
 // T03: whatever the gateway and an application could read differently is
 // refused before the application runs.
-func TestAmbiguousRequestsNeverReachTheApplication(t *testing.T) {
+func TestT03AmbiguousRequestsNeverReachTheApplication(t *testing.T) {
 	l := newLab(t, nil)
 	body := goodItem
 	cases := []struct{ name, wire, code string }{
