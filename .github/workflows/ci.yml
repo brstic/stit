@@ -1,0 +1,131 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agent:
+    name: Rust agent, connector, sandbox (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+      - name: Format
+        working-directory: agent
+        run: cargo fmt --all --check
+      - name: Lint
+        working-directory: agent
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Kernel
+        run: |
+          uname -r
+          cat /sys/kernel/security/lsm || true
+      - name: Test
+        working-directory: agent
+        run: cargo test --workspace -- --nocapture
+      # T04, second half: dedicated users need root to switch to. The same
+      # test binary runs again under sudo; the unprivileged half ran above.
+      - name: T04 with dedicated users (root)
+        working-directory: agent
+        run: |
+          bin=$(cargo test -p stit-sandbox --test t04_takeover --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .target.name == "t04_takeover") | .executable')
+          echo "test binary: $bin"
+          sudo -E "$bin" --nocapture --test-threads=1
+      - name: Build release binaries
+        working-directory: agent
+        run: cargo build --workspace --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-linux-amd64
+          path: |
+            agent/target/release/stit-connector
+            agent/target/release/stit-agent
+            agent/target/release/stit-sandbox
+          if-no-files-found: error
+
+  control:
+    name: Go services and acceptance scenarios
+    runs-on: ubuntu-24.04
+    needs: agent
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: stit
+          POSTGRES_DB: stit_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      STIT_TEST_DATABASE_URL: postgres://postgres:stit@127.0.0.1:5432/stit_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-linux-amd64
+          path: agent/target/release
+      - run: chmod +x agent/target/release/stit-*
+      - name: Format and vet
+        run: |
+          test -z "$(gofmt -l cmd internal examples test)"
+          go vet ./...
+      - name: Build
+        run: go build -o bin/ ./cmd/...
+      - name: Test
+        run: go test -race -count=1 ./...
+      - name: Acceptance scenarios T01-T16 (report)
+        run: |
+          mkdir -p report
+          STIT_REPORT_DIR=$PWD/report go test -count=1 -v -run 'TestT[0-9][0-9]' \
+            ./internal/lab/ ./internal/control/ ./internal/gateway/ | tee report/go.log
+          {
+            echo '```'
+            grep -E -- '^\s*--- (PASS|FAIL|SKIP)' report/go.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acceptance-report
+          path: report
+
+  ui:
+    name: Console UI
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - working-directory: ui
+        run: pnpm install --frozen-lockfile
+      - working-directory: ui
+        run: pnpm typecheck
+      - working-directory: ui
+        run: pnpm test
+      - working-directory: ui
+        run: pnpm build
