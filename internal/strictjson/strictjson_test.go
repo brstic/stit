@@ -47,3 +47,56 @@ func TestUnmarshalUnknownField(t *testing.T) {
 		t.Fatalf("loose decode failed: %v", err)
 	}
 }
+
+func TestCaseVariantsAndEncoding(t *testing.T) {
+	type doc struct {
+		Kid  string   `json:"kid"`
+		N    int      `json:"n,omitempty"`
+		Tags []string `json:"tags,omitempty"`
+		Sub  *struct {
+			A string `json:"a"`
+		} `json:"sub,omitempty"`
+	}
+	bad := map[string]string{
+		"case duplicate":     `{"kid":"a","KID":"b"}`,
+		"case variant alone": `{"Kid":"a"}`,
+		"nested case":        `{"kid":"a","sub":{"A":"x"}}`,
+		"null scalar":        `{"kid":null}`,
+		"null number":        `{"kid":"a","n":null}`,
+		"null in list":       `{"kid":"a","tags":[null]}`,
+		"lone high":          `{"kid":"\ud800"}`,
+		"lone low":           `{"kid":"\udc00"}`,
+		"high then text":     `{"kid":"\ud800x"}`,
+		"invalid utf8":       "{\"kid\":\"\xff\"}",
+		"array for object":   `["kid"]`,
+	}
+	for name, in := range bad {
+		var d doc
+		if err := Unmarshal([]byte(in), &d); err == nil {
+			t.Errorf("%s: accepted %q as %+v", name, in, d)
+		}
+		if name == "case variant alone" || name == "nested case" || name == "array for object" {
+			continue
+		}
+		var l doc
+		if err := UnmarshalLoose([]byte(in), &l); err == nil {
+			t.Errorf("%s (loose): accepted %q", name, in)
+		}
+	}
+	good := []string{`{"kid":"a"}`, `{"kid":"\ud83d\ude00","sub":null,"tags":null}`, `{"kid":"a\\u0041"}`, `{"kid":"š"}`}
+	for _, in := range good {
+		var d doc
+		if err := Unmarshal([]byte(in), &d); err != nil {
+			t.Errorf("rejected %q: %v", in, err)
+		}
+	}
+	// A loose reader ignores unknown members but still refuses one that
+	// shadows a known field.
+	var l doc
+	if err := UnmarshalLoose([]byte(`{"kid":"a","future":1}`), &l); err != nil {
+		t.Errorf("loose rejected an unknown member: %v", err)
+	}
+	if err := UnmarshalLoose([]byte(`{"kid":"a","Sub":{"a":"x"}}`), &l); err == nil {
+		t.Error("loose accepted a case variant of a known member")
+	}
+}

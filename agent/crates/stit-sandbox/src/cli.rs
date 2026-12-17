@@ -1,0 +1,726 @@
+//! Command line front end: `run`, `check`, `probe`.
+//!
+//! stdout carries exactly one JSON document per invocation (nothing at all
+//! for a `run` that reaches `execve`); diagnostics go to stderr as one-line
+//! JSON records.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::apply;
+use crate::plan::{self, Plan};
+use crate::probe;
+use crate::profile::{self, Profile};
+
+/// A required mechanism is missing; the workload was not started (EX_CONFIG).
+pub const EXIT_INACTIVE: i32 = 78;
+/// Usage error or unreadable / invalid input file.
+pub const EXIT_USAGE: i32 = 2;
+/// At least one probe did not match its expectation.
+pub const EXIT_PROBE_FAILED: i32 = 1;
+/// The command could not be executed / was not found (shell conventions).
+pub const EXIT_CANNOT_EXEC: i32 = 126;
+pub const EXIT_NOT_FOUND: i32 = 127;
+
+const DEFAULT_CONNECT_TIMEOUT_MS: u64 = 1000;
+const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+const USAGE: &str = "\
+stit-sandbox - apply a STIT sandbox profile
+
+USAGE:
+    stit-sandbox run   --profile <file> -- <command> [args...]
+    stit-sandbox check --profile <file>
+    stit-sandbox probe --profile <file> --probes <file> [--connect-timeout-ms <n>]
+
+EXIT STATUS:
+    0    ok (check: nothing required is missing; probe: every probe matched)
+    1    probe: at least one result did not match its expectation
+    2    usage error, unreadable or invalid profile / probes file
+    78   a required mechanism is unavailable; nothing was started
+    126  run: the command could not be executed inside the sandbox
+    127  run: command not found
+";
+
+/// Parsed command line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Run {
+        profile: PathBuf,
+        command: Vec<OsString>,
+    },
+    Check {
+        profile: PathBuf,
+    },
+    Probe {
+        profile: PathBuf,
+        probes: PathBuf,
+        connect_timeout: Duration,
+    },
+    Help,
+    Version,
+}
+
+/// Parses arguments (without the program name).
+pub fn parse_args<I>(args: I) -> Result<Command, String>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let mut args = args.into_iter();
+    let sub = match args.next() {
+        Some(s) => s
+            .into_string()
+            .map_err(|_| "subcommand is not valid UTF-8".to_string())?,
+        None => return Err("missing subcommand".into()),
+    };
+    match sub.as_str() {
+        "-h" | "--help" | "help" => return Ok(Command::Help),
+        "-V" | "--version" | "version" => return Ok(Command::Version),
+        "run" | "check" | "probe" => {}
+        other => return Err(format!("unknown subcommand {other:?}")),
+    }
+
+    let mut profile: Option<PathBuf> = None;
+    let mut probes: Option<PathBuf> = None;
+    let mut timeout_ms: Option<u64> = None;
+    let mut command: Vec<OsString> = Vec::new();
+    let mut saw_separator = false;
+
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            saw_separator = true;
+            command.extend(args.by_ref());
+            break;
+        }
+        let Some(text) = arg.to_str() else {
+            return Err("option is not valid UTF-8".into());
+        };
+        let (flag, inline) = match text.split_once('=') {
+            Some((f, v)) if f.starts_with("--") => (f, Some(OsString::from(v))),
+            _ => (text, None),
+        };
+        let mut value = |name: &str| -> Result<OsString, String> {
+            match inline.clone().or_else(|| args.next()) {
+                Some(v) if !v.is_empty() => Ok(v),
+                _ => Err(format!("{name} needs a value")),
+            }
+        };
+        let set_once =
+            |slot: &mut Option<PathBuf>, name: &str, v: OsString| -> Result<(), String> {
+                if slot.replace(PathBuf::from(v)).is_some() {
+                    return Err(format!("{name} given twice"));
+                }
+                Ok(())
+            };
+        match flag {
+            "--profile" => {
+                let v = value("--profile")?;
+                set_once(&mut profile, "--profile", v)?;
+            }
+            "--probes" if sub == "probe" => {
+                let v = value("--probes")?;
+                set_once(&mut probes, "--probes", v)?;
+            }
+            "--connect-timeout-ms" if sub == "probe" => {
+                let v = value("--connect-timeout-ms")?;
+                let ms = v
+                    .to_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .filter(|ms| (1..=60_000).contains(ms));
+                match (ms, timeout_ms) {
+                    (Some(ms), None) => timeout_ms = Some(ms),
+                    (Some(_), Some(_)) => return Err("--connect-timeout-ms given twice".into()),
+                    (None, _) => return Err("--connect-timeout-ms must be 1..=60000".into()),
+                }
+            }
+            "-h" | "--help" => return Ok(Command::Help),
+            other => return Err(format!("unexpected argument {other:?} for {sub}")),
+        }
+    }
+
+    let profile = profile.ok_or("--profile is required")?;
+    match sub.as_str() {
+        "run" => {
+            if !saw_separator || command.is_empty() || command[0].is_empty() {
+                return Err("run needs `-- <command> [args...]`".into());
+            }
+            Ok(Command::Run { profile, command })
+        }
+        _ if saw_separator => Err(format!("{sub} does not take a command")),
+        "check" => Ok(Command::Check { profile }),
+        _ => Ok(Command::Probe {
+            profile,
+            probes: probes.ok_or("--probes is required")?,
+            connect_timeout: Duration::from_millis(
+                timeout_ms.unwrap_or(DEFAULT_CONNECT_TIMEOUT_MS),
+            ),
+        }),
+    }
+}
+
+/// Entry point; returns the process exit status (unless `run` replaced the
+/// process image).
+pub fn main_from<I>(args: I) -> i32
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let cmd = match parse_args(args) {
+        Ok(cmd) => cmd,
+        Err(msg) => {
+            log("error", "usage error", json!({ "detail": msg }));
+            eprint!("{USAGE}");
+            return fail("usage");
+        }
+    };
+    match cmd {
+        Command::Help => {
+            print!("{USAGE}");
+            0
+        }
+        Command::Version => {
+            println!("stit-sandbox {}", env!("CARGO_PKG_VERSION"));
+            0
+        }
+        Command::Check { profile } => match load_profile(&profile) {
+            Ok(p) => check(&p),
+            Err(code) => fail(code),
+        },
+        Command::Run { profile, command } => match load_profile(&profile) {
+            Ok(p) => run(&p, &command),
+            Err(code) => fail(code),
+        },
+        Command::Probe {
+            profile,
+            probes,
+            connect_timeout,
+        } => {
+            let p = match load_profile(&profile) {
+                Ok(p) => p,
+                Err(code) => return fail(code),
+            };
+            let list = match std::fs::read(&probes) {
+                Ok(raw) => match profile::parse_probes(&raw) {
+                    Ok(list) => list,
+                    Err(e) => {
+                        log(
+                            "error",
+                            "invalid probes file",
+                            json!({ "file": probes.display().to_string(), "detail": e }),
+                        );
+                        return fail("probes_invalid");
+                    }
+                },
+                Err(e) => {
+                    log(
+                        "error",
+                        "cannot read probes file",
+                        json!({ "file": probes.display().to_string(), "detail": e.to_string() }),
+                    );
+                    return fail("probes_unreadable");
+                }
+            };
+            probe_cmd(&p, &list, connect_timeout)
+        }
+    }
+}
+
+fn load_profile(path: &Path) -> Result<Profile, &'static str> {
+    let raw = std::fs::read(path).map_err(|e| {
+        log(
+            "error",
+            "cannot read profile",
+            json!({ "file": path.display().to_string(), "detail": e.to_string() }),
+        );
+        "profile_unreadable"
+    })?;
+    Profile::parse(&raw).map_err(|e| {
+        log(
+            "error",
+            "invalid profile",
+            json!({ "file": path.display().to_string(), "detail": e }),
+        );
+        "profile_invalid"
+    })
+}
+
+#[derive(Serialize)]
+struct ErrorDoc<'a> {
+    active: bool,
+    error: &'a str,
+}
+
+#[derive(Serialize)]
+struct StatusDoc {
+    active: bool,
+    missing: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct ProbeDoc<'a> {
+    active: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    missing: Option<&'a [String]>,
+    results: &'a [probe::ProbeResult],
+    passed: bool,
+}
+
+fn to_line<T: Serialize>(doc: &T) -> String {
+    // These types contain only strings, booleans and lists: encoding cannot fail.
+    serde_json::to_string(doc)
+        .unwrap_or_else(|_| r#"{"active":false,"error":"internal"}"#.to_string())
+}
+
+/// `{"active":false,"error":"<code>"}` on stdout, exit 2.
+fn fail(code: &str) -> i32 {
+    emit(&to_line(&ErrorDoc {
+        active: false,
+        error: code,
+    }));
+    EXIT_USAGE
+}
+
+/// The `check` / refused-`run` document.
+pub fn status_document(plan: &Plan) -> String {
+    to_line(&StatusDoc {
+        active: plan.active(),
+        missing: plan.report(),
+    })
+}
+
+/// The document printed when applying an available mechanism failed.
+fn apply_failed_document(mechanism: &str) -> String {
+    to_line(&StatusDoc {
+        active: false,
+        missing: vec![mechanism.to_string()],
+    })
+}
+
+/// The `probe` document. `results` is `None` when the probes were not run
+/// (the sandbox could not be applied): that is never a pass. `missing` is
+/// present only when the profile is not fully active.
+pub fn probe_document(
+    active: bool,
+    missing: &[String],
+    results: Option<&[probe::ProbeResult]>,
+) -> String {
+    to_line(&ProbeDoc {
+        active,
+        missing: (!active).then_some(missing),
+        results: results.unwrap_or(&[]),
+        passed: results.is_some_and(probe::passed),
+    })
+}
+
+fn check(profile: &Profile) -> i32 {
+    let plan = plan::resolve(profile, &apply::detect());
+    log_plan("check", profile, &plan);
+    emit(&status_document(&plan));
+    if plan.blocked() {
+        EXIT_INACTIVE
+    } else {
+        0
+    }
+}
+
+fn run(profile: &Profile, command: &[OsString]) -> i32 {
+    let plan = plan::resolve(profile, &apply::detect());
+    if plan.blocked() {
+        log_plan("run refused", profile, &plan);
+        emit(&status_document(&plan));
+        return EXIT_INACTIVE;
+    }
+    let env = profile.child_env(
+        std::env::vars_os()
+            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))),
+    );
+    let Some(program) = resolve_command(&command[0], env.get("PATH").map(String::as_str)) else {
+        log(
+            "error",
+            "command not found",
+            json!({ "command": command[0].to_string_lossy() }),
+        );
+        return EXIT_NOT_FOUND;
+    };
+    match apply::apply(&plan, std::slice::from_ref(&program)) {
+        Ok(notes) => {
+            log(
+                "info",
+                "sandbox applied",
+                json!({ "workload": profile.workload, "applied": plan.applied(), "notEnforced": plan.report(), "notes": notes }),
+            );
+        }
+        Err(e) => {
+            // Partially sandboxed is not what was authorised: do not start.
+            log(
+                "error",
+                "sandbox could not be applied",
+                json!({ "workload": profile.workload, "mechanism": e.mechanism, "detail": e.detail }),
+            );
+            emit(&apply_failed_document(e.mechanism));
+            return EXIT_INACTIVE;
+        }
+    }
+    exec(&program, command, &env)
+}
+
+fn probe_cmd(profile: &Profile, probes: &[profile::Probe], connect_timeout: Duration) -> i32 {
+    let plan = plan::resolve(profile, &apply::detect());
+    if plan.blocked() {
+        log_plan("probe refused", profile, &plan);
+        emit(&probe_document(false, &plan.report(), None));
+        return EXIT_INACTIVE;
+    }
+    // Opened before the sandbox: exec probes use it as stdio.
+    let ctx = probe::Context::new(connect_timeout);
+    match apply::apply(&plan, &[]) {
+        Ok(notes) => log(
+            "info",
+            "sandbox applied for probing",
+            json!({ "workload": profile.workload, "applied": plan.applied(), "notEnforced": plan.report(), "notes": notes }),
+        ),
+        Err(e) => {
+            log(
+                "error",
+                "sandbox could not be applied",
+                json!({ "workload": profile.workload, "mechanism": e.mechanism, "detail": e.detail }),
+            );
+            emit(&probe_document(false, &[e.mechanism.to_string()], None));
+            return EXIT_INACTIVE;
+        }
+    }
+    let results = probe::run_all(probes, &ctx);
+    emit(&probe_document(
+        plan.active(),
+        &plan.report(),
+        Some(&results),
+    ));
+    if probe::passed(&results) {
+        0
+    } else {
+        EXIT_PROBE_FAILED
+    }
+}
+
+/// Finds the program to execute: a name containing `/` is used as given,
+/// anything else is looked up in `path` (the workload's PATH, or a fixed
+/// default when the profile passes none).
+pub fn resolve_command(command: &OsString, path: Option<&str>) -> Option<PathBuf> {
+    let as_path = Path::new(command);
+    if command.to_string_lossy().contains('/') {
+        return as_path.is_file().then(|| as_path.to_path_buf());
+    }
+    path.unwrap_or(DEFAULT_PATH)
+        .split(':')
+        .filter(|dir| dir.starts_with('/'))
+        .map(|dir| Path::new(dir).join(as_path))
+        .find(|candidate| is_executable(candidate))
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
+}
+
+#[cfg(unix)]
+fn exec(program: &Path, command: &[OsString], env: &BTreeMap<String, String>) -> i32 {
+    use std::os::unix::process::CommandExt;
+    let err = std::process::Command::new(program)
+        .arg0(&command[0])
+        .args(&command[1..])
+        .env_clear()
+        .envs(env)
+        .exec();
+    log(
+        "error",
+        "exec failed",
+        json!({ "program": program.display().to_string(), "detail": err.to_string() }),
+    );
+    if err.kind() == std::io::ErrorKind::NotFound {
+        EXIT_NOT_FOUND
+    } else {
+        EXIT_CANNOT_EXEC
+    }
+}
+
+#[cfg(not(unix))]
+fn exec(program: &Path, _command: &[OsString], _env: &BTreeMap<String, String>) -> i32 {
+    log(
+        "error",
+        "exec is not supported on this platform",
+        json!({ "program": program.display().to_string() }),
+    );
+    EXIT_CANNOT_EXEC
+}
+
+fn emit(doc: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    // A closed stdout must not turn into a panic (and thereby a different exit status).
+    let _ = writeln!(out, "{doc}");
+    let _ = out.flush();
+}
+
+fn log_plan(what: &str, profile: &Profile, plan: &Plan) {
+    let level = if plan.blocked() {
+        "error"
+    } else if plan.active() {
+        "info"
+    } else {
+        "warn"
+    };
+    log(
+        level,
+        what,
+        json!({ "workload": profile.workload, "applied": plan.applied(), "missing": plan.missing, "skipped": plan.skipped }),
+    );
+}
+
+fn log(level: &str, msg: &str, fields: Value) {
+    use std::io::Write;
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut record = serde_json::Map::new();
+    record.insert("ts".into(), json!(ts));
+    record.insert("level".into(), json!(level));
+    record.insert("component".into(), json!("stit-sandbox"));
+    record.insert("msg".into(), json!(msg));
+    if let Value::Object(extra) = fields {
+        record.extend(extra);
+    }
+    let _ = writeln!(std::io::stderr().lock(), "{}", Value::Object(record));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::errno::Actual;
+    use crate::plan::{resolve, HostCaps};
+    use crate::profile::Expect;
+    use crate::testdata::CONTRACT_PROFILE;
+
+    fn args(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn parses_run() {
+        let cmd = parse_args(args(&[
+            "run",
+            "--profile",
+            "/p.json",
+            "--",
+            "/usr/bin/php",
+            "-S",
+            "--profile",
+        ]))
+        .unwrap();
+        assert_eq!(
+            cmd,
+            Command::Run {
+                profile: "/p.json".into(),
+                command: args(&["/usr/bin/php", "-S", "--profile"])
+            }
+        );
+        let cmd = parse_args(args(&["run", "--profile=/p.json", "--", "true"])).unwrap();
+        assert_eq!(
+            cmd,
+            Command::Run {
+                profile: "/p.json".into(),
+                command: args(&["true"])
+            }
+        );
+        for bad in [
+            &["run", "--profile", "/p.json"][..],
+            &["run", "--profile", "/p.json", "--"],
+            &["run", "--profile", "/p.json", "true"],
+            &["run", "--", "true"],
+            &["run", "--profile", "/a", "--profile", "/b", "--", "true"],
+            &["run", "--profile", "/a", "--probes", "/b", "--", "true"],
+            &["run", "--profile"],
+            &["run", "--profile="],
+        ] {
+            assert!(parse_args(args(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn parses_check_and_probe() {
+        assert_eq!(
+            parse_args(args(&["check", "--profile", "p"])).unwrap(),
+            Command::Check {
+                profile: "p".into()
+            }
+        );
+        assert_eq!(
+            parse_args(args(&["probe", "--profile", "p", "--probes", "q"])).unwrap(),
+            Command::Probe {
+                profile: "p".into(),
+                probes: "q".into(),
+                connect_timeout: Duration::from_millis(1000)
+            }
+        );
+        assert_eq!(
+            parse_args(args(&[
+                "probe",
+                "--probes=q",
+                "--connect-timeout-ms=250",
+                "--profile=p"
+            ]))
+            .unwrap(),
+            Command::Probe {
+                profile: "p".into(),
+                probes: "q".into(),
+                connect_timeout: Duration::from_millis(250)
+            }
+        );
+        for bad in [
+            &["check"][..],
+            &["check", "--profile", "p", "--", "true"],
+            &["check", "--profile", "p", "extra"],
+            &["probe", "--profile", "p"],
+            &[
+                "probe",
+                "--profile",
+                "p",
+                "--probes",
+                "q",
+                "--connect-timeout-ms",
+                "0",
+            ],
+            &[
+                "probe",
+                "--profile",
+                "p",
+                "--probes",
+                "q",
+                "--connect-timeout-ms",
+                "abc",
+            ],
+            &["probe", "--profile", "p", "--probes", "q", "--probes", "r"],
+            &["frobnicate"],
+            &[],
+        ] {
+            assert!(parse_args(args(bad)).is_err(), "{bad:?}");
+        }
+        assert_eq!(parse_args(args(&["--help"])).unwrap(), Command::Help);
+        assert_eq!(parse_args(args(&["check", "-h"])).unwrap(), Command::Help);
+        assert_eq!(parse_args(args(&["--version"])).unwrap(), Command::Version);
+    }
+
+    #[test]
+    fn status_document_shape() {
+        let profile = Profile::parse(CONTRACT_PROFILE.as_bytes()).unwrap();
+        let plan = resolve(&profile, &HostCaps::none());
+        assert_eq!(
+            status_document(&plan),
+            r#"{"active":false,"missing":["rlimits","no_new_privs","landlock","landlock_net","seccomp","dedicated_user"]}"#
+        );
+        let plan = Plan {
+            no_new_privs: true,
+            ..Plan::default()
+        };
+        assert_eq!(status_document(&plan), r#"{"active":true,"missing":[]}"#);
+    }
+
+    #[test]
+    fn probe_document_shapes() {
+        let ok = probe::ProbeResult {
+            id: "a".into(),
+            kind: "read".into(),
+            expect: Expect::Denied,
+            actual: Actual::Denied,
+            errno: Some("EACCES".into()),
+            ok: true,
+        };
+        let bad = probe::ProbeResult {
+            actual: Actual::Allowed,
+            errno: None,
+            ok: false,
+            ..ok.clone()
+        };
+        assert_eq!(
+            probe_document(true, &[], Some(std::slice::from_ref(&ok))),
+            r#"{"active":true,"results":[{"id":"a","kind":"read","expect":"denied","actual":"denied","errno":"EACCES","ok":true}],"passed":true}"#
+        );
+        assert_eq!(
+            probe_document(true, &[], Some(&[ok.clone(), bad])),
+            r#"{"active":true,"results":[{"id":"a","kind":"read","expect":"denied","actual":"denied","errno":"EACCES","ok":true},{"id":"a","kind":"read","expect":"denied","actual":"allowed","ok":false}],"passed":false}"#
+        );
+        // Refused: the probes did not run, which is never a pass.
+        assert_eq!(
+            probe_document(
+                false,
+                &["landlock".to_string(), "seccomp".to_string()],
+                None
+            ),
+            r#"{"active":false,"missing":["landlock","seccomp"],"results":[],"passed":false}"#
+        );
+        // Partially enforced (only optional mechanisms unavailable): probes ran, the gap is visible.
+        assert_eq!(
+            probe_document(
+                false,
+                &["dedicated_user".to_string()],
+                Some(std::slice::from_ref(&ok))
+            ),
+            r#"{"active":false,"missing":["dedicated_user"],"results":[{"id":"a","kind":"read","expect":"denied","actual":"denied","errno":"EACCES","ok":true}],"passed":true}"#
+        );
+        // An empty probe list under an active profile passes vacuously.
+        assert_eq!(
+            probe_document(true, &[], Some(&[])),
+            r#"{"active":true,"results":[],"passed":true}"#
+        );
+    }
+
+    #[test]
+    fn command_resolution() {
+        let dir = std::env::temp_dir().join(format!("stit-cli-{}", std::process::id()));
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let tool = bin.join("tool");
+        std::fs::write(&tool, "#!/bin/sh\n").unwrap();
+        let plain = bin.join("plain");
+        std::fs::write(&plain, "data").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let path = format!("relative/dir:/nonexistent:{}", bin.display());
+        assert_eq!(
+            resolve_command(&OsString::from("tool"), Some(&path)),
+            Some(tool.clone())
+        );
+        assert_eq!(
+            resolve_command(&OsString::from("absent"), Some(&path)),
+            None
+        );
+        #[cfg(unix)]
+        assert_eq!(resolve_command(&OsString::from("plain"), Some(&path)), None);
+        // With a slash the name is used as given, PATH is not consulted.
+        assert_eq!(
+            resolve_command(&tool.clone().into_os_string(), Some("/nonexistent")),
+            Some(tool)
+        );
+        assert_eq!(
+            resolve_command(&bin.join("absent").into_os_string(), Some(&path)),
+            None
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

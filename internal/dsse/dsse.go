@@ -113,7 +113,9 @@ func (e *Envelope) Verify(wantType string, root TrustRoot) ([]byte, error) {
 		if err != nil || !ed25519.Verify(key, msg, sig) {
 			return nil, fmt.Errorf("%w: %s", ErrSignature, s.KeyID)
 		}
-		valid[s.KeyID] = struct{}{}
+		// Signers are counted by key, not by name: one key registered under
+		// two ids is still one signer.
+		valid[string(key)] = struct{}{}
 	}
 	if len(valid) < root.Threshold {
 		return nil, fmt.Errorf("%w: %d of %d", ErrThreshold, len(valid), root.Threshold)

@@ -1,0 +1,19 @@
+[package]
+name = "stit-core"
+description = "STIT wire contracts: strict JSON, canonical JSON, JWS, grants, bundles, leases, revocations, events"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = "0.23.1"
+ed25519-dalek = "3.0.0"
+getrandom = "0.4.4"
+hex = "0.4.3"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11.3"

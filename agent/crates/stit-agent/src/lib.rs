@@ -1,0 +1,16 @@
+//! STIT host agent library.
+//!
+//! * [`inventory`] — read-only discovery of what a host exposes (contracts §9).
+//! * [`evidence`] — runs `stit-sandbox probe` and wraps its verdict into the
+//!   evidence record reported through sync (contracts §7.2).
+//! * [`run`] — the long-running control sync loop (`stit-agent run`).
+//!
+//! The agent never opens a connection to another host for discovery: every
+//! fact comes from `/proc`, `/sys` and a handful of local system calls.
+#![deny(unsafe_code)]
+
+pub mod evidence;
+pub mod inventory;
+pub mod run;
+
+mod sys;

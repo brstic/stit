@@ -250,11 +250,12 @@ type ReplayStore interface {
 // are not checked, which lets a connector check service+operation while a
 // broker additionally pins resource and parameters.
 type Expect struct {
-	Tenant     string
-	Service    string
-	Operation  string
-	Resource   string
-	ParamsHash string
+	Tenant      string
+	Environment string
+	Service     string
+	Operation   string
+	Resource    string
+	ParamsHash  string
 }
 
 // Verifier validates grants for one audience.
@@ -322,6 +323,7 @@ func (v *Verifier) Inspect(grantCompact string, exp Expect) (*Claims, error) {
 		return nil, deny(ReasonMalformed, "required claim missing")
 	}
 	if (exp.Tenant != "" && exp.Tenant != c.Tenant) ||
+		(exp.Environment != "" && exp.Environment != c.Environment) ||
 		(exp.Service != "" && exp.Service != c.Service) ||
 		(exp.Operation != "" && exp.Operation != c.Operation) ||
 		(exp.Resource != "" && exp.Resource != c.Resource) ||

@@ -1,0 +1,9 @@
+# `ring` (the rustls crypto provider) compiles a little C and assembly in its
+# build script. On a Linux host this is the system `cc`. When *checking* the
+# Linux target from another OS without a GNU cross toolchain, the wrapper below
+# falls back to clang in freestanding mode so that
+#     cargo check --workspace --all-targets --target x86_64-unknown-linux-gnu
+# works out of the box. An explicitly exported CC_x86_64_unknown_linux_gnu
+# (cross, cargo-zigbuild, ...) always wins over this default.
+[env]
+CC_x86_64_unknown_linux_gnu = { value = "scripts/cc-x86_64-linux.sh", relative = true }

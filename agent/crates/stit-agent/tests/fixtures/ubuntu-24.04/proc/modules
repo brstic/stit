@@ -1,0 +1,5 @@
+nft_chain_nat 12288 3 - Live 0x0000000000000000
+nft_compat 20480 12 - Live 0x0000000000000000
+nf_tables 372736 245 nft_chain_nat,nft_compat, Live 0x0000000000000000
+x_tables 65536 6 nft_compat,xt_conntrack,xt_addrtype, Live 0x0000000000000000
+overlay 212992 4 - Live 0x0000000000000000

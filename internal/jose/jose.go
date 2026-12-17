@@ -6,6 +6,7 @@
 package jose
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -13,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"filippo.io/edwards25519"
 
 	"github.com/brstic/stit/internal/strictjson"
 )
@@ -37,7 +40,15 @@ var b64 = base64.RawURLEncoding.Strict()
 func B64(b []byte) string { return b64.EncodeToString(b) }
 
 // UnB64 decodes strict unpadded base64url.
-func UnB64(s string) ([]byte, error) { return b64.DecodeString(s) }
+//
+// The standard decoder skips carriage returns and line feeds, which would let
+// one value have many spellings; they are refused here.
+func UnB64(s string) ([]byte, error) {
+	if strings.ContainsAny(s, "\r\n") {
+		return nil, base64.CorruptInputError(0)
+	}
+	return b64.DecodeString(s)
+}
 
 // JWK is an Ed25519 public key in JWK form (RFC 8037).
 type JWK struct {
@@ -57,10 +68,22 @@ func (j JWK) Key() (ed25519.PublicKey, error) {
 		return nil, ErrKey
 	}
 	raw, err := UnB64(j.X)
-	if err != nil || len(raw) != ed25519.PublicKeySize {
+	if err != nil || len(raw) != ed25519.PublicKeySize || !SoundKey(raw) {
 		return nil, ErrKey
 	}
 	return ed25519.PublicKey(raw), nil
+}
+
+// SoundKey reports whether pub is a canonically encoded point that is not of
+// small order. A small-order key makes one signature valid for many
+// messages, so a key supplied by the other side is only accepted when it
+// passes this check.
+func SoundKey(pub []byte) bool {
+	p, err := new(edwards25519.Point).SetBytes(pub)
+	if err != nil || !bytes.Equal(p.Bytes(), pub) {
+		return false
+	}
+	return new(edwards25519.Point).MultByCofactor(p).Equal(edwards25519.NewIdentityPoint()) != 1
 }
 
 // Thumbprint is the RFC 7638 SHA-256 thumbprint, base64url encoded.
