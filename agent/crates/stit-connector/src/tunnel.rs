@@ -129,8 +129,9 @@ async fn serve(
     }
     // Roles invert here: this side is the HTTP/2 server.
     let mut builder = h2::server::Builder::new();
+    let streams = ctx.tuning.max_streams_per_relay.max(1);
     builder
-        .max_concurrent_streams(ctx.tuning.max_streams_per_relay.max(1))
+        .max_concurrent_streams(streams)
         .max_header_list_size(MAX_HEADER_LIST)
         // h2 counts, over the whole life of a connection, the streams this
         // side had to reset because of something the peer did, and tears the
@@ -139,9 +140,19 @@ async fn serve(
         // that proved its identity with a certificate, and on a long-lived
         // relay connection flows ending abruptly (clients going away, mass
         // revocation) add up to that number in ordinary operation; reaching
-        // it cut every flow on the relay. The per-moment guard (streams reset
-        // before they were accepted) stays at its default.
-        .max_local_error_reset_streams(None);
+        // it cut every flow on the relay.
+        .max_local_error_reset_streams(None)
+        // The other two guards are sized by the number of flows this
+        // connection may carry instead of h2's defaults, which assume one
+        // client with a handful of requests: 20 streams reset by the peer
+        // before they were accepted (a relay cancels a flow whose client
+        // went away during setup), and about 25 KB of framing overhead for
+        // small DATA frames not yet read (with thousands of interactive
+        // flows - SSH keystrokes, short echoes - that is used up at once).
+        // Either one closed the connection with ENHANCE_YOUR_CALM and cut
+        // every flow on the relay under the reference load.
+        .max_pending_accept_reset_streams(streams as usize)
+        .data_frame_budget((streams as usize).saturating_mul(1024).max(1 << 20));
     let mut conn = within(
         limit,
         "http2 handshake",
