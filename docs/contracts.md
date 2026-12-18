@@ -978,9 +978,10 @@ stops the operation there as a crash would (`500 interrupted`). Points:
 ## 12. Egress proxy
 
 An HTTP forward proxy for the connections a workload opens itself. The
-starting state is refusal. At the time of writing `internal/egress` is a
-library with its own tests; no binary in `cmd/` serves it, so this section
-describes the handler, not a deployed listener.
+starting state is refusal. It is served by `stit-egress`
+([`cmd/stit-egress`](../cmd/stit-egress), configuration in
+[`deploy/config/egress.yaml`](../deploy/config/egress.yaml)): either shared,
+over mutual TLS, or as a sidecar of one workload on loopback.
 
 **Identification.** The workload is named by something it cannot choose: the
 verified client certificate of the connection to the proxy (role `workload`),

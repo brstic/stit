@@ -1,550 +1,560 @@
-# Status implementacije prema specifikaciji
+# Implementation status against the specification
 
-Ovaj dokument poredi kod u repozitorijumu sa tehničkom specifikacijom
-(revizija 1.0), poglavlje po poglavlje. Izvor istine je kod. Svaka tvrdnja
-navodi paket, crate ili test koji je potvrđuje.
+This document compares the code in the repository with the technical
+specification (revision 1.0), chapter by chapter. The source of truth is the
+code. Every claim names the package, crate or test that confirms it.
 
-Statusi:
+Statuses:
 
-- `implementirano` — postoji u kodu i pokriveno je testom ili se koristi u
-  prihvatnim scenarijima.
-- `delimično` — postoji deo; kolona „dokaz ili razlog“ kaže šta tačno
-  nedostaje.
-- `nije implementirano` — u repozitorijumu nema koda za tu stavku.
+- `implemented` — exists in the code and is covered by a test or used in the
+  acceptance scenarios.
+- `partial` — part of it exists; the "evidence or reason" column says exactly
+  what is missing.
+- `not implemented` — the repository has no code for this item.
 
-Povezani dokumenti: [arhitektura](arhitektura.md),
-[model pretnji](model-pretnji.md), [matrica otkaza](otkazi.md),
-[ugovori](contracts.md), [OpenAPI opis](../api/openapi.yaml),
-[zapisi o odlukama](adr/).
+Related documents: [architecture](architecture.md),
+[threat model](threat-model.md), [failure matrix](failure-matrix.md),
+[contracts](contracts.md), [OpenAPI description](../api/openapi.yaml),
+[decision records](adr/).
 
-## Sažetak
+## Summary
 
-Privatni pristup radi od kraja do kraja: prijava, dozvola vezana za ključ
-klijenta, relej u više zona, konektor koji sam proverava dozvolu i otvara vezu
-samo do odredišta iz potpisanog paketa politika
-(`TestPrivatePathEndToEnd` u [internal/lab/lab_test.go](../internal/lab/lab_test.go),
-sa pravim binarnim fajlom `stit-connector`). Za svaki scenario T01–T16 iz §12
-postoji test (tabela u odeljku §12). Kontrolna ravan vodi ceo životni ciklus
-politike: validacija, simulacija, odobrenje druge osobe, paket sa dva
-potpisa, postepena objava, zaustavljanje i povratak. Posrednik operacija
-izvršava imenovane operacije sa idempotentnošću po nameri. Javni gateway
-odbija nejednoznačne HTTP zahteve pre aplikacije. Pokretač sandbox-a primenjuje
-Landlock, seccomp i rlimit-e na Linux-u i odbija start ako obavezni mehanizam
-nedostaje.
+Private access works end to end: login, a grant bound to the client's key, a
+relay in several zones, and a connector that checks the grant itself and opens
+a connection only to the destination from the signed policy bundle
+(`TestPrivatePathEndToEnd` in [internal/lab/lab_test.go](../internal/lab/lab_test.go),
+with the real `stit-connector` binary). For every scenario T01–T16 from §12
+there is a test (table in section §12). The control plane runs the whole policy
+lifecycle: validation, simulation, approval by a second person, a bundle with
+two signatures, staged release, halt and rollback. The operation broker
+executes named operations with idempotency per intent. The public gateway
+refuses ambiguous HTTP requests before the application. The sandbox launcher
+applies Landlock, seccomp and rlimits on Linux and refuses to start if a
+required mechanism is missing.
 
-Delovi koji postoje samo kao biblioteka sa testovima, bez binarnog fajla koji
-ih pokreće: sonda direktnih puteva ([internal/pathprobe](../internal/pathprobe/), koristi je samo
-test T02) i generatori systemd jedinice, nftables pravila i Kubernetes
-NetworkPolicy ([internal/sandbox](../internal/sandbox/)). Slanje obaveštenja o
-opozivu kroz relej (`Relay.Broadcast`) nema pozivaoca; opoziv do konektora
-stiže samo kroz sync. Detektor anomalija dobija samo metriku `refused`.
-Izlazni proxy se pokreće kao [`stit-egress`](../cmd/stit-egress/).
+Parts that exist only as a library with tests, without a binary that runs
+them: the direct path probe ([internal/pathprobe](../internal/pathprobe/), used
+only by test T02) and the generators for the systemd unit, nftables rules and
+Kubernetes NetworkPolicy ([internal/sandbox](../internal/sandbox/)). Sending
+revocation notices through the relay (`Relay.Broadcast`) has no caller;
+revocation reaches the connector only through sync. The anomaly detector
+receives only the `refused` metric. The egress proxy runs as
+[`stit-egress`](../cmd/stit-egress/).
 
-### Nije implementirano
+### Not implemented
 
 - Terraform provider.
-- Envoy, ext_authz i xDS adapter. Gateway je sopstveni Go proces.
-- OPA/Rego. Odluke donosi sopstveni deterministički mehanizam.
-- SPIRE integracija. Identiteti su SPIFFE URI u sertifikatima organizacijskog CA.
-- Nezavisni mrežni sloj zasnovan na eBPF-u ili nftables-u. Agent samo
-  otkriva da li kernel te mogućnosti ima; nftables pravila se generišu kao
-  tekst i niko ih ne primenjuje.
-- WebAuthn/passkey ceremonija u samom STIT-u. Jaka prijava se čita iz `amr`
-  tvrdnje koju šalje IdP.
-- Hardverski ključevi za oporavak.
-- HSM ili KMS. Privatni ključevi su fajlovi sa režimom 0600.
-- OpenTelemetry tragovi. Prometheus metrike postoje (`/metrics` na health listeneru svakog servisa).
-- Namenski SIEM konektor. Postoji samo potpisani webhook iz outbox-a.
-- Profil „jednokratni“ (mikroVM, Firecracker), gVisor, rootless kontejneri.
-  Pokretač za zahtev `microvm` uvek prijavi da mehanizam nedostaje.
-- eBPF praćenje procesa i mrežnih veza.
-- Protokolski proxy za baze (kontrola grupa upita i obima rezultata na nivou
-  SQL protokola).
-- UDP, multicast i industrijski protokoli.
-- Tanke klijentske biblioteke za PHP, TypeScript, Python, Java i .NET.
-- Pravo na slanje mejla po imenovanom šablonu.
-- Kubernetes admission provera i integracija sa CNI-jem.
-- Uvoz potpisanih paketa bez mrežne veze (offline).
-- Operacija izvoza podataka sa ograničenim rokom pristupa.
-- Višeregionalna replikacija PostgreSQL-a i regionalni oporavak sa merenim
+- Envoy, ext_authz and xDS adapter. The gateway is its own Go process.
+- OPA/Rego. Decisions are made by a native deterministic engine.
+- SPIRE integration. Identities are SPIFFE URIs in certificates from the
+  organisation CA.
+- An independent network layer based on eBPF or nftables. The agent only
+  detects whether the kernel has these capabilities; nftables rules are
+  generated as text and nobody applies them.
+- A WebAuthn/passkey ceremony in STIT itself. Strong login is read from the
+  `amr` claim sent by the IdP.
+- Hardware keys for recovery.
+- HSM or KMS. Private keys are files with mode 0600.
+- OpenTelemetry traces. Prometheus metrics exist (`/metrics` on every service's health listener).
+- A dedicated SIEM connector. There is only a signed webhook from the outbox.
+- The "ephemeral" profile (microVM, Firecracker), gVisor, rootless containers.
+  For a `microvm` requirement the launcher always reports that the mechanism is
+  missing.
+- eBPF monitoring of processes and network connections.
+- A protocol proxy for databases (control of query groups and result volume at
+  the SQL protocol level).
+- UDP, multicast and industrial protocols.
+- Thin client libraries for PHP, TypeScript, Python, Java and .NET.
+- The right to send email by a named template.
+- Kubernetes admission checks and CNI integration.
+- Import of signed bundles without a network connection (offline).
+- A data export operation with time-limited access.
+- Multi-region PostgreSQL replication and regional recovery with measured
   RTO/RPO.
-- Desktop ili mobilna klijentska aplikacija. Postoje CLI i Go biblioteka.
-- Referentni test opterećenja iz §10.2.
-- SBOM, potpis izdanja i provera porekla artefakta.
-- `security.txt` i proces prijave ranjivosti.
-- Kanal za nadogradnju agenta sa zaštitom od povratka na ranjivu verziju.
-- Podešavanja rokova čuvanja (30/180 dana) i brisanje po isteku.
-- Automatsko zaustavljanje objave po porastu grešaka ili p99.
+- A desktop or mobile client application. There are a CLI and a Go library.
+- SBOM, release signing and artifact provenance verification.
+- `security.txt` and a vulnerability reporting process.
+- An agent update channel with protection against rollback to a vulnerable
+  version.
+- Retention period settings (30/180 days) and deletion on expiry.
+- Automatic release halt on a rise in errors or p99.
 
-## §1 Odluka o proizvodu
+## §1 Product decision
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Odgovor „šta napadač još može“ po servisu i scenariju | implementirano | [internal/exposure](../internal/exposure/exposure.go) (`Compute`, scenariji `process-takeover` i `stolen-account`); `TestTargetTakeover`, `TestStolenAccount` |
-| Nepoznati putevi ostaju vidljivi | implementirano | `unknowns` u [internal/exposure](../internal/exposure/exposure.go); `TestFindingsAndUnverifiedSites` |
-| Linux x86-64 kao početna platforma agenata | implementirano | [agent/](../agent/README.md); sprovođenje sandbox-a je pod `cfg(target_os = "linux")`, drugde pokretač prijavi sve mehanizme kao nedostajuće |
-| Pristup sa macOS, Windows i Linux klijenata | delimično | CLI ([internal/cli](../internal/cli/)) je prenosiv Go kod; nema testa ni izdanja za Windows |
-| Uređaji bez agenta preko izdvojenog konektora | implementirano | Konektor otvara TCP do odredišta iz paketa, odredište ne mora imati agenta ([stit-connector](../agent/crates/stit-connector/)) |
-| Nivo 0 · Evidentiran | implementirano | `CoverageOf` u [internal/exposure](../internal/exposure/exposure.go); `TestCoverageLevels` |
-| Nivo 1 · Privatni pristup | implementirano | Tri odvojena dokaza `path-closed:ipv4`, `path-closed:ipv6`, `path-closed:segment`, pravilo pristupa i ograničeno trajanje; `TestCoverageLevels`, `TestT02DirectPathsAreClosedOrUnverified` |
-| Nivo 2 · Ograničeno izvršavanje | implementirano | Dokaz `sandbox-isolation` vezan za image i hash politike, plus postojanje `EgressPolicy`; `TestCoverageLevels` |
-| Nivo 3 · Posredovane operacije | implementirano | Zahteva imenovane operacije i nijedno direktno držanje (`holds` sa `via: direct`); `TestCoverageLevels` |
-| Nivo 4 · Potvrđena otpornost | delimično | Nivo se računa iz dokaza `recovery-test` i `independent-review`. Te dokaze unose ljudi preko `POST /v1/evidence`; STIT ih ne proizvodi |
-| Promena image-a, pravila ili mreže poništava dokaz | implementirano | `fresh` i `NetworkFingerprint` u [internal/exposure](../internal/exposure/exposure.go); `TestCoverageLevels` |
-| Izvršavanje agenta samo po sebi ne podiže nivo | implementirano | Komentar i logika `CoverageOf`; `absorbInventory` u [internal/control/instances.go](../internal/control/instances.go) |
+| An answer to "what can the attacker still do" per service and scenario | implemented | [internal/exposure](../internal/exposure/exposure.go) (`Compute`, scenarios `process-takeover` and `stolen-account`); `TestTargetTakeover`, `TestStolenAccount` |
+| Unknown paths stay visible | implemented | `unknowns` in [internal/exposure](../internal/exposure/exposure.go); `TestFindingsAndUnverifiedSites` |
+| Linux x86-64 as the initial agent platform | implemented | [agent/](../agent/README.md); sandbox enforcement is under `cfg(target_os = "linux")`, elsewhere the launcher reports all mechanisms as missing |
+| Access from macOS, Windows and Linux clients | partial | The CLI ([internal/cli](../internal/cli/)) is portable Go code; there is no test or release for Windows |
+| Devices without an agent via a separate connector | implemented | The connector opens TCP to the destination from the bundle; the destination does not need an agent ([stit-connector](../agent/crates/stit-connector/)) |
+| Level 0 · Inventoried | implemented | `CoverageOf` in [internal/exposure](../internal/exposure/exposure.go); `TestCoverageLevels` |
+| Level 1 · Private access | implemented | Three separate pieces of evidence `path-closed:ipv4`, `path-closed:ipv6`, `path-closed:segment`, an access rule and a limited duration; `TestCoverageLevels`, `TestT02DirectPathsAreClosedOrUnverified` |
+| Level 2 · Constrained execution | implemented | `sandbox-isolation` evidence bound to the image and the policy hash, plus the presence of an `EgressPolicy`; `TestCoverageLevels` |
+| Level 3 · Brokered operations | implemented | Requires named operations and no direct holding (`holds` with `via: direct`); `TestCoverageLevels` |
+| Level 4 · Confirmed resilience | partial | The level is computed from `recovery-test` and `independent-review` evidence. People enter this evidence via `POST /v1/evidence`; STIT does not produce it |
+| A change of image, rules or network invalidates evidence | implemented | `fresh` and `NetworkFingerprint` in [internal/exposure](../internal/exposure/exposure.go); `TestCoverageLevels` |
+| Running the agent does not by itself raise the level | implemented | Comment and logic of `CoverageOf`; `absorbInventory` in [internal/control/instances.go](../internal/control/instances.go) |
 
-## §2 Model pretnji i granice poverenja
+## §2 Threat model and trust boundaries
 
-Kontrole po akteru i testovi koji ih dokazuju opisani su u
-[model-pretnji.md](model-pretnji.md). Ovde je samo status obećanih kontrola.
+Controls per actor and the tests that prove them are described in
+[threat-model.md](threat-model.md). Only the status of the promised controls is
+given here.
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Budžeti po organizaciji, resursu i operaciji | implementirano | [internal/budget](../internal/budget/), [internal/decision](../internal/decision/); `TestT08SharedCeilingsHoldForAThousandClients` |
-| Rezervisan kapacitet za opoziv i oporavak | delimično | Relej ima plafone tokova (`MaxFlows`, `MaxFlowsPerConnector`) i odvojen kontrolni kanal. Posebno rezervisan kapacitet za opoziv nije izdvojen u kodu |
-| Potvrda uređaja, kratka sesija, nezavisna potvrda rizične radnje | implementirano | Registrovan ključ uređaja i dokaz posedovanja ([internal/control/sessions.go](../internal/control/sessions.go)), `maxSessionSeconds`, odobrenje operacije ([internal/approval](../internal/approval/)); `TestT07ApprovalIsBoundToWhatWasApproved` |
-| Izolacija OS-a, mrežna pravila, spoljni posrednik | delimično | Izolacija procesa i posrednik postoje. Mrežna pravila izvan procesa (nftables, NetworkPolicy) se samo generišu |
-| Odvajanje organizacija i nepromenljive zabrane | implementirano | RLS u [internal/store/migrations](../internal/store/migrations/0001_init.sql), `MandatoryDeny` u [internal/policy](../internal/policy/types.go); `TestRowLevelSecurity`, `TestOrganisationsAreIsolated`, `TestMandatoryDenyMatching` |
-| Dvostruka kontrola | implementirano | `approvals_no_self_approval` okidač, kosigner proverava potpisana odobrenja; `TestPolicyLifecycle`, `TestCosignRefusals` |
-| Provera na konektoru nezavisna od releja | implementirano | [stit-connector/src/handler.rs](../agent/crates/stit-connector/src/handler.rs); `grant_and_proof_denials_carry_the_exact_reason` |
-| Odvojeni potpisnici | implementirano | [internal/signer](../internal/signer/), prag 2 u korenu poverenja; `TestCosignAcceptsWhatWasApproved` |
-| Provera porekla izdanja | nije implementirano | U repozitorijumu nema potpisivanja izdanja ni provere porekla |
-| Poseban identitet po poverljivoj komponenti | implementirano | Uloge u [internal/identity/spiffe.go](../internal/identity/spiffe.go), odvojeni ključevi po nameni u [internal/keys](../internal/keys/keys.go) |
-| Plan rotacije ključeva | delimično | Identifikator ključa nosi otisak, pa se rotirani ključevi ne mešaju. Automatska rotacija ne postoji; sertifikate obnavlja spoljni posao |
+| Budgets per organisation, resource and operation | implemented | [internal/budget](../internal/budget/), [internal/decision](../internal/decision/); `TestT08SharedCeilingsHoldForAThousandClients` |
+| Reserved capacity for revocation and recovery | partial | The relay has flow ceilings (`MaxFlows`, `MaxFlowsPerConnector`) and a separate control channel. Specifically reserved capacity for revocation is not set aside in the code |
+| Device confirmation, short session, independent confirmation of a risky action | implemented | Registered device key and proof of possession ([internal/control/sessions.go](../internal/control/sessions.go)), `maxSessionSeconds`, operation approval ([internal/approval](../internal/approval/)); `TestT07ApprovalIsBoundToWhatWasApproved` |
+| OS isolation, network rules, external broker | partial | Process isolation and the broker exist. Network rules outside the process (nftables, NetworkPolicy) are only generated |
+| Organisation separation and immutable prohibitions | implemented | RLS in [internal/store/migrations](../internal/store/migrations/0001_init.sql), `MandatoryDeny` in [internal/policy](../internal/policy/types.go); `TestRowLevelSecurity`, `TestOrganisationsAreIsolated`, `TestMandatoryDenyMatching` |
+| Two-person control | implemented | `approvals_no_self_approval` trigger, the cosigner checks signed approvals; `TestPolicyLifecycle`, `TestCosignRefusals` |
+| Check at the connector independent of the relay | implemented | [stit-connector/src/handler.rs](../agent/crates/stit-connector/src/handler.rs); `grant_and_proof_denials_carry_the_exact_reason` |
+| Separate signers | implemented | [internal/signer](../internal/signer/), threshold 2 in the trust root; `TestCosignAcceptsWhatWasApproved` |
+| Release provenance verification | not implemented | The repository has no release signing and no provenance verification |
+| A separate identity per trusted component | implemented | Roles in [internal/identity/spiffe.go](../internal/identity/spiffe.go), separate keys per purpose in [internal/keys](../internal/keys/keys.go) |
+| Key rotation plan | partial | The key identifier carries a fingerprint, so rotated keys are not mixed up. Automatic rotation does not exist; certificates are renewed by an external job |
 
-## §3 Referentna arhitektura
+## §3 Reference architecture
 
-### §3.1 Komponente
+### §3.1 Components
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Javni gateway: Envoy, ext_authz, xDS | delimično | Gateway postoji kao sopstveni Go proces ([internal/gateway](../internal/gateway/), `cmd/stit-gateway`). Envoy, ext_authz i xDS nisu implementirani. Javna strana prima samo HTTP/1.1 |
-| Privatni pristup: HTTP/2 CONNECT preko TLS 1.3 sa mTLS | delimično | Konektor → relej je TLS 1.3, mTLS i HTTP/2 CONNECT ([internal/relay](../internal/relay/relay.go)). Klijent → relej je TLS 1.3 i HTTP/1.1 `CONNECT`, bez klijentskog sertifikata; klijenta dokazuju dozvola i dokaz posedovanja ([internal/tunnel](../internal/tunnel/tunnel.go)) |
-| Agent i konektor u Rust-u, neprivilegovan proces | implementirano | [agent/crates](../agent/crates/); agent ima `#![forbid(unsafe_code)]` i otvara samo vezu ka kontrolnoj ravni |
-| Izdvojeni minimalni privilegovani helper | delimično | `stit-sandbox` je zaseban binarni fajl koji menja uid/gid kada se pokrene kao root. Helper koji proverava identitet lokalnog pozivaoca ne postoji |
-| Kontrolni API u Go-u | implementirano | [internal/control](../internal/control/server.go) |
-| OpenAPI | implementirano | [api/openapi.yaml](../api/openapi.yaml), pisan iz tabele ruta; kod ga ne generiše niti proverava |
-| OIDC preko postojećeg IdP-a | implementirano | [internal/authn](../internal/authn/authn.go) (`go-oidc`, otkrivanje, pinovan izdavalac i publika); `TestOIDCVerification`. Testirano samo protiv laboratorijskog IdP-a ([internal/devidp](../internal/devidp/devidp.go)) |
-| API proces bez stanja | delimično | Trajno stanje je u PostgreSQL-u. Profili anomalija, keš kompajliranih politika i buđenje dugih upita žive u memoriji jedne replike ([internal/control/anomalies.go](../internal/control/anomalies.go), `hub` u `server.go`) |
-| Lokalni OPA sa potpisanim paketima | delimično | Potpisani paketi i lokalna evaluacija postoje. OPA nije korišćen; mehanizam je [internal/decision](../internal/decision/engine.go). Vidi [ADR 0001](adr/0001-native-decision-engine.md) |
-| SPIFFE/SPIRE ili organizacijski CA | delimično | Organizacijski CA i SPIFFE URI SAN ([internal/identity](../internal/identity/)); `TestMutualTLS`. SPIRE se pominje samo u komentaru |
-| PostgreSQL za konfiguraciju | implementirano | [internal/store/postgres.go](../internal/store/postgres.go); `TestRowLevelSecurity`, `TestAppendOnly` |
-| Transakcioni outbox | implementirano | Tabela `outbox`, `Enqueue` u istoj transakciji; `TestOutbox`. Isporuka u [internal/run](../internal/run/) |
-| Odvojeno skladište audita sa zaključanim čuvanjem | delimično | Lanac hash-eva je u istoj bazi. Potpisane kontrolne tačke idu u `audit.Anchor`; jedina trajna implementacija je `FileAnchor` (fajl, jedna linija po tački). Zaključano čuvanje zavisi od skladišta ispod |
-| Konzola u TypeScript-u i Vue-u | implementirano | [ui/src](../ui/src/) |
-| CLI | implementirano | [internal/cli](../internal/cli/cli.go), `cmd/stit` |
-| Terraform provider | nije implementirano | Pretraga po `terraform` ne daje pogodak |
-| OpenTelemetry, Prometheus | delimično | Svaki servis na health listeneru daje `/metrics` u Prometheus formatu (`stit_up`, `stit_ready`, `stit_events_total{event=…}` po kodu razloga, runtime, verzija); [internal/run](../internal/run/run.go), `TestHealth`, smoke test. OpenTelemetry tragovi ne postoje |
-| SIEM izvoz | delimično | Outbox isporučuje poruke na potpisani webhook (`Stit-Signature`, HMAC-SHA256). Teme koje se šalju: `breakglass`, `license.issued`, `license.revocation_opened`, `order.refunded`. Revizioni trag se ne izvozi u celini |
+| Public gateway: Envoy, ext_authz, xDS | partial | The gateway exists as its own Go process ([internal/gateway](../internal/gateway/), `cmd/stit-gateway`). Envoy, ext_authz and xDS are not implemented. The public side accepts only HTTP/1.1 |
+| Private access: HTTP/2 CONNECT over TLS 1.3 with mTLS | partial | Connector → relay is TLS 1.3, mTLS and HTTP/2 CONNECT ([internal/relay](../internal/relay/relay.go)). Client → relay is TLS 1.3 and HTTP/1.1 `CONNECT`, without a client certificate; the client is proven by the grant and the proof of possession ([internal/tunnel](../internal/tunnel/tunnel.go)) |
+| Agent and connector in Rust, unprivileged process | implemented | [agent/crates](../agent/crates/); the agent has `#![forbid(unsafe_code)]` and opens only the connection to the control plane |
+| A separate minimal privileged helper | partial | `stit-sandbox` is a separate binary that changes uid/gid when started as root. A helper that verifies the identity of the local caller does not exist |
+| Control API in Go | implemented | [internal/control](../internal/control/server.go) |
+| OpenAPI | implemented | [api/openapi.yaml](../api/openapi.yaml), written from the route table; the code neither generates nor checks it |
+| OIDC via an existing IdP | implemented | [internal/authn](../internal/authn/authn.go) (`go-oidc`, discovery, pinned issuer and audience); `TestOIDCVerification`. Tested only against the lab IdP ([internal/devidp](../internal/devidp/devidp.go)) |
+| Stateless API process | partial | Persistent state is in PostgreSQL. Anomaly profiles, the cache of compiled policies and the wake-up of long polls live in the memory of a single replica ([internal/control/anomalies.go](../internal/control/anomalies.go), `hub` in `server.go`) |
+| Local OPA with signed bundles | partial | Signed bundles and local evaluation exist. OPA is not used; the engine is [internal/decision](../internal/decision/engine.go). See [ADR 0001](adr/0001-native-decision-engine.md) |
+| SPIFFE/SPIRE or an organisation CA | partial | Organisation CA and SPIFFE URI SAN ([internal/identity](../internal/identity/)); `TestMutualTLS`. SPIRE is mentioned only in a comment |
+| PostgreSQL for configuration | implemented | [internal/store/postgres.go](../internal/store/postgres.go); `TestRowLevelSecurity`, `TestAppendOnly` |
+| Transactional outbox | implemented | `outbox` table, `Enqueue` in the same transaction; `TestOutbox`. Delivery in [internal/run](../internal/run/) |
+| Separate audit store with locked retention | partial | The hash chain is in the same database. Signed checkpoints go to `audit.Anchor`; the only persistent implementation is `FileAnchor` (a file, one line per checkpoint). Locked retention depends on the underlying storage |
+| Console in TypeScript and Vue | implemented | [ui/src](../ui/src/) |
+| CLI | implemented | [internal/cli](../internal/cli/cli.go), `cmd/stit` |
+| Terraform provider | not implemented | A search for `terraform` gives no hit |
+| OpenTelemetry, Prometheus | partial | Every service exposes `/metrics` in Prometheus format on its health listener (`stit_up`, `stit_ready`, `stit_events_total{event=…}` per reason code, runtime, version); [internal/run](../internal/run/run.go), `TestHealth`, smoke test. OpenTelemetry traces do not exist |
+| SIEM export | partial | The outbox delivers messages to a signed webhook (`Stit-Signature`, HMAC-SHA256). Topics sent: `breakglass`, `license.issued`, `license.revocation_opened`, `order.refunded`. The audit trail is not exported in full |
 
-### §3.2 Topologije
+### §3.2 Topologies
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Jedan server | implementirano | [deploy/docker-compose.yml](../deploy/docker-compose.yml) i [deploy/systemd](../deploy/systemd/). Compose je evaluacioni; prema [deploy/README.md](../deploy/README.md) nije pokretan pod Docker-om |
-| Privatna mreža ili poslovnica, par konektora | delimično | Više konektora po lokaciji radi (`TestT15ZoneOutageAccess` pokreće dva). Firewall pravila uređaja nisu deo STIT-a |
-| Kubernetes | delimično | Manifesti i NetworkPolicy za komponente STIT-a u [deploy/k8s](../deploy/k8s/); nisu primenjeni na klaster. Identitet po workload-u, admission provera i CNI integracija ne postoje |
-| Veliki kupac: izdvojena instanca, odvojeni ključevi | delimično | Svaka instalacija ima svoje ključeve i CA. Regionalni parovi gateway-a nisu opisani ni testirani |
-| Uvoz potpisanih paketa bez internet veze | nije implementirano | Paket stiže samo kroz `/agent/v1/sync` |
-| OT i industrija | delimično | Agent radi samo čitanje ([stit-agent inventory](../agent/crates/stit-agent/src/inventory/mod.rs)). Industrijski adapteri ne postoje |
+| Single server | implemented | [deploy/docker-compose.yml](../deploy/docker-compose.yml) and [deploy/systemd](../deploy/systemd/). Compose is for evaluation; according to [deploy/README.md](../deploy/README.md) it has not been run under Docker |
+| Private network or branch office, a pair of connectors | partial | Several connectors per site work (`TestT15ZoneOutageAccess` starts two). Device firewall rules are not part of STIT |
+| Kubernetes | partial | Manifests and NetworkPolicy for the STIT components in [deploy/k8s](../deploy/k8s/); not applied to a cluster. Per-workload identity, admission checks and CNI integration do not exist |
+| Large customer: dedicated instance, separate keys | partial | Every installation has its own keys and CA. Regional gateway pairs are neither described nor tested |
+| Import of signed bundles without an internet connection | not implemented | A bundle arrives only through `/agent/v1/sync` |
+| OT and industry | partial | The agent is read-only ([stit-agent inventory](../agent/crates/stit-agent/src/inventory/mod.rs)). Industrial adapters do not exist |
 
-## §4 Tokovi koji određuju bezbednost
+## §4 Security-defining flows
 
-### §4.1 Privatni servis
+### §4.1 Private service
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| 1. Servis sa fiksnim identifikatorom, lokacijom i odredištem; klijent ne dostavlja adresu | implementirano | `Service` u [internal/policy/types.go](../internal/policy/types.go); `unknown_services_are_refused_and_the_destination_comes_from_the_bundle` |
-| 1. Drugi administrator potvrđuje kritičan cilj | implementirano | Svaka revizija traži odobrenje osobe koja nije autor; nema posebnog pravila samo za kritične servise. `TestPolicyLifecycle` |
-| 2. Konektor otvara izlazne mTLS veze prema više zona | implementirano | [stit-connector/src/tunnel.rs](../agent/crates/stit-connector/src/tunnel.rs); `the_relay_identity_is_enforced`, `TestT15ZoneOutageAccess` |
-| 2. Relej proverava organizaciju, lokaciju i servis | implementirano | [internal/relay/relay.go](../internal/relay/relay.go); `TestT01NoIdentityNoConnection` |
-| 3. OIDC Authorization Code sa PKCE | implementirano | CLI ([internal/cli/login.go](../internal/cli/login.go)) i konzola ([ui/src/auth](../ui/src/auth/)); `TestAuthorizationCodeWithPKCE` |
-| 3. Administratori potvrđuju pristup passkey-em | delimično | Privilegovane izmene traže `amr` iz skupa `hwk`, `fido`, `webauthn`, `swk`, `pop` i svežu prijavu (`privileged` u `server.go`). Samu ceremoniju radi IdP |
-| 3. AI agent sa workload identitetom i delegiranim pravom | implementirano | [internal/control/operations.go](../internal/control/operations.go), [delegated.go](../internal/control/delegated.go); `TestDelegation` |
-| 4. Provera korisnika, uređaja, servisa, namene, vremena, rizika, politike i budžeta | implementirano | `AccessPolicy` polja i `AuthorizeAccess`; `TestAccess`, `TestAccessWindowAndSessionBudget` |
-| 4. Kratkotrajna potpisana dozvola vezana za ključ klijenta | implementirano | [internal/grant](../internal/grant/); `TestIssueRequiresKeyBinding`, `TestVectors` |
-| 5. Konektor nezavisno proverava potpis, primaoca, rok, dokaz ključa i jednokratni identifikator | implementirano | [stit-core/src/grant.rs](../agent/crates/stit-core/src/grant.rs); zajednički vektori u [testdata/vectors](../testdata/vectors/) |
-| 6. Opoziv zatvara aktivne tokove | implementirano | `a_revocation_notice_closes_the_live_flow`, `TestSessionsAndRevocation`, `TestT09RevokingAParentEndsEveryDescendant` |
-| 6. Posle prekida se uspostavlja samo transport, bez ponavljanja bajtova | implementirano | Konektor ne ponavlja bajtove; klijentski pool ponavlja samo odbijanja pre uspostavljanja toka (`TestOnlyStatesOfAZoneAreRetried`) |
-| TCP: half-close, backpressure, limiti po toku, vremenski limiti | implementirano | `tunnel_relays_bytes_and_preserves_half_close`, `a_slow_destination_slows_the_client_instead_of_filling_memory`, `concurrent_flows_per_session_are_limited`, `unreachable_destinations_and_idle_flows` |
-| Pravično raspoređivanje tokova | delimično | Postoje plafoni po sesiji, po konektoru i po releju. Raspoređivač sa težinama ne postoji |
-| UDP, multicast, industrijski protokoli | nije implementirano | Konektor otvara samo TCP |
+| 1. A service with a fixed identifier, site and destination; the client does not supply the address | implemented | `Service` in [internal/policy/types.go](../internal/policy/types.go); `unknown_services_are_refused_and_the_destination_comes_from_the_bundle` |
+| 1. A second administrator confirms a critical target | implemented | Every revision requires approval by a person who is not the author; there is no separate rule only for critical services. `TestPolicyLifecycle` |
+| 2. The connector opens outbound mTLS connections to several zones | implemented | [stit-connector/src/tunnel.rs](../agent/crates/stit-connector/src/tunnel.rs); `the_relay_identity_is_enforced`, `TestT15ZoneOutageAccess` |
+| 2. The relay checks organisation, site and service | implemented | [internal/relay/relay.go](../internal/relay/relay.go); `TestT01NoIdentityNoConnection` |
+| 3. OIDC Authorization Code with PKCE | implemented | CLI ([internal/cli/login.go](../internal/cli/login.go)) and console ([ui/src/auth](../ui/src/auth/)); `TestAuthorizationCodeWithPKCE` |
+| 3. Administrators confirm access with a passkey | partial | Privileged changes require an `amr` from the set `hwk`, `fido`, `webauthn`, `swk`, `pop` and a fresh login (`privileged` in `server.go`). The ceremony itself is done by the IdP |
+| 3. An AI agent with a workload identity and a delegated right | implemented | [internal/control/operations.go](../internal/control/operations.go), [delegated.go](../internal/control/delegated.go); `TestDelegation` |
+| 4. Check of user, device, service, purpose, time, risk, policy and budget | implemented | `AccessPolicy` fields and `AuthorizeAccess`; `TestAccess`, `TestAccessWindowAndSessionBudget` |
+| 4. A short-lived signed grant bound to the client's key | implemented | [internal/grant](../internal/grant/); `TestIssueRequiresKeyBinding`, `TestVectors` |
+| 5. The connector independently checks signature, audience, expiry, key proof and single-use identifier | implemented | [stit-core/src/grant.rs](../agent/crates/stit-core/src/grant.rs); shared vectors in [testdata/vectors](../testdata/vectors/) |
+| 6. Revocation closes active flows | implemented | `a_revocation_notice_closes_the_live_flow`, `TestSessionsAndRevocation`, `TestT09RevokingAParentEndsEveryDescendant` |
+| 6. After an interruption only the transport is re-established, without replaying bytes | implemented | The connector does not replay bytes; the client pool retries only refusals before the flow is established (`TestOnlyStatesOfAZoneAreRetried`) |
+| TCP: half-close, backpressure, per-flow limits, timeouts | implemented | `tunnel_relays_bytes_and_preserves_half_close`, `a_slow_destination_slows_the_client_instead_of_filling_memory`, `concurrent_flows_per_session_are_limited`, `unreachable_destinations_and_idle_flows` |
+| Fair scheduling of flows | partial | There are ceilings per session, per connector and per relay. A weighted scheduler does not exist |
+| UDP, multicast, industrial protocols | not implemented | The connector opens only TCP |
 
-### §4.2 Javni HTTP i API
+### §4.2 Public HTTP and API
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Redosled od jeftinih ka skupim proverama | implementirano | Opis paketa u [internal/gateway/strict.go](../internal/gateway/strict.go); `TestConnectionLimit`, `TestIdentityRoutesAndBudget` |
-| Limiti konekcija, zaglavlja, tela i dekompresije | implementirano | `Listener.MaxConns`, `RouteLimits`; `TestConnectionLimit`, `TestArchiveExpansionIsMeasured` |
-| Izbacivanje spolja zadatih identitetskih zaglavlja | implementirano | `internalHeader` u [gateway.go](../internal/gateway/gateway.go); `TestIdentityHeadersAreCreatedOnlyByTheGateway` |
-| Poverenje u prosleđenu adresu samo sa odobrenog proxy-ja | implementirano | `TrustedProxies`, `clientAddress` |
-| Odbijanje nejednoznačnih dužina, putanja i nepoznatih metoda | implementirano | `CheckHead`, `CheckPath`; `TestT03AmbiguousRequestsNeverReachTheApplication`, `TestCheckPath` |
-| Odbijanje duplih JSON ključeva | implementirano | [internal/strictjson](../internal/strictjson/); `TestValidate` |
-| Backend obrađuje isti resurs za koji je doneta odluka | implementirano | Gateway piše nov zahtev za backend; `TestBackendSeesExactlyWhatWasDecided`, `TestPipelinedRequestsAreEachChecked` |
-| Pozitivna šema za nove API-je | implementirano | [internal/schema](../internal/schema/); `TestValidate`, `TestCompileRejectsUnbounded` |
-| Stare aplikacije: prvo simulacija i prijava odstupanja | delimično | Simulacija poredi kandidata sa zabeleženim odlukama ([internal/simulate](../internal/simulate/)). Režim „samo prijavi“ na gateway-u ne postoji |
-| Webhook proveren nad izvornim bajtovima | implementirano | `verifyWebhook`; `TestWebhookIsVerifiedOverReceivedBytes` |
-| WebSocket: trajanje, broj i veličina poruka | implementirano | [websocket.go](../internal/gateway/websocket.go); `TestWebSocketIsBoundedAfterUpgrade` |
-| Statički sadržaj bez pokretanja aplikacije | implementirano | `serveStatic`; `TestStaticContentAndExpiredPolicy` |
-| Upload u karantin, limiti arhiva, odobrenje za objavu | implementirano | [quarantine.go](../internal/gateway/quarantine.go); `TestUploadsGoToQuarantine`, `TestArchiveExpansionIsMeasured` |
-| Bez lokalne autorizacije: privatne rute se odbijaju, ostaje samo statički profil | implementirano | Grana `policy_expired` u `ServeHTTP`; `TestStaticContentAndExpiredPolicy` |
-| Ograničenje veličine i struktura odgovora | implementirano | `maxResponseBytes` i šema odgovora; `TestResponsesAreBounded` |
-| HTTP/2 i HTTP/3 na javnoj strani | nije implementirano | `CheckHead` prihvata samo `HTTP/1.1`; ALPN je `http/1.1` |
+| Order from cheap to expensive checks | implemented | Package description in [internal/gateway/strict.go](../internal/gateway/strict.go); `TestConnectionLimit`, `TestIdentityRoutesAndBudget` |
+| Limits on connections, headers, body and decompression | implemented | `Listener.MaxConns`, `RouteLimits`; `TestConnectionLimit`, `TestArchiveExpansionIsMeasured` |
+| Removal of externally supplied identity headers | implemented | `internalHeader` in [gateway.go](../internal/gateway/gateway.go); `TestIdentityHeadersAreCreatedOnlyByTheGateway` |
+| Trust in a forwarded address only from an approved proxy | implemented | `TrustedProxies`, `clientAddress` |
+| Refusal of ambiguous lengths, paths and unknown methods | implemented | `CheckHead`, `CheckPath`; `TestT03AmbiguousRequestsNeverReachTheApplication`, `TestCheckPath` |
+| Refusal of duplicate JSON keys | implemented | [internal/strictjson](../internal/strictjson/); `TestValidate` |
+| The backend processes the same resource the decision was made for | implemented | The gateway writes a new request for the backend; `TestBackendSeesExactlyWhatWasDecided`, `TestPipelinedRequestsAreEachChecked` |
+| Positive schema for new APIs | implemented | [internal/schema](../internal/schema/); `TestValidate`, `TestCompileRejectsUnbounded` |
+| Legacy applications: simulation first and reporting of deviations | partial | Simulation compares the candidate with recorded decisions ([internal/simulate](../internal/simulate/)). A "report only" mode on the gateway does not exist |
+| Webhook verified over the original bytes | implemented | `verifyWebhook`; `TestWebhookIsVerifiedOverReceivedBytes` |
+| WebSocket: duration, number and size of messages | implemented | [websocket.go](../internal/gateway/websocket.go); `TestWebSocketIsBoundedAfterUpgrade` |
+| Static content without running the application | implemented | `serveStatic`; `TestStaticContentAndExpiredPolicy` |
+| Upload to quarantine, archive limits, approval for publication | implemented | [quarantine.go](../internal/gateway/quarantine.go); `TestUploadsGoToQuarantine`, `TestArchiveExpansionIsMeasured` |
+| Without local authorisation: private routes are refused, only the static profile remains | implemented | The `policy_expired` branch in `ServeHTTP`; `TestStaticContentAndExpiredPolicy` |
+| Limits on response size and structure | implemented | `maxResponseBytes` and the response schema; `TestResponsesAreBounded` |
+| HTTP/2 and HTTP/3 on the public side | not implemented | `CheckHead` accepts only `HTTP/1.1`; ALPN is `http/1.1` |
 
-## §5 Šta se dešava nakon preuzimanja aplikacije
+## §5 What happens after an application is taken over
 
-### §5.1 Izvršna izolacija
+### §5.1 Execution isolation
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Deklaracija izvršnih fajlova, putanja, UID/GID, izlaza i budžeta po servisu | implementirano | `Workload.spec.sandbox` u [internal/policy/types.go](../internal/policy/types.go); profil pokretača u [internal/sandbox](../internal/sandbox/sandbox.go); `TestSandboxArtefacts` |
-| Profil „kompatibilni“ | delimično | Podrazumevano traži `no_new_privs` i `rlimits`. Generator systemd jedinice postoji (`SystemdUnit`), ali ga poziva samo test. MAC profil (AppArmor/SELinux) ne postoji. cgroups v2 se pominje samo u generisanoj jedinici |
-| Profil „izolovani“ | delimično | Landlock (fajlovi i TCP portovi), seccomp lista zabrana, rlimit-i, namenski korisnik ([stit-sandbox](../agent/crates/stit-sandbox/)); `linux_enforcement.rs`, `t04_takeover.rs`. Rootless kontejner, gVisor i posebna mreža ne postoje |
-| Profil „jednokratni“ (`ephemeral`) | nije implementirano | Politika prihvata naziv, a pokretač za `microvm` uvek prijavi nedostatak i ne startuje (test u [plan.rs](../agent/crates/stit-sandbox/src/plan.rs)) |
-| Ograničenje procesa, memorije, fajlova | implementirano | rlimit-i u pokretaču; `no_new_privs_seccomp_and_rlimits_are_visible_to_the_workload` |
-| Ograničenje CPU-a, logova i prostora | delimično | Polja `cpuPercent`, `logMiB`, `diskMiB` ulaze samo u generisanu systemd jedinicu |
-| Ako obavezna mogućnost nije dostupna, profil nije aktivan | implementirano | Izlazni status 78 i `{"active": false, "missing": [...]}`; `contract_profile_is_refused_with_every_mechanism_missing`, `an_unknown_requirement_is_never_satisfied` |
-| eBPF praćenje procesa i veza | nije implementirano | Agent samo prijavljuje `bpfLsm` kao mogućnost kernela ([caps.rs](../agent/crates/stit-agent/src/inventory/caps.rs)) |
-| Dokaz izolacije iznutra, sa identitetom aplikacije | implementirano | `stit-sandbox probe`, omotano u dokaz u [stit-agent/src/evidence.rs](../agent/crates/stit-agent/src/evidence.rs); `lying_launcher_does_not_pass` |
-| PHP-FPM: nezavisni pool-ovi i soketi | delimično | Runtime `php-fpm` je poznat validatoru; T04 pokazuje da namenski korisnici zatvaraju tuđi Unix soket (`t04_dedicated_users_close_another_applications_unix_socket`). Konfiguraciju pool-ova STIT ne generiše |
-| Node.js i JVM: poseban profil zbog JIT-a | delimično | `allowJit` isključuje `MemoryDenyWriteExecute` u generisanoj jedinici. Pokretač nema zabranu izvršne memorije |
-| Python worker sa jednim poslom | delimično | Primer `report-worker` u [examples/workshop](../examples/workshop/target/); dispečer poslova ne postoji |
-| Tanke biblioteke za PHP, TypeScript, Go, Python, Java, .NET | delimično | Samo Go paketi u ovom modulu ([internal/tunnel](../internal/tunnel/), [internal/grant](../internal/grant/)). Ostalih jezika nema |
+| Declaration of executables, paths, UID/GID, egress and budgets per service | implemented | `Workload.spec.sandbox` in [internal/policy/types.go](../internal/policy/types.go); the launcher profile in [internal/sandbox](../internal/sandbox/sandbox.go); `TestSandboxArtefacts` |
+| The "compatible" profile | partial | By default requires `no_new_privs` and `rlimits`. A systemd unit generator exists (`SystemdUnit`), but only a test calls it. A MAC profile (AppArmor/SELinux) does not exist. cgroups v2 is mentioned only in the generated unit |
+| The "isolated" profile | partial | Landlock (files and TCP ports), seccomp deny list, rlimits, dedicated user ([stit-sandbox](../agent/crates/stit-sandbox/)); `linux_enforcement.rs`, `t04_takeover.rs`. Rootless container, gVisor and a separate network do not exist |
+| The "ephemeral" profile (`ephemeral`) | not implemented | The policy accepts the name, but the launcher always reports a missing mechanism for `microvm` and does not start (test in [plan.rs](../agent/crates/stit-sandbox/src/plan.rs)) |
+| Limits on processes, memory, files | implemented | rlimits in the launcher; `no_new_privs_seccomp_and_rlimits_are_visible_to_the_workload` |
+| Limits on CPU, logs and disk space | partial | The fields `cpuPercent`, `logMiB`, `diskMiB` go only into the generated systemd unit |
+| If a required capability is not available, the profile is not active | implemented | Exit status 78 and `{"active": false, "missing": [...]}`; `contract_profile_is_refused_with_every_mechanism_missing`, `an_unknown_requirement_is_never_satisfied` |
+| eBPF monitoring of processes and connections | not implemented | The agent only reports `bpfLsm` as a kernel capability ([caps.rs](../agent/crates/stit-agent/src/inventory/caps.rs)) |
+| Isolation evidence from inside, with the application's identity | implemented | `stit-sandbox probe`, wrapped as evidence in [stit-agent/src/evidence.rs](../agent/crates/stit-agent/src/evidence.rs); `lying_launcher_does_not_pass` |
+| PHP-FPM: independent pools and sockets | partial | The `php-fpm` runtime is known to the validator; T04 shows that dedicated users close another application's Unix socket (`t04_dedicated_users_close_another_applications_unix_socket`). STIT does not generate the pool configuration |
+| Node.js and JVM: a separate profile because of JIT | partial | `allowJit` turns off `MemoryDenyWriteExecute` in the generated unit. The launcher has no ban on executable memory |
+| Python worker with a single job | partial | The `report-worker` example in [examples/workshop](../examples/workshop/target/); a job dispatcher does not exist |
+| Thin libraries for PHP, TypeScript, Go, Python, Java, .NET | partial | Only Go packages in this module ([internal/tunnel](../internal/tunnel/), [internal/grant](../internal/grant/)). Other languages are absent |
 
-### §5.2 Mrežni izlazi i lateralno kretanje
+### §5.2 Network egress and lateral movement
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Polazno stanje je odbijanje | implementirano | [internal/egress](../internal/egress/egress.go); `TestTheStartingStateIsRefusal`. Važi samo ako workload nema drugi put osim proxy-ja |
-| Lokalni agent primenjuje dozvoljene tokove | nije implementirano | Host agent samo čita. Izlaz ograničavaju Landlock TCP portovi u pokretaču (po portu, ne po adresi) |
-| Odvojeni mrežni sloj ponavlja kritične zabrane | nije implementirano | `Nftables` i `NetworkPolicy` u [internal/sandbox](../internal/sandbox/sandbox.go) vraćaju tekst; niko ga ne primenjuje |
-| 1. Inventar: IPv4, IPv6, lokalni soketi, interfejsi | implementirano | [stit-agent/src/inventory](../agent/crates/stit-agent/src/inventory/); `tests/inventory.rs` |
-| 1. Inventar: cloud security grupe, objavljeni portovi, load balanceri, VPN | nije implementirano | Inventar čita samo `/proc` i `/sys` lokalnog hosta |
-| 2. Odredišta iz registra, kontrolisan resolver | implementirano | Proxy sam razrešava imena; `TestRegisteredServiceIsReachedByNameOnly` |
-| 2. Provera konačne IP adrese pri svakoj konekciji, uključujući preusmeravanja | implementirano | Svaka razrešena adresa se proverava, preusmeravanja se ne prate; `TestTheFinalAddressDecides`; klase adresa u [internal/netguard](../internal/netguard/) |
-| 3. Aplikativni posrednik za metodu i putanju | implementirano | Proxy sam otvara TLS kad pravilo ima metode ili putanje; `TestAllowedRequestLeavesEncryptedAndChecked` |
-| Izlazni proxy kao pokrenuta komponenta | implementirano | [`cmd/stit-egress`](../cmd/stit-egress/) sa sinhronizacijom politike; `TestGatewayAndBroker` u [test/smoke](../test/smoke/) ga pokreće kao sidecar i proverava odbijanje i propuštanje |
-| 4. Slanje mejla po šablonu i potvrđenom primaocu | nije implementirano | Nema takve operacije |
-| 5. Ograničenje kolona i objekata pre ulaska u proces | implementirano | `result.fields`, `maxRows`, `maxBytes` u `OperationPolicy`, tvrdnja `lim` u dozvoli; `TestReadOwnOrder`, `TestT05ForeignDataNeverLeaves` |
+| The starting state is refusal | implemented | [internal/egress](../internal/egress/egress.go); `TestTheStartingStateIsRefusal`. Holds only if the workload has no path other than the proxy |
+| The local agent enforces allowed flows | not implemented | The host agent is read-only. Egress is restricted by Landlock TCP ports in the launcher (per port, not per address) |
+| A separate network layer repeats critical prohibitions | not implemented | `Nftables` and `NetworkPolicy` in [internal/sandbox](../internal/sandbox/sandbox.go) return text; nobody applies it |
+| 1. Inventory: IPv4, IPv6, local sockets, interfaces | implemented | [stit-agent/src/inventory](../agent/crates/stit-agent/src/inventory/); `tests/inventory.rs` |
+| 1. Inventory: cloud security groups, published ports, load balancers, VPN | not implemented | The inventory reads only `/proc` and `/sys` of the local host |
+| 2. Destinations from the registry, a controlled resolver | implemented | The proxy resolves names itself; `TestRegisteredServiceIsReachedByNameOnly` |
+| 2. Check of the final IP address on every connection, including redirects | implemented | Every resolved address is checked, redirects are not followed; `TestTheFinalAddressDecides`; address classes in [internal/netguard](../internal/netguard/) |
+| 3. Application-level broker for method and path | implemented | The proxy opens TLS itself when the rule has methods or paths; `TestAllowedRequestLeavesEncryptedAndChecked` |
+| The egress proxy as a running component | implemented | [`cmd/stit-egress`](../cmd/stit-egress/) with policy synchronisation; `TestGatewayAndBroker` in [test/smoke](../test/smoke/) runs it as a sidecar and checks refusal and pass-through |
+| 4. Sending email by template and to a confirmed recipient | not implemented | There is no such operation |
+| 5. Limiting columns and objects before they enter the process | implemented | `result.fields`, `maxRows`, `maxBytes` in `OperationPolicy`, the `lim` claim in the grant; `TestReadOwnOrder`, `TestT05ForeignDataNeverLeaves` |
 
-### §5.3 Posrednik operacija i tajni
+### §5.3 Operation and secrets broker
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Broker prihvata samo imenovane operacije | implementirano | `Register` u [internal/broker/broker.go](../internal/broker/broker.go). Operacije: `order.read`, `order.search`, `order.refund`, `report.generate`, `license.issue` |
-| Broker sam pronalazi stvarni resurs | implementirano | `Load` u definiciji operacije; `TestT05ForeignDataNeverLeaves` |
-| Primer A — čitanje porudžbine | implementirano | [internal/broker/orders.go](../internal/broker/orders.go); `TestReadOwnOrder`, `TestT05ForeignDataNeverLeaves` |
-| Isto pravilo za keš, pool i pretragu | implementirano | `TestT05ForeignDataNeverLeaves` (keš), `TestT05PoolKeepsOrganisationsApart` (pool, traži PostgreSQL) |
-| Isto pravilo za izvoz i asinhrone poslove | delimično | `report.generate` postoji. Izvoz i red asinhronih poslova ne postoje |
-| Primer B — licenca: jedno pravo po potvrđenoj kupovini | implementirano | [internal/broker/licensing.go](../internal/broker/licensing.go); `TestT14InterruptedIssuanceYieldsOneLicense`, `TestT14OnlyAConfirmedPurchaseEarnsALicense` |
-| Potpisnik sam proverava pravo iz nezavisne potvrde | implementirano | [internal/broker/licsigner.go](../internal/broker/licsigner.go), `cmd/stit-license-signer`; potvrda uplate tipa `stit-payment+jwt` |
-| HSM zadržava ključ | nije implementirano | Ključ potpisnika licenci je fajl ([internal/keys](../internal/keys/keys.go)) |
-| Prekid između potpisa i upisa: usklađivanje po stabilnom ID-u | implementirano | `TestT14ReconciliationFinishesWithoutSigning` |
-| Povraćaj novca otvara postupak opoziva | delimično | Poruka `license.revocation_opened` ide u outbox. Dalji postupak nije implementiran |
-| Baze, nivo 1: TCP tunel i postojeća DB uloga | implementirano | `TestT16NormalFlows` (PostgreSQL kroz tunel kad je baza dostupna) |
-| Baze, nivo 2: protokolski proxy | nije implementirano | Polje `protocol` servisa je opisno; konektor prenosi bajtove |
-| Baze, nivo 3: posrednik poslovnih operacija | implementirano | [internal/broker](../internal/broker/) |
-| Čišćenje konteksta organizacije u pool-u | implementirano | `TestTenantContextDoesNotLeakThroughPool` |
+| The broker accepts only named operations | implemented | `Register` in [internal/broker/broker.go](../internal/broker/broker.go). Operations: `order.read`, `order.search`, `order.refund`, `report.generate`, `license.issue` |
+| The broker finds the actual resource itself | implemented | `Load` in the operation definition; `TestT05ForeignDataNeverLeaves` |
+| Example A — reading an order | implemented | [internal/broker/orders.go](../internal/broker/orders.go); `TestReadOwnOrder`, `TestT05ForeignDataNeverLeaves` |
+| The same rule for cache, pool and search | implemented | `TestT05ForeignDataNeverLeaves` (cache), `TestT05PoolKeepsOrganisationsApart` (pool, requires PostgreSQL) |
+| The same rule for export and asynchronous jobs | partial | `report.generate` exists. Export and an asynchronous job queue do not exist |
+| Example B — license: one entitlement per confirmed purchase | implemented | [internal/broker/licensing.go](../internal/broker/licensing.go); `TestT14InterruptedIssuanceYieldsOneLicense`, `TestT14OnlyAConfirmedPurchaseEarnsALicense` |
+| The signer itself checks the entitlement from an independent confirmation | implemented | [internal/broker/licsigner.go](../internal/broker/licsigner.go), `cmd/stit-license-signer`; payment confirmation of type `stit-payment+jwt` |
+| An HSM keeps the key | not implemented | The license signer's key is a file ([internal/keys](../internal/keys/keys.go)) |
+| Interruption between signing and writing: reconciliation by stable ID | implemented | `TestT14ReconciliationFinishesWithoutSigning` |
+| A refund opens a revocation procedure | partial | The message `license.revocation_opened` goes to the outbox. The rest of the procedure is not implemented |
+| Databases, level 1: TCP tunnel and the existing DB role | implemented | `TestT16NormalFlows` (PostgreSQL through the tunnel when the database is available) |
+| Databases, level 2: protocol proxy | not implemented | The service's `protocol` field is descriptive; the connector carries bytes |
+| Databases, level 3: business operation broker | implemented | [internal/broker](../internal/broker/) |
+| Clearing the organisation context in the pool | implemented | `TestTenantContextDoesNotLeakThroughPool` |
 
-## §6 Odbrana od distribuirane automatizacije
+## §6 Defence against distributed automation
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Sloj provajdera i edge-a | nije implementirano | Izvan obuhvata koda; gateway ima samo plafon konekcija i rok za zaglavlje |
-| Sloj sesije: aktivne veze, trajanje, tokovi po identitetu | implementirano | `maxFlowsPerSession`, `maxSessionSeconds`, `sessionsPerPrincipalPerHour`; `concurrent_flows_per_session_are_limited`, `TestAccessWindowAndSessionBudget` |
-| Sloj aplikacije: ponderisani zahtevi, 429 sa Retry-After | implementirano | `Route.cost`, `RouteBudget`; `TestWeightedBudget`, `TestIdentityRoutesAndBudget` |
-| Odloženi posao umesto odbijanja | nije implementirano | Nema reda poslova |
-| Sloj podataka: redovi, bajtovi, polja | implementirano | `ResultSpec`; `TestReadOwnOrder` |
-| Sloj poslovnog učinka: iznos, broj licenci, dodatno odobrenje | implementirano | `OperationLimits`; `TestAmountLimitsAndApproval`, `TestLicenseConditions`, `TestT07ApprovalIsBoundToWhatWasApproved` |
-| Zbirni plafon servisa nezavisno od broja identiteta | implementirano | `TestT08SharedCeilingsHoldForAThousandClients`, `TestConcurrentSharedCeiling`, `TestWeightedSharedPool` |
-| Jedna konzistentna evidencija za više zona | implementirano | Tabela `budget_windows`; `TestBudgetLedger`, `TestT06OneGrantOneBindingResult` |
-| Pri nedostupnoj evidenciji nema novih kritičnih kvota | implementirano | `TestUnavailableFailsClosed` |
-| Odvojen kapacitet za opoziv, telemetriju i oporavak | delimično | Opoziv ide kontrolnim kanalom (`/agent/v1/sync`), odvojeno od puta podataka. Rezervisan kapacitet nije izdvojen |
+| Provider and edge layer | not implemented | Outside the scope of the code; the gateway has only a connection ceiling and a header deadline |
+| Session layer: active connections, duration, flows per identity | implemented | `maxFlowsPerSession`, `maxSessionSeconds`, `sessionsPerPrincipalPerHour`; `concurrent_flows_per_session_are_limited`, `TestAccessWindowAndSessionBudget` |
+| Application layer: weighted requests, 429 with Retry-After | implemented | `Route.cost`, `RouteBudget`; `TestWeightedBudget`, `TestIdentityRoutesAndBudget` |
+| A deferred job instead of a refusal | not implemented | There is no job queue |
+| Data layer: rows, bytes, fields | implemented | `ResultSpec`; `TestReadOwnOrder` |
+| Business impact layer: amount, number of licenses, additional approval | implemented | `OperationLimits`; `TestAmountLimitsAndApproval`, `TestLicenseConditions`, `TestT07ApprovalIsBoundToWhatWasApproved` |
+| An aggregate service ceiling regardless of the number of identities | implemented | `TestT08SharedCeilingsHoldForAThousandClients`, `TestConcurrentSharedCeiling`, `TestWeightedSharedPool` |
+| One consistent ledger for several zones | implemented | `budget_windows` table; `TestBudgetLedger`, `TestT06OneGrantOneBindingResult` |
+| With the ledger unavailable there are no new critical quotas | implemented | `TestUnavailableFailsClosed` |
+| Separate capacity for revocation, telemetry and recovery | partial | Revocation goes over the control channel (`/agent/v1/sync`), separate from the data path. Reserved capacity is not set aside |
 
-### §6.1 AI koji radi u ime korisnika
+### §6.1 AI acting on behalf of a user
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Identitet procesa, vlasnik, ID zadatka, rok, limit troška, skup alata | implementirano | `Delegation` u [internal/control/model.go](../internal/control/model.go); `TestDelegation` |
-| Podagent nasleđuje presek prava i troši isti budžet | implementirano | `delegateChild` u [operations.go](../internal/control/operations.go); `TestDelegation` |
-| Zabrana beskonačnog delegiranja | implementirano | `MaxDelegationDepth` (podrazumevano 3) |
-| Opoziv roditelja prekida sve povezane sesije | implementirano | `TestT09RevokingAParentEndsEveryDescendant` |
-| Sadržaj dokumenata i odgovora alata ne daje prava | implementirano | Prava dolaze samo iz zapisa delegacije i politike; nema puta kojim sadržaj menja `Tools` |
-| Rizičan nalog na zasebnoj pouzdanoj površini | delimično | Odobrenje je vezano za tačan iznos, primaoca i predmet ([internal/approval](../internal/approval/)) i daje se kroz CLI ili konzolu. Zasebna površina izvan konzole ne postoji |
-| Promena podataka poništava odobrenje | implementirano | `TestT07ApprovalIsBoundToWhatWasApproved` |
+| Process identity, owner, task ID, deadline, cost limit, tool set | implemented | `Delegation` in [internal/control/model.go](../internal/control/model.go); `TestDelegation` |
+| A sub-agent inherits the intersection of rights and consumes the same budget | implemented | `delegateChild` in [operations.go](../internal/control/operations.go); `TestDelegation` |
+| No infinite delegation | implemented | `MaxDelegationDepth` (3 by default) |
+| Revoking the parent cuts all related sessions | implemented | `TestT09RevokingAParentEndsEveryDescendant` |
+| The content of documents and tool responses grants no rights | implemented | Rights come only from the delegation record and the policy; there is no path by which content changes `Tools` |
+| A risky order on a separate trusted surface | partial | The approval is bound to the exact amount, recipient and subject ([internal/approval](../internal/approval/)) and is given through the CLI or the console. A separate surface outside the console does not exist |
+| A data change invalidates the approval | implemented | `TestT07ApprovalIsBoundToWhatWasApproved` |
 
-### §6.2 Detekcija anomalija
+### §6.2 Anomaly detection
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Deterministički pragovi i odstupanje od profila | delimično | [internal/anomaly](../internal/anomaly/); `TestAbsoluteThresholdRestrictsOneIdentityForAWhile`, `TestDeviationFromTheIdentitysOwnProfile`. Kontrolna ravan detektoru šalje samo metriku `refused` (`s.observe`). Podrazumevana pravila `cost-unusual` i `objects-unusual` nemaju izvor merenja |
-| Učenje staje tokom incidenta | implementirano | `TestLearningStopsDuringAnIncident` |
-| Izmena pravila traži potvrdu | implementirano | `TestRulesChangeOnlyWithASecondPerson` |
-| Automatska reakcija je samo vremenski ograničeno smanjenje kvote | implementirano | `TestTheAutomaticReactionCannotBeWide`, `TestAnomalyReactionIsNarrowBoundedAndRecorded` |
-| Profili trajni i deljeni među replikama | nije implementirano | Profili su u memoriji jedne replike kontrolne ravni |
-| Modeli | nije implementirano | Namerno; vidi [ADR 0010](adr/0010-deterministic-anomaly-detection.md) |
+| Deterministic thresholds and deviation from a profile | partial | [internal/anomaly](../internal/anomaly/); `TestAbsoluteThresholdRestrictsOneIdentityForAWhile`, `TestDeviationFromTheIdentitysOwnProfile`. The control plane sends the detector only the `refused` metric (`s.observe`). The default rules `cost-unusual` and `objects-unusual` have no measurement source |
+| Learning stops during an incident | implemented | `TestLearningStopsDuringAnIncident` |
+| A rule change requires confirmation | implemented | `TestRulesChangeOnlyWithASecondPerson` |
+| The automatic reaction is only a time-limited quota reduction | implemented | `TestTheAutomaticReactionCannotBeWide`, `TestAnomalyReactionIsNarrowBoundedAndRecorded` |
+| Profiles persistent and shared between replicas | not implemented | Profiles are in the memory of a single control plane replica |
+| Models | not implemented | Deliberately; see [ADR 0010](adr/0010-deterministic-anomaly-detection.md) |
 
-## §7 Ugovor politika i identiteta
+## §7 Policy and identity contract
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Redosled odlučivanja: identitet, zabrane, okruženje, servis, objekat, kvota | implementirano | Faze `identity`, `mandatory`, `environment`, `service`, `object`, `quota` u [internal/decision/types.go](../internal/decision/types.go); `TestOperationDenials` |
-| Eksplicitna zabrana ima prednost; bez dozvole se odbija | implementirano | `TestMandatoryDenyMatching`, `TestAccess` |
-| Nepoznato polje ili nekompatibilna verzija odbijeni pri objavljivanju | implementirano | Stroga obrada u [internal/policy/parse.go](../internal/policy/parse.go); `TestRejections`, `TestUnmarshalUnknownField` |
-| Vrste dokumenata | implementirano | `Service`, `Workload`, `AccessPolicy`, `OperationPolicy`, `RoutePolicy`, `EgressPolicy`, `MandatoryDeny` (`apiVersion: stit/v1`) |
-| Primer `OperationPolicy` iz specifikacije | implementirano | Ista polja u `OperationPolicySpec`; primer u [examples/workshop/target/40-operations.yaml](../examples/workshop/target/40-operations.yaml); `TestTargetExampleCompilesClean` |
-| Sadržaj dozvole (izdavalac, publika, subjekt, servis, operacija, resurs, hash parametara, namera, rokovi, revizija, veza za ključ) | implementirano | [internal/grant](../internal/grant/); [contracts.md](contracts.md) §3 |
-| Eksplicitna lista algoritama, bez izbora ključa iz zahteva | implementirano | [internal/jose](../internal/jose/); `TestStrictInputs` |
-| Jednokratna dozvola rezervisana atomski | implementirano | `TestConcurrentSingleUse`, `TestReplayStore`, `TestT06OneGrantOneBindingResult` |
-| Ponavljanje iste namere vraća prethodni rezultat | implementirano | Oznaka `replayed` u odgovoru brokera; `TestT14InterruptedIssuanceYieldsOneLicense` |
+| Decision order: identity, denies, environment, service, object, quota | implemented | Phases `identity`, `mandatory`, `environment`, `service`, `object`, `quota` in [internal/decision/types.go](../internal/decision/types.go); `TestOperationDenials` |
+| An explicit deny takes precedence; without an allow the request is refused | implemented | `TestMandatoryDenyMatching`, `TestAccess` |
+| An unknown field or incompatible version is refused at publication | implemented | Strict parsing in [internal/policy/parse.go](../internal/policy/parse.go); `TestRejections`, `TestUnmarshalUnknownField` |
+| Document kinds | implemented | `Service`, `Workload`, `AccessPolicy`, `OperationPolicy`, `RoutePolicy`, `EgressPolicy`, `MandatoryDeny` (`apiVersion: stit/v1`) |
+| The `OperationPolicy` example from the specification | implemented | The same fields in `OperationPolicySpec`; example in [examples/workshop/target/40-operations.yaml](../examples/workshop/target/40-operations.yaml); `TestTargetExampleCompilesClean` |
+| Grant content (issuer, audience, subject, service, operation, resource, parameter hash, intent, times, revision, key binding) | implemented | [internal/grant](../internal/grant/); [contracts.md](contracts.md) §3 |
+| An explicit algorithm list, no key selection from the request | implemented | [internal/jose](../internal/jose/); `TestStrictInputs` |
+| A single-use grant reserved atomically | implemented | `TestConcurrentSingleUse`, `TestReplayStore`, `TestT06OneGrantOneBindingResult` |
+| Repeating the same intent returns the previous result | implemented | The `replayed` flag in the broker's response; `TestT14InterruptedIssuanceYieldsOneLicense` |
 
-### §7.1 Administrativne uloge
+### §7.1 Administrative roles
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Uloge: vlasnik servisa, bezbednosni pregled, operater, revizor, hitni pristup | implementirano | Konstante u [internal/authn/authn.go](../internal/authn/authn.go); čitaju se iz tvrdnje `stit_roles` |
-| Bezbednosni pregled ne odobrava sopstveni predlog | implementirano | `ErrSelfApproval`, okidač u bazi; `TestRevisionsAndApprovals` |
-| Operater ne menja sadržaj potpisanog paketa | implementirano | Kosigner ponovo kompajlira izvor i poredi sadržaj; `TestCosignRefusals` |
-| Revizor vidi redigovane događaje | implementirano | `redact` u [internal/control/views.go](../internal/control/views.go); `TestAuditTrail` |
-| Hitni pristup: ograničeno vreme, nezavisan kanal, bez brisanja tragova | implementirano | `POST /v1/break-glass`, poruka `breakglass` u outbox-u; `TestBreakGlassAndContainment` |
-| SSO preko OIDC | implementirano | [internal/authn](../internal/authn/authn.go) |
-| SCIM | implementirano | SCIM 2.0 `/scim/v2/Users` i `/Groups` ([internal/control/scim.go](../internal/control/scim.go)); token po organizaciji (u konfiguraciji samo SHA-256). Deaktivacija ili brisanje opoziva sve izdato osobi u svim okruženjima i blokira novu prijavu; ponovna aktivacija dozvoljava novu prijavu bez vraćanja starog. Grupe se samo čuvaju — prava i dalje daje politika. `TestSCIMDeprovisioningCutsAPersonOff` |
-| Passkeys za privilegovane izmene | delimično | Provera `amr` tvrdnje i svežine prijave. WebAuthn u STIT-u ne postoji |
-| Dva hardverska ključa za oporavak | nije implementirano | Nema koda ni procedure |
-| Potvrda dve osobe i sveža autentifikacija za najosetljivije operacije | implementirano | `privileged` u `server.go`, odobrenja revizija i operacija; `TestPolicyLifecycle` |
+| Roles: service owner, security review, operator, auditor, emergency access | implemented | Constants in [internal/authn/authn.go](../internal/authn/authn.go); read from the `stit_roles` claim |
+| Security review does not approve its own proposal | implemented | `ErrSelfApproval`, a database trigger; `TestRevisionsAndApprovals` |
+| The operator does not change the content of a signed bundle | implemented | The cosigner recompiles the source and compares the content; `TestCosignRefusals` |
+| The auditor sees redacted events | implemented | `redact` in [internal/control/views.go](../internal/control/views.go); `TestAuditTrail` |
+| Emergency access: limited time, independent channel, no deletion of traces | implemented | `POST /v1/break-glass`, the `breakglass` message in the outbox; `TestBreakGlassAndContainment` |
+| SSO via OIDC | implemented | [internal/authn](../internal/authn/authn.go) |
+| SCIM | implemented | SCIM 2.0 `/scim/v2/Users` and `/Groups` ([internal/control/scim.go](../internal/control/scim.go)); a token per organisation (only SHA-256 in the configuration). Deactivation or deletion revokes everything issued to the person in all environments and blocks new logins; reactivation allows a new login without restoring the old. Groups are only stored — rights are still granted by policy. `TestSCIMDeprovisioningCutsAPersonOff` |
+| Passkeys for privileged changes | partial | Check of the `amr` claim and login freshness. WebAuthn in STIT does not exist |
+| Two hardware keys for recovery | not implemented | No code and no procedure |
+| Two-person confirmation and fresh authentication for the most sensitive operations | implemented | `privileged` in `server.go`, revision and operation approvals; `TestPolicyLifecycle` |
 
-### §7.2 Distribucija i opoziv
+### §7.2 Distribution and revocation
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Paket nosi reviziju, hash, cilj, verziju šeme, minimalnu verziju agenta, vreme aktivacije i isteka | implementirano | Manifest u [internal/bundle](../internal/bundle/) i [stit-core/src/bundle.rs](../agent/crates/stit-core/src/bundle.rs); `TestVectors` |
-| Potpis tek nakon odobrenja | implementirano | [internal/signer](../internal/signer/signer.go); `TestCosignRefusals` |
-| Potpis tek nakon provere testova | delimično | Proveravaju se validacija, odobrenja i invarijanta upravljanja. Pokretanje testova politike nije uslov potpisa |
-| Monotona revizija, atomska zamena, potvrda sa hash-om ili razlog odbijanja | implementirano | `TestRejections`, `a_stale_bundle_is_rejected_and_acknowledged_as_rejected`, `TestT10OldAndUnsignedPoliciesAreNotTaken` |
-| Povratak kao nova revizija uz očuvanje opoziva | implementirano | `TestRollbackKeepsRevocations`, `TestRollback`, `TestCosignIsMonotonicAcrossRestarts` |
-| Prioritetni kanal za hitne opozive | delimično | Opoziv budi instance koje čekaju u dugom upitu `/agent/v1/sync` (`TestRevocationWakesWaitingInstances`, `revocations_from_the_control_plane_close_flows_too`). Konektor prihvata i `POST /stit/v1/revocations` kroz tunel (`a_revocation_notice_closes_the_live_flow`), ali `Relay.Broadcast` niko ne poziva, pa taj drugi kanal u praksi ne radi |
-| Operater vidi instance koje nisu potvrdile | implementirano | `GET /v1/revocations`, `GET /v1/releases/{id}` (statusi `confirmed`, `pending`, `rejected`, `silent`) |
+| The bundle carries revision, hash, target, schema version, minimum agent version, activation and expiry time | implemented | Manifest in [internal/bundle](../internal/bundle/) and [stit-core/src/bundle.rs](../agent/crates/stit-core/src/bundle.rs); `TestVectors` |
+| Signing only after approval | implemented | [internal/signer](../internal/signer/signer.go); `TestCosignRefusals` |
+| Signing only after the tests pass | partial | Validation, approvals and the management invariant are checked. Running policy tests is not a condition for signing |
+| Monotonic revision, atomic replacement, confirmation with the hash or a refusal reason | implemented | `TestRejections`, `a_stale_bundle_is_rejected_and_acknowledged_as_rejected`, `TestT10OldAndUnsignedPoliciesAreNotTaken` |
+| Rollback as a new revision that preserves revocations | implemented | `TestRollbackKeepsRevocations`, `TestRollback`, `TestCosignIsMonotonicAcrossRestarts` |
+| A priority channel for urgent revocations | partial | A revocation wakes instances waiting in a long `/agent/v1/sync` poll (`TestRevocationWakesWaitingInstances`, `revocations_from_the_control_plane_close_flows_too`). The connector also accepts `POST /stit/v1/revocations` through the tunnel (`a_revocation_notice_closes_the_live_flow`), but nobody calls `Relay.Broadcast`, so that second channel does not work in practice |
+| The operator sees instances that have not confirmed | implemented | `GET /v1/revocations`, `GET /v1/releases/{id}` (statuses `confirmed`, `pending`, `rejected`, `silent`) |
 
-## §8 Podaci, API i izolacija organizacija
+## §8 Data, API and organisation isolation
 
-### §8.1 Domen i trajna evidencija
+### §8.1 Domain and persistent records
 
-Tabele su u [internal/store/migrations/0001_init.sql](../internal/store/migrations/0001_init.sql).
-Većina entiteta kontrolne ravni su JSON dokumenti u tabeli `documents`
-(vrste u [internal/control/model.go](../internal/control/model.go)).
+The tables are in [internal/store/migrations/0001_init.sql](../internal/store/migrations/0001_init.sql).
+Most control plane entities are JSON documents in the `documents` table
+(kinds in [internal/control/model.go](../internal/control/model.go)).
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Organization / Environment | delimično | Tabela `tenants`; okruženje je kolona. Region, vlasnik i rok čuvanja nisu polja |
-| Site / Connector | implementirano | Dokument `instance` (identitet iz sertifikata, verzija, poslednja potvrda); `TestInstanceIdentityComesFromTheCertificate` |
-| Workload / Service | implementirano | Deo izvora politike u `policy_revisions` |
-| Dependency | delimično | Zavisnosti su deklarisane kao `holds` i `EgressPolicy`. Poseban entitet naučene zavisnosti sa poreklom dokaza i rokom ne postoji |
-| PolicyRevision / Approval | implementirano | Tabele `policy_revisions` i `approvals`, složeni strani ključ na hash; `TestRevisionsAndApprovals` |
-| Session / Grant | implementirano | Dokumenti `session` i `delegation`; `TestSessionsAndRevocation` |
-| Reservation / Outcome | implementirano | `budget_windows`, `replay_uses`, dokument `issuance`; `TestBudgetLedger`, `TestT14InterruptedIssuanceYieldsOneLicense` |
-| Finding / Evidence | implementirano | Dokumenti `finding` i `evidence`; `TestInventoryFindingsAndCoverage` |
-| AuditEvent | implementirano | Tabela `audit_events` sa rednim brojem izvora i lancem hash-eva; `TestAuditChain`, `TestEventGapsAreRecorded`, `TestTrackerSeesGapsAndDuplicates` |
-| `tenant_id` u svakoj tabeli i složeni strani ključevi | implementirano | Migracija; `TestRowLevelSecurity` |
-| Odvojene DB uloge | implementirano | Uloga `stit_app` (`NOBYPASSRLS`), `FORCE ROW LEVEL SECURITY`; `TestRowLevelSecurity`, `TestAppendOnly` |
-| Odvajanje keša, redova i pretrage po organizaciji | delimično | Keš brokera i pool su testirani. Pretraga i object storage ne postoje kao komponente |
-| Odvajanje rezervnih kopija i izvoza | nije implementirano | Rezervne kopije su stvar postavljanja; izvoz ne postoji |
-| Zasebna baza, KMS ključ i instanca za strože kupce | nije implementirano | Moguća je zasebna instalacija; KMS ne postoji |
+| Organization / Environment | partial | `tenants` table; the environment is a column. Region, owner and retention period are not fields |
+| Site / Connector | implemented | The `instance` document (identity from the certificate, version, last confirmation); `TestInstanceIdentityComesFromTheCertificate` |
+| Workload / Service | implemented | Part of the policy source in `policy_revisions` |
+| Dependency | partial | Dependencies are declared as `holds` and `EgressPolicy`. A separate entity for a learned dependency with evidence provenance and an expiry does not exist |
+| PolicyRevision / Approval | implemented | Tables `policy_revisions` and `approvals`, composite foreign key on the hash; `TestRevisionsAndApprovals` |
+| Session / Grant | implemented | Documents `session` and `delegation`; `TestSessionsAndRevocation` |
+| Reservation / Outcome | implemented | `budget_windows`, `replay_uses`, the `issuance` document; `TestBudgetLedger`, `TestT14InterruptedIssuanceYieldsOneLicense` |
+| Finding / Evidence | implemented | Documents `finding` and `evidence`; `TestInventoryFindingsAndCoverage` |
+| AuditEvent | implemented | `audit_events` table with the source sequence number and a hash chain; `TestAuditChain`, `TestEventGapsAreRecorded`, `TestTrackerSeesGapsAndDuplicates` |
+| `tenant_id` in every table and composite foreign keys | implemented | Migration; `TestRowLevelSecurity` |
+| Separate DB roles | implemented | Role `stit_app` (`NOBYPASSRLS`), `FORCE ROW LEVEL SECURITY`; `TestRowLevelSecurity`, `TestAppendOnly` |
+| Separation of cache, queues and search per organisation | partial | The broker cache and the pool are tested. Search and object storage do not exist as components |
+| Separation of backups and exports | not implemented | Backups are a deployment matter; export does not exist |
+| A separate database, KMS key and instance for stricter customers | not implemented | A separate installation is possible; KMS does not exist |
 
 ### §8.2 API v1
 
-Stvarna tabela ruta je u `Handler()` i `InstanceHandler()`
-([internal/control/server.go](../internal/control/server.go)); opis je u
-[api/openapi.yaml](../api/openapi.yaml).
+The actual route table is in `Handler()` and `InstanceHandler()`
+([internal/control/server.go](../internal/control/server.go)); the description is
+in [api/openapi.yaml](../api/openapi.yaml).
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| `GET /v1/services` | implementirano | `listServices`; nivo zaštite i starost dokaza; parametar `cursor` |
-| `POST /v1/policies/validate` | implementirano | `validatePolicy`; `TestPolicyLifecycle` |
-| `POST /v1/simulations` | implementirano | `simulate`; izveštaj sa `newAllows`, `newDenials`, `affected`, `blindSpots`; `TestChangesAreCounted` |
-| `POST /v1/releases` sa 202 | implementirano | `createRelease`; polje je `expectedStable`, 412 `stale_revision` kad se ne slaže |
-| `GET /v1/releases/{id}` | implementirano | `getRelease` |
-| `POST /v1/sessions/{id}/revoke` | implementirano | `revokeSession`, 202 i putanja za potvrde (`/v1/revocations?epoch=`) |
-| `POST /v1/operations/{name}/authorize` | implementirano | Na API-ju instanci (mTLS); `TestAuthorizeOperation` |
-| `GET /v1/exposure/{service}` | implementirano | `exposureOf`, parametri `revision` i scenario |
-| `GET /v1/audit` | implementirano | `listAudit`, filteri i `after`/`before`; redigovano po ulozi |
-| `Idempotency-Key` vezan za organizaciju, subjekta, metodu i telo | implementirano | `user` u `server.go`; `TestIdempotency`, `TestIdempotencyAndPreconditions` |
-| Isti ključ sa drugim sadržajem vraća 409 | implementirano | Kod `idempotency_key_reused` |
-| `If-Match` i 412 | implementirano | Za nacrte i dokument upravljanja (`precondition` u [policies.go](../internal/control/policies.go)); bez zaglavlja 428 |
-| Ne otkriva se postojanje resursa druge organizacije | implementirano | `TestOrganisationsAreIsolated`, `TestNoExistenceOracle` |
-| Greške sa stabilnim kodom, statusom i ID-jem | implementirano | `writeError`: `{"error": {"code", "message", "status", "requestId"}}` |
-| Dozvole se ne prenose kroz query string | implementirano | Kod `credential_in_query`; `TestBearer` |
-| Izvoz kao zasebna operacija | nije implementirano | Nema rute za izvoz |
+| `GET /v1/services` | implemented | `listServices`; protection level and evidence age; `cursor` parameter |
+| `POST /v1/policies/validate` | implemented | `validatePolicy`; `TestPolicyLifecycle` |
+| `POST /v1/simulations` | implemented | `simulate`; report with `newAllows`, `newDenials`, `affected`, `blindSpots`; `TestChangesAreCounted` |
+| `POST /v1/releases` with 202 | implemented | `createRelease`; the field is `expectedStable`, 412 `stale_revision` when it does not match |
+| `GET /v1/releases/{id}` | implemented | `getRelease` |
+| `POST /v1/sessions/{id}/revoke` | implemented | `revokeSession`, 202 and a path for confirmations (`/v1/revocations?epoch=`) |
+| `POST /v1/operations/{name}/authorize` | implemented | On the instance API (mTLS); `TestAuthorizeOperation` |
+| `GET /v1/exposure/{service}` | implemented | `exposureOf`, parameters `revision` and scenario |
+| `GET /v1/audit` | implemented | `listAudit`, filters and `after`/`before`; redacted by role |
+| `Idempotency-Key` bound to organisation, subject, method and body | implemented | `user` in `server.go`; `TestIdempotency`, `TestIdempotencyAndPreconditions` |
+| The same key with different content returns 409 | implemented | Code `idempotency_key_reused` |
+| `If-Match` and 412 | implemented | For drafts and the management document (`precondition` in [policies.go](../internal/control/policies.go)); without the header 428 |
+| The existence of another organisation's resources is not revealed | implemented | `TestOrganisationsAreIsolated`, `TestNoExistenceOracle` |
+| Errors with a stable code, status and ID | implemented | `writeError`: `{"error": {"code", "message", "status", "requestId"}}` |
+| Credentials are not passed in the query string | implemented | Code `credential_in_query`; `TestBearer` |
+| Export as a separate operation | not implemented | There is no export route |
 
-## §9 Upravljanje proizvodom i korisnički tok
+## §9 Product management and user flow
 
-Konzola je u [ui/src](../ui/src/); rute su u [ui/src/router.ts](../ui/src/router.ts).
-Konzola nije pokrivena testovima od kraja do kraja; postoje jedinični testovi
-za pomoćne module.
+The console is in [ui/src](../ui/src/); the routes are in [ui/src/router.ts](../ui/src/router.ts).
+The console is not covered by end-to-end tests; there are unit tests for the
+helper modules.
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Početni ekran | implementirano | `HomeView.vue`, `GET /v1/overview` |
-| Pregled kompromitacije (graf) | implementirano | `ExposureView.vue`, `ExposureGraph.vue`; računa se na serveru u [internal/exposure](../internal/exposure/) |
-| Moguća, nepotvrđena veza prikazana odvojeno | implementirano | `Unknown` u izveštaju; `TestFindingsAndUnverifiedSites` |
-| Čarobnjak uvođenja | delimično | `OnboardingView.vue` postoji. Postepeno uključivanje po procentima radi objava; prikaz komande za povratak po koraku nije proveren testom |
-| Centar za incidente | implementirano | `IncidentsView.vue`, `IncidentDetailView.vue`; akcije `freeze-service`, `end-sessions`, `unfreeze-service`; `TestBreakGlassAndContainment` |
-| Izolacija pojedinačnog workload-a | delimično | Zamrzavanje servisa zaustavlja nove sesije i završava postojeće. Izolacija procesa na hostu ne postoji |
-| Odvojeno vreme naredbe i potvrda izvršenja | implementirano | `RevocationProgress.vue`, `GET /v1/revocations` |
-| Zaštita kanala upravljanja od samoizolacije | implementirano | Dokument upravljanja i provera `release_breaks_management`; `TestReleaseThatBreaksManagementIsRefused`, `TestT11PolicyThatCutsManagementDoesNotSpread` |
-| Politike, objave, revizioni trag, instance | implementirano | `PoliciesView.vue`, `ReleaseView.vue`, `AuditView.vue`, `InstancesView.vue` |
-| CLI | implementirano | Komande `ca`, `keys`, `config`, `login`, `whoami`, `device`, `policy`, `approve`, `connect`, `sessions`, `revoke`, `instances`, `audit`; zastavice: `stit <komanda> --help` |
+| Home screen | implemented | `HomeView.vue`, `GET /v1/overview` |
+| Compromise overview (graph) | implemented | `ExposureView.vue`, `ExposureGraph.vue`; computed on the server in [internal/exposure](../internal/exposure/) |
+| A possible, unconfirmed connection shown separately | implemented | `Unknown` in the report; `TestFindingsAndUnverifiedSites` |
+| Onboarding wizard | partial | `OnboardingView.vue` exists. Gradual enablement by percentage is done by releases; showing the rollback command per step is not checked by a test |
+| Incident center | implemented | `IncidentsView.vue`, `IncidentDetailView.vue`; actions `freeze-service`, `end-sessions`, `unfreeze-service`; `TestBreakGlassAndContainment` |
+| Isolation of a single workload | partial | Freezing a service stops new sessions and ends existing ones. Process isolation on the host does not exist |
+| Separate time of the command and confirmation of execution | implemented | `RevocationProgress.vue`, `GET /v1/revocations` |
+| Protection of the management channel from self-isolation | implemented | The management document and the `release_breaks_management` check; `TestReleaseThatBreaksManagementIsRefused`, `TestT11PolicyThatCutsManagementDoesNotSpread` |
+| Policies, releases, audit trail, instances | implemented | `PoliciesView.vue`, `ReleaseView.vue`, `AuditView.vue`, `InstancesView.vue` |
+| CLI | implemented | Commands `ca`, `keys`, `config`, `login`, `whoami`, `device`, `policy`, `approve`, `connect`, `sessions`, `revoke`, `instances`, `audit`; flags: `stit <command> --help` |
 
-## §10 Pouzdanost i ponašanje tokom otkaza
+## §10 Reliability and behaviour during failures
 
-### §10.1 Projektni ciljevi
+### §10.1 Design targets
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Dostupnost regionalnog pristupa 99,95% | nije implementirano | Nema merenja dostupnosti. `TestT15ZoneOutageAccess` pokazuje samo da sintetička sesija prolazi kad jedna od tri zone nestane |
-| Dodatno kašnjenje HTTP odluke p95 do 5 ms, p99 do 15 ms | delimično | `BenchmarkAuthorizeRoute` meri odluku. Poređenje sa istom rutom bez STIT-a ne postoji |
-| Lokalna evaluacija p99 do 3 ms | implementirano | `TestEvaluationLatency` pada preko 3 ms (5.000 evaluacija, jedna mašina) |
-| Kritičan opoziv p99 do 10 s | delimično | `TestT15ZoneOutageAccess` i `TestT09…` zahtevaju prekid toka u roku od 10 s. To je jedan uzorak po pokretanju, ne p99 |
-| Odsečen kritičan konektor: najviše 60 s | implementirano | `lease.MaxTTL` je 60 s kod izdavaoca i proverioca; `TestT10ControlLinkLost`, `TestLease`, `critical_services_need_a_lease` |
-| Regionalni oporavak: RTO 30 min, RPO 5 min | nije implementirano | Nema procedure ni merenja |
-| Obavezujuće operacije bez duplog efekta | implementirano | `TestT06OneGrantOneBindingResult`, `TestT14InterruptedIssuanceYieldsOneLicense`, `TestT15ZoneOutageKeepsConfirmedObligations` |
-| Sinhrona potvrda kvoruma za opozive | nije implementirano | Jedna PostgreSQL baza; replikacija je stvar postavljanja |
-| Blokada do usklađivanja kad nedostaje dokaz kontinuiteta | implementirano | `state_inconsistent` i `POST /v1/recovery/reconcile`; `TestT12RestoredControlPlaneIssuesNothingUntilReconciled`, `TestT12RestoredConnectorDoesNoWorkUntilConfirmed` |
+| Regional access availability 99.95% | not implemented | There is no availability measurement. `TestT15ZoneOutageAccess` only shows that a synthetic session gets through when one of three zones disappears |
+| Added HTTP decision latency p95 up to 5 ms, p99 up to 15 ms | partial | `BenchmarkAuthorizeRoute` measures the decision. A comparison with the same route without STIT does not exist |
+| Local evaluation p99 up to 3 ms | implemented | `TestEvaluationLatency` fails above 3 ms (5,000 evaluations, one machine) |
+| Critical revocation p99 up to 10 s | partial | `TestT15ZoneOutageAccess` and `TestT09…` require the flow to be cut within 10 s. That is one sample per run, not p99 |
+| A cut-off critical connector: at most 60 s | implemented | `lease.MaxTTL` is 60 s at the issuer and the verifier; `TestT10ControlLinkLost`, `TestLease`, `critical_services_need_a_lease` |
+| Regional recovery: RTO 30 min, RPO 5 min | not implemented | No procedure and no measurement |
+| Binding operations without a double effect | implemented | `TestT06OneGrantOneBindingResult`, `TestT14InterruptedIssuanceYieldsOneLicense`, `TestT15ZoneOutageKeepsConfirmedObligations` |
+| Synchronous quorum confirmation for revocations | not implemented | A single PostgreSQL database; replication is a deployment matter |
+| Blocking until reconciliation when evidence of continuity is missing | implemented | `state_inconsistent` and `POST /v1/recovery/reconcile`; `TestT12RestoredControlPlaneIssuesNothingUntilReconciled`, `TestT12RestoredConnectorDoesNoWorkUntilConfirmed` |
 
-### §10.2 Referentni test opterećenja
+### §10.2 Reference load test
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| 10.000 HTTP zahteva/s, 20.000 tokova, 200 sesija/s, 5.000 pravila | nije implementirano | Nema alata ni rezultata za to opterećenje |
-| Zagrevanje, dva sata rada, 24 sata stabilnosti | nije implementirano | Nema testa trajanja |
-| Merenje p50/p95 po scenariju | delimično | `TestT16NormalFlows` beleži p50, p95 i maksimum po koraku na jednoj mašini, uz važeće limite. Komentar testa kaže da brojevi opisuju tu mašinu i debug build |
-| Ponavljanje sa gubitkom zone | delimično | `TestT15ZoneOutageAccess`: šest klijenata na loopback-u, tri zone |
-| CPU, RSS, deskriptori, cena po milionu odluka | nije implementirano | Ne meri se |
+| 10,000 HTTP requests/s, 20,000 flows, 200 sessions/s, 5,000 rules | partial | `TestReferenceLoad` ([internal/lab/load_test.go](../internal/lab/load_test.go)) runs all four at once on the real components. On one 10-core Mac: 10,005 HTTP requests/s, 201 sessions/s, 5,000 rules, 6,063 concurrent flows all alive at the end; macOS loopback has about 16,000 ephemeral ports and a flow takes two, so 20,000 flows are run by the CI job "Reference load" on Linux with HTTP and sessions scaled down. Everything shares one process, so the numbers are a lower bound, not a capacity figure |
+| Warm-up, two hours of operation, 24 hours of stability | not implemented | `TestReferenceLoad` runs for `STIT_LOAD_SECONDS` (60 s by default); no two-hour or 24-hour run has been made |
+| Measurement of p50/p95 per scenario | partial | `TestT16NormalFlows` records p50, p95 and the maximum per step on one machine, with the limits in force. The test's comment says the numbers describe that machine and a debug build |
+| Repetition with loss of a zone | partial | `TestT15ZoneOutageAccess`: six clients on loopback, three zones |
+| CPU, RSS, descriptors, cost per million decisions | partial | `TestReferenceLoad` reports CPU seconds, peak RSS and open descriptors of the test process and of the connector, and CPU milliseconds per 1,000 operations (all operations together, not per decision) |
 
-### §10.3 Matrica otkaza
+### §10.3 Failure matrix
 
-Ponašanje po izvršnoj tački, kodovi razloga i testovi su u
-[otkazi.md](otkazi.md).
+Behaviour per enforcement point, reason codes and tests are in
+[failure-matrix.md](failure-matrix.md).
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Kontrolni API nedostupan | implementirano | `TestT10ControlLinkLost`, `TestStillValid` |
-| IdP nedostupan | delimično | Nova prijava ne može bez IdP-a; postojeći tokeni važe do isteka. Nema namenskog testa |
-| Agent prijavi slabiji profil | delimično | Dokaz `sandbox-isolation` pada i nivo zaštite se uklanja; događaj `sandbox.inactive` ide u trag. Izdvajanje servisa je ručna akcija u incidentu |
-| Broker ili skladište kvota nedostupno | implementirano | `TestUnavailableFailsClosed`, `TestT13NoBindingEffectWithoutARecord` |
-| Audit odredište nedostupno, lokalni red pun | implementirano | `TestQueueFailsClosedWhenFull`, `TestT13NoPrivilegedChangeWithoutARecord`, `a_full_event_queue_refuses_new_flows`. Go red je šifrovan na disku (`TestQueuePersistenceIsEncryptedAndGapFree`); red konektora je u memoriji, trajan je samo brojač |
-| Otkaz releja | implementirano | `TestT15ZoneOutageAccess`, `restart_keeps_policy_and_redial_recovers_the_tunnel` |
-| Sumnja na ključ izdavaoca | delimično | Opoziv po `kid` postoji u skupu opoziva (`keys`). Procedura novog domena poverenja ne postoji |
-| Nedozvoljeno odstupanje sata | delimično | Dozvole, dokazi i lease imaju stroge granice (`grant_not_yet_valid`, `proof_stale`, lease `iat > now + 5`). Detekcija odstupanja sata i alarm ne postoje |
+| Control API unavailable | implemented | `TestT10ControlLinkLost`, `TestStillValid` |
+| IdP unavailable | partial | A new login is not possible without the IdP; existing tokens are valid until they expire. There is no dedicated test |
+| Agent reports a weaker profile | partial | The `sandbox-isolation` evidence fails and the protection level is removed; a `sandbox.inactive` event goes to the trail. Isolating the service is a manual action in an incident |
+| Broker or quota store unavailable | implemented | `TestUnavailableFailsClosed`, `TestT13NoBindingEffectWithoutARecord` |
+| Audit destination unavailable, local queue full | implemented | `TestQueueFailsClosedWhenFull`, `TestT13NoPrivilegedChangeWithoutARecord`, `a_full_event_queue_refuses_new_flows`. The Go queue is encrypted on disk (`TestQueuePersistenceIsEncryptedAndGapFree`); the connector's queue is in memory, only the counter is persistent |
+| Relay failure | implemented | `TestT15ZoneOutageAccess`, `restart_keeps_policy_and_redial_recovers_the_tunnel` |
+| Suspected issuer key compromise | partial | Revocation by `kid` exists in the revocation set (`keys`). A procedure for a new trust domain does not exist |
+| Impermissible clock skew | partial | Grants, proofs and leases have strict limits (`grant_not_yet_valid`, `proof_stale`, lease `iat > now + 5`). Clock skew detection and alerting do not exist |
 
-## §11 Bezbedan razvoj, privatnost i rad tima
+## §11 Secure development, privacy and team operations
 
-| Stavka iz specifikacije | Status | Dokaz ili razlog |
+| Specification item | Status | Evidence or reason |
 |---|---|---|
-| Zaključane zavisnosti | implementirano | `go.sum`, `agent/Cargo.lock`, `ui/pnpm-lock.yaml` |
-| CI | implementirano | [.github/workflows/ci.yml](../.github/workflows/ci.yml): Rust, Go sa PostgreSQL-om, T04 pod root-om, konzola |
-| Izolovani build poslovi sa kratkotrajnim identitetom | nije implementirano | CI nema posebne mere izolacije ni identiteta |
-| SBOM, provera porekla, potpis izdanja | nije implementirano | Pretraga po `sbom`, `cyclonedx`, `spdx`, `slsa` ne daje pogodak |
-| Agent prihvata samo potpisane deklarativne izmene, nema udaljene komande | implementirano | Jedini ulaz je paket sa pragom potpisa; `without_a_valid_bundle_nothing_is_authorised` |
-| Privilegovani helper proverava lokalnog pozivaoca | nije implementirano | Nema takvog helpera |
-| Kanal nadogradnje sa zaštitom od povratka verzije | nije implementirano | Postoji samo `minAgentVersion` u paketu (`bundle_agent_too_old`) |
-| `security.txt`, trijaža ranjivosti | nije implementirano | Nema u repozitorijumu |
-| Ne čuvati sadržaj zahteva, tokene i ključeve | implementirano | Događaji nose samo identifikatore ([contracts.md](contracts.md) §8); redigovanje u `listAudit`; konektor beleži dozvole samo po `jti` |
-| Rokovi čuvanja 30 i 180 dana | nije implementirano | Nema podešavanja ni brisanja po isteku |
-| Potpisani kontrolni zbirovi u nezavisno skladište | delimično | [internal/audit/checkpoint.go](../internal/audit/checkpoint.go), `FileAnchor`; `TestCheckpointsDetectRewriteAndTruncation`. Nezavisnost zavisi od toga gde je direktorijum |
-| Otkrivanje preskočenog događaja | implementirano | `TestTrackerSeesGapsAndDuplicates`, `TestEventGapsAreRecorded` |
-| Dežurstvo i operativne procedure | nije implementirano | Organizaciona stavka; nema dokumenta u repozitorijumu |
+| Locked dependencies | implemented | `go.sum`, `agent/Cargo.lock`, `ui/pnpm-lock.yaml` |
+| CI | implemented | [.github/workflows/ci.yml](../.github/workflows/ci.yml): Rust, Go with PostgreSQL, T04 under root, console |
+| Isolated build jobs with a short-lived identity | not implemented | CI has no specific isolation or identity measures |
+| SBOM, provenance verification, release signing | not implemented | A search for `sbom`, `cyclonedx`, `spdx`, `slsa` gives no hit |
+| The agent accepts only signed declarative changes, no remote commands | implemented | The only input is a bundle with a signature threshold; `without_a_valid_bundle_nothing_is_authorised` |
+| A privileged helper verifies the local caller | not implemented | There is no such helper |
+| An update channel with protection against version rollback | not implemented | There is only `minAgentVersion` in the bundle (`bundle_agent_too_old`) |
+| `security.txt`, vulnerability triage | not implemented | Not in the repository |
+| Do not store request content, tokens and keys | implemented | Events carry only identifiers ([contracts.md](contracts.md) §8); redaction in `listAudit`; the connector records grants only by `jti` |
+| Retention periods of 30 and 180 days | not implemented | No settings and no deletion on expiry |
+| Signed checksums in an independent store | partial | [internal/audit/checkpoint.go](../internal/audit/checkpoint.go), `FileAnchor`; `TestCheckpointsDetectRewriteAndTruncation`. Independence depends on where the directory is |
+| Detection of a skipped event | implemented | `TestTrackerSeesGapsAndDuplicates`, `TestEventGapsAreRecorded` |
+| On-call and operational procedures | not implemented | An organisational item; there is no document in the repository |
 
-## §12 Verifikacija i kriterijumi za isporuku
+## §12 Verification and delivery criteria
 
-Testovi u [internal/lab](../internal/lab/) pokreću pravi `stit-connector`.
-Preskaču se ako binarni fajl nije izgrađen (`cargo build -p stit-connector`).
+The tests in [internal/lab](../internal/lab/) run the real `stit-connector`.
+They are skipped if the binary has not been built (`cargo build -p stit-connector`).
 
-| ID | Status | Test i uslovi |
+| ID | Status | Test and conditions |
 |---|---|---|
-| T01 | implementirano | `TestT01NoIdentityNoConnection` ([acceptance_test.go](../internal/lab/acceptance_test.go)) |
-| T02 | implementirano | `TestT02DirectPathsAreClosedOrUnverified`; preskače se na mašini koja ima samo loopback adresu |
-| T03 | implementirano | `TestT03AmbiguousRequestsNeverReachTheApplication` ([gateway_test.go](../internal/gateway/gateway_test.go)) |
-| T04 | implementirano | `t04_profile_alone_keeps_a_taken_over_process_inside_its_own_application`, `t04_dedicated_users_close_another_applications_unix_socket` ([t04_takeover.rs](../agent/crates/stit-sandbox/tests/t04_takeover.rs)); samo Linux; druga polovina traži root |
-| T05 | implementirano | `TestT05ForeignDataNeverLeaves`, `TestT05PoolKeepsOrganisationsApart` ([business_test.go](../internal/lab/business_test.go)); drugi traži PostgreSQL (`STIT_TEST_DATABASE_URL`) |
-| T06 | implementirano | `TestT06OneGrantOneBindingResult` |
-| T07 | implementirano | `TestT07ApprovalIsBoundToWhatWasApproved` |
-| T08 | implementirano | `TestT08SharedCeilingsHoldForAThousandClients`; klijenti su sintetički, u jednom procesu |
-| T09 | implementirano | `TestT09RevokingAParentEndsEveryDescendant` |
-| T10 | implementirano | `TestT10ControlLinkLost`, `TestT10OldAndUnsignedPoliciesAreNotTaken`; lease je 4 s osim sa `STIT_ACCEPTANCE_FULL`, kada je 60 s |
-| T11 | implementirano | `TestT11PolicyThatCutsManagementDoesNotSpread` |
-| T12 | implementirano | `TestT12RestoredConnectorDoesNoWorkUntilConfirmed`, `TestT12RestoredControlPlaneIssuesNothingUntilReconciled` |
-| T13 | implementirano | `TestT13NoPrivilegedChangeWithoutARecord` ([t13_test.go](../internal/control/t13_test.go)), `TestT13NoBindingEffectWithoutARecord` |
-| T14 | implementirano | `TestT14InterruptedIssuanceYieldsOneLicense`, `TestT14OnlyAConfirmedPurchaseEarnsALicense`, `TestT14ReconciliationFinishesWithoutSigning` |
-| T15 | implementirano | `TestT15ZoneOutageAccess`, `TestT15ZoneOutageKeepsConfirmedObligations` ([zone_test.go](../internal/lab/zone_test.go)); drugi koristi PostgreSQL kad je dostupan |
-| T16 | implementirano | `TestT16NormalFlows` ([flows_test.go](../internal/lab/flows_test.go)); korak sa bazom se preskače bez PostgreSQL-a na TCP-u |
+| T01 | implemented | `TestT01NoIdentityNoConnection` ([acceptance_test.go](../internal/lab/acceptance_test.go)) |
+| T02 | implemented | `TestT02DirectPathsAreClosedOrUnverified`; skipped on a machine that has only a loopback address |
+| T03 | implemented | `TestT03AmbiguousRequestsNeverReachTheApplication` ([gateway_test.go](../internal/gateway/gateway_test.go)) |
+| T04 | implemented | `t04_profile_alone_keeps_a_taken_over_process_inside_its_own_application`, `t04_dedicated_users_close_another_applications_unix_socket` ([t04_takeover.rs](../agent/crates/stit-sandbox/tests/t04_takeover.rs)); Linux only; the second half requires root |
+| T05 | implemented | `TestT05ForeignDataNeverLeaves`, `TestT05PoolKeepsOrganisationsApart` ([business_test.go](../internal/lab/business_test.go)); the second requires PostgreSQL (`STIT_TEST_DATABASE_URL`) |
+| T06 | implemented | `TestT06OneGrantOneBindingResult` |
+| T07 | implemented | `TestT07ApprovalIsBoundToWhatWasApproved` |
+| T08 | implemented | `TestT08SharedCeilingsHoldForAThousandClients`; the clients are synthetic, in one process |
+| T09 | implemented | `TestT09RevokingAParentEndsEveryDescendant` |
+| T10 | implemented | `TestT10ControlLinkLost`, `TestT10OldAndUnsignedPoliciesAreNotTaken`; the lease is 4 s except with `STIT_ACCEPTANCE_FULL`, when it is 60 s |
+| T11 | implemented | `TestT11PolicyThatCutsManagementDoesNotSpread` |
+| T12 | implemented | `TestT12RestoredConnectorDoesNoWorkUntilConfirmed`, `TestT12RestoredControlPlaneIssuesNothingUntilReconciled` |
+| T13 | implemented | `TestT13NoPrivilegedChangeWithoutARecord` ([t13_test.go](../internal/control/t13_test.go)), `TestT13NoBindingEffectWithoutARecord` |
+| T14 | implemented | `TestT14InterruptedIssuanceYieldsOneLicense`, `TestT14OnlyAConfirmedPurchaseEarnsALicense`, `TestT14ReconciliationFinishesWithoutSigning` |
+| T15 | implemented | `TestT15ZoneOutageAccess`, `TestT15ZoneOutageKeepsConfirmedObligations` ([zone_test.go](../internal/lab/zone_test.go)); the second uses PostgreSQL when it is available |
+| T16 | implemented | `TestT16NormalFlows` ([flows_test.go](../internal/lab/flows_test.go)); the database step is skipped without PostgreSQL over TCP |
 
-| Uslov pre produkcije | Status | Dokaz ili razlog |
+| Pre-production condition | Status | Evidence or reason |
 |---|---|---|
-| Potvrđeni T01–T16 za svaki profil | delimično | Testovi postoje i rade na jednoj mašini preko loopback-a. Profil „jednokratni“ ne postoji |
-| Nezavisan bezbednosni pregled | nije implementirano | Nema zapisa o pregledu |
-| Test vraćanja prethodne verzije | implementirano | `TestRollback`, `TestRollbackKeepsRevocations` |
-| Vežba gubitka zone | delimično | `TestT15…` u laboratoriji; ne na odvojenim hostovima |
-| Vežba oporavka ključeva | nije implementirano | Nema procedure ni testa |
+| T01–T16 confirmed for every profile | partial | The tests exist and run on one machine over loopback. The "ephemeral" profile does not exist |
+| Independent security review | not implemented | There is no record of a review |
+| Rollback to the previous version test | implemented | `TestRollback`, `TestRollbackKeepsRevocations` |
+| Zone loss drill | partial | `TestT15…` in the lab; not on separate hosts |
+| Key recovery drill | not implemented | No procedure and no test |
 
-## §13 Plan isporuke
+## §13 Delivery plan
 
-Ovde se ne ocenjuju rokovi. Navodi se samo koji rezultati faza postoje u kodu.
+Deadlines are not assessed here. Only which phase results exist in the code is
+listed.
 
-| Faza | Status | Šta postoji |
+| Phase | Status | What exists |
 |---|---|---|
-| 0 · Granice i ugovori | implementirano | [model-pretnji.md](model-pretnji.md), [contracts.md](contracts.md), [adr/](adr/), laboratorija u [internal/lab](../internal/lab/), primer u [examples/workshop](../examples/workshop/) |
-| 1 · Vidljivost | implementirano | Agent za čitanje, inventar, graf izloženosti, simulacija, CLI |
-| 2 · Privatni pristup | implementirano | Konektor, relej, OIDC, mTLS, autorizacija, opoziv, revizioni trag; T01, T02, T10, T11 |
-| 3 · Izolacija i javni gateway | delimično | Gateway i profil „izolovani“ postoje; T03 i T04. Izlazni proxy nije povezan u binarni fajl; nftables i systemd se samo generišu. T16 nije rađen na PHP, Node i nativnom servisu, već na zamenskim servisima u testu |
-| 4 · Operacije i budžeti | implementirano | Broker porudžbina i licenci, delegacija, budžeti, idempotentnost; T05–T09, T14 |
-| 5 · Otpornost | delimično | Više zona, izolacija organizacija, oporavak posle vraćanja baze; T12, T13, T15. SIEM je samo webhook; kontrolisane nadogradnje i merenje kapaciteta ne postoje |
-| 6 · Nezavisna validacija | nije implementirano | Nema pilot okruženja ni revizije u repozitorijumu |
-| §13.2 Postepeno uvođenje 5%, 25%, 100% | implementirano | `Stages` (podrazumevano 5, 25, 100), `Soak`; `TestStagedRolloutHaltsOnRejection` |
-| §13.2 Automatsko zaustavljanje: odbijen paket ili instanca koja zaćuti | implementirano | `tick` u [releases.go](../internal/control/releases.go); `TestStagedRolloutHaltsOnRejection`, `TestRolloutHaltsWhenCanaryGoesSilent` |
-| §13.2 Automatsko zaustavljanje: porast grešaka 0,5 p.p. ili rast p99 preko 20% | nije implementirano | Objava ne čita metrike grešaka ni kašnjenja |
-| §13.2 Novo nedozvoljeno pravo zaustavlja objavu | delimično | Simulacija prijavljuje `newAllows`; objava se odbija samo kad revizija kida upravljanje (`release_breaks_management`) |
+| 0 · Boundaries and contracts | implemented | [threat-model.md](threat-model.md), [contracts.md](contracts.md), [adr/](adr/), the lab in [internal/lab](../internal/lab/), the example in [examples/workshop](../examples/workshop/) |
+| 1 · Visibility | implemented | Read-only agent, inventory, exposure graph, simulation, CLI |
+| 2 · Private access | implemented | Connector, relay, OIDC, mTLS, authorisation, revocation, audit trail; T01, T02, T10, T11 |
+| 3 · Isolation and public gateway | partial | The gateway and the "isolated" profile exist; T03 and T04. The egress proxy runs as `stit-egress`; nftables and systemd are only generated. T16 was not run on PHP, Node and a native service, but on stand-in services in the test |
+| 4 · Operations and budgets | implemented | Order and license broker, delegation, budgets, idempotency; T05–T09, T14 |
+| 5 · Resilience | partial | Several zones, organisation isolation, recovery after a database restore; T12, T13, T15. SIEM is only a webhook; controlled upgrades and capacity measurement do not exist |
+| 6 · Independent validation | not implemented | No pilot environment and no review in the repository |
+| §13.2 Staged rollout 5%, 25%, 100% | implemented | `Stages` (5, 25, 100 by default), `Soak`; `TestStagedRolloutHaltsOnRejection` |
+| §13.2 Automatic halt: rejected bundle or an instance that goes silent | implemented | `tick` in [releases.go](../internal/control/releases.go); `TestStagedRolloutHaltsOnRejection`, `TestRolloutHaltsWhenCanaryGoesSilent` |
+| §13.2 Automatic halt: error rise of 0.5 p.p. or p99 growth over 20% | not implemented | The release does not read error or latency metrics |
+| §13.2 A new impermissible right halts the release | partial | Simulation reports `newAllows`; the release is refused only when the revision cuts management (`release_breaks_management`) |
 
-## §14 Glavne odluke
+## §14 Key decisions
 
-Od sedam odluka iz §14, kod odstupa samo u izboru mehanizama, ne u samim
-odlukama. Pristup po servisu, odvojen javni i privatni ulaz, lokalna
-evaluacija potpisanih politika, poslovni broker i deterministička ovlašćenja
-su sprovedeni. „Izolacija prema vrsti servisa“ je sprovedena za dva od tri
-profila.
+Of the seven decisions in §14, the code deviates only in the choice of
+mechanisms, not in the decisions themselves. Per-service access, separate
+public and private entry points, local evaluation of signed policies, the
+business broker and deterministic authorisations are implemented. "Isolation
+by service type" is implemented for two of the three profiles.
 
-## Odstupanja od specifikacije
+## Deviations from the specification
 
-Mesta gde kod namerno radi drugačije nego što specifikacija predlaže:
+Places where the code deliberately works differently from what the
+specification proposes:
 
-- **Odluke.** Umesto lokalnog OPA koristi se sopstveni deterministički
-  mehanizam ([internal/decision](../internal/decision/)). Vidi
+- **Decisions.** Instead of a local OPA, a native deterministic engine is used
+  ([internal/decision](../internal/decision/)). See
   [ADR 0001](adr/0001-native-decision-engine.md).
-- **Javni gateway.** Umesto Envoy-a sa ext_authz i xDS koristi se sopstveni Go
-  proces sa strogim čitačem HTTP/1.1 zaglavlja
-  ([internal/gateway](../internal/gateway/)). Konfiguracija stiže kao isti
-  potpisani paket politika, ne preko xDS-a.
-- **Identitet servisa.** Umesto SPIRE-a koristi se organizacijski CA sa SPIFFE
-  URI SAN ([internal/identity](../internal/identity/)).
-- **Klijent → relej.** Specifikacija navodi HTTP/2 CONNECT sa mTLS. Kod
-  koristi TLS 1.3 i HTTP/1.1 `CONNECT <servis>:443`, jedan tok po TLS vezi,
-  bez klijentskog sertifikata. Klijenta dokazuju dozvola i dokaz posedovanja
-  ključa. HTTP/2 i mTLS važe na strani konektor → relej. Vidi
-  [ADR 0003](adr/0003-reverse-tunnel.md) i [ADR 0004](adr/0004-proof-of-possession-grants.md).
-- **Javni HTTP.** Samo HTTP/1.1; pokušaj HTTP/2 se odbija kodom
+- **Public gateway.** Instead of Envoy with ext_authz and xDS, its own Go
+  process with a strict HTTP/1.1 header reader is used
+  ([internal/gateway](../internal/gateway/)). Configuration arrives as the same
+  signed policy bundle, not via xDS.
+- **Service identity.** Instead of SPIRE, an organisation CA with a SPIFFE URI
+  SAN is used ([internal/identity](../internal/identity/)).
+- **Client → relay.** The specification states HTTP/2 CONNECT with mTLS. The
+  code uses TLS 1.3 and HTTP/1.1 `CONNECT <service>:443`, one flow per TLS
+  connection, without a client certificate. The client is proven by the grant
+  and the proof of key possession. HTTP/2 and mTLS apply on the connector →
+  relay side. See [ADR 0003](adr/0003-reverse-tunnel.md) and
+  [ADR 0004](adr/0004-proof-of-possession-grants.md).
+- **Public HTTP.** HTTP/1.1 only; an HTTP/2 attempt is refused with the code
   `unsupported_http_version`.
-- **Profil „jednokratni“.** U politici se zove `ephemeral`. Pokretač ga ne
-  može ispuniti i zato ne startuje workload.
-- **Ime polja pri objavi.** Specifikacija kaže „očekivana revizija“; polje je
-  `expectedStable`.
-- **Entiteti.** Sesije, instance, dokazi, nalazi, incidenti i delegacije su
-  JSON dokumenti u jednoj tabeli (`documents`), ne zasebne tabele.
-- **Revizioni trag.** Lanac hash-eva je u istoj PostgreSQL bazi kao i
-  konfiguracija; izvan baze idu samo potpisane kontrolne tačke. Vidi
+- **The "ephemeral" profile.** In the policy it is called `ephemeral`. The
+  launcher cannot satisfy it and therefore does not start the workload.
+- **Field name at release.** The specification says "expected revision"; the
+  field is `expectedStable`.
+- **Entities.** Sessions, instances, evidence, findings, incidents and
+  delegations are JSON documents in one table (`documents`), not separate
+  tables.
+- **Audit trail.** The hash chain is in the same PostgreSQL database as the
+  configuration; only signed checkpoints go outside the database. See
   [ADR 0006](adr/0006-postgresql-rls-audit-chain-outbox.md).
-- **Lokalni red događaja.** Red u Go izvršnim tačkama je šifrovan na disku.
-  Red konektora i agenta je u memoriji; na disku je samo brojač.
-- **Passkeys.** STIT ne sprovodi WebAuthn. Veruje `amr` tvrdnji pinovanog
-  IdP-a.
-- **Mrežni sloj.** Specifikacija traži da lokalni agent primenjuje tokove i da
-  odvojeni sloj ponavlja zabrane. Agent samo čita; izlaz ograničavaju
-  Landlock portovi u pokretaču i izlazni proxy kao biblioteka.
+- **Local event queue.** The queue in the Go enforcement points is encrypted on
+  disk. The connector's and agent's queue is in memory; only the counter is on
+  disk.
+- **Passkeys.** STIT does not enforce WebAuthn. It trusts the `amr` claim of
+  the pinned IdP.
+- **Network layer.** The specification requires the local agent to enforce
+  flows and a separate layer to repeat prohibitions. The agent is read-only;
+  egress is restricted by Landlock ports in the launcher and by the egress
+  proxy as a library.

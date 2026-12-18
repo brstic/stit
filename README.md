@@ -6,235 +6,273 @@
 </p>
 
 <p align="center">
-  <b>Zaštita aplikacija, servera i mrežnih servisa koja pretpostavlja da je napadač već preuzeo aplikaciju.</b>
+  <b>Zero-trust protection for applications, servers and network services — built on the assumption that an attacker has already taken over an application.</b>
 </p>
 
 <p align="center">
   <a href="https://github.com/brstic/stit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/brstic/stit/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Go" src="https://img.shields.io/badge/Go-kontrolna%20ravan-2B50D8">
-  <img alt="Rust" src="https://img.shields.io/badge/Rust-konektor%20%C2%B7%20sandbox-2B50D8">
-  <img alt="Vue" src="https://img.shields.io/badge/Vue-konzola-2B50D8">
-  <img alt="T01–T16" src="https://img.shields.io/badge/prijemni%20testovi-T01%E2%80%93T16-1F7A4D">
+  <img alt="Go" src="https://img.shields.io/badge/Go-control%20plane-2B50D8">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-connector%20%C2%B7%20sandbox-2B50D8">
+  <img alt="Vue" src="https://img.shields.io/badge/Vue-console-2B50D8">
+  <img alt="T01–T16" src="https://img.shields.io/badge/acceptance%20tests-T01%E2%80%93T16-1F7A4D">
 </p>
 
 ---
 
-STIT stoji između ljudi, programa i servisa jedne organizacije. Nijedna veza ne
-postoji dok je ne odobri potpisana politika, nijedna dozvola ne traje duže nego
-što mora, a svaka poslovna radnja koja nešto menja ima jedan ishod i jedan
-zapis. Ako napadač preuzme proces aplikacije, dobija samo ono što je taj proces
-u tom trenutku smeo — ne tuđe fajlove, ne glavni ključ, ne nove izlazne veze,
-ne tuđe podatke kroz zajednički keš.
+*Štit* is Serbian for *shield*.
+
+STIT stands between the people, programs and services of an organisation. No
+connection exists until a signed policy allows it, no permission lasts longer
+than it has to, and every business action that changes something has exactly
+one outcome and one record. A process that is taken over gets only what that
+process was allowed at that moment — not another application's files, not the
+master key, not new outbound connections, not another tenant's data through a
+shared cache.
 
 <p align="center">
-  <img src="docs/img/screens/home.png" alt="Konzola: pregled organizacije" width="900">
+  <img src="docs/img/screens/home.png" alt="Console: organisation overview" width="900">
 </p>
 
-## Sadržaj
+## Contents
 
-- [Šta radi](#šta-radi)
-- [Kako je sastavljen](#kako-je-sastavljen)
-- [Prijemni kriterijumi T01–T16](#prijemni-kriterijumi-t01t16)
-- [Izmereno](#izmereno)
-- [Konzola](#konzola)
-- [Brzi početak](#brzi-početak)
-- [Repozitorijum](#repozitorijum)
-- [Šta nije urađeno](#šta-nije-urađeno)
-- [Dokumentacija](#dokumentacija)
+- [What it does](#what-it-does)
+- [How it is built](#how-it-is-built)
+- [Acceptance criteria T01–T16](#acceptance-criteria-t01t16)
+- [Measured](#measured)
+- [Console](#console)
+- [Quick start](#quick-start)
+- [Repository layout](#repository-layout)
+- [What is not done](#what-is-not-done)
+- [Documentation](#documentation)
 
-## Šta radi
+## What it does
 
 | | |
 |---|---|
-| **Privatni servisi bez otvorenih portova** | Konektor u privatnoj mreži sam otvara vezu ka relejima. Baza i SSH nemaju javni ulaz; direktan put se meri (IPv4, IPv6, segment) i prikazuje kao „zatvoren“ ili „neprovereno“, nikad kao pretpostavka. |
-| **Kratke dozvole vezane za ključ** | Dozvola je potpisani JWS vezan za ključ uređaja (`cnf.jkt`) i važi uz dokaz posedovanja. Za kritične servise zakup traje najviše 60 s: kad kontrolna ravan nestane, sesija se gasi. |
-| **Politika kao potpisani paket** | Nacrt → provera → simulacija nad stvarnim tokovima → odobrenje drugog lica → paket sa dva potpisa (kontrolna ravan + nezavisni potpisnik) → uvođenje po fazama sa automatskim zaustavljanjem. Stariji ili nepotpisan paket se ne prihvata. |
-| **Opoziv za delić sekunde** | Opoziv osobe, sesije ili AI zadatka zatvara i tokove koji su već otvoreni. Opoziv roditeljskog zadatka gasi sve potomke. |
-| **Javni HTTP sa jednim tumačenjem** | Gateway odbija dvosmislene zahteve (dupli `Content-Length`, `TE`+`CL`, kodirane kose crte…), proverava šeme, limite, WebSocket, potpis webhooka i stavlja upload u karantin. |
-| **Poslovne radnje sa namerom** | Povraćaj novca ili izdavanje licence ide kroz posrednika: odobrenje važi samo za tačne parametre, jedna namera daje jedan ishod i posle prekida veze, a efekat bez zapisa u reviziji se ne dešava. |
-| **Izolacija preuzetog procesa** | `stit-sandbox` primenjuje Landlock, seccomp, poseban korisnik i limite; proverava ih iznutra i prijavljuje dokaz. |
-| **AI agenti u ime ljudi** | Zadatak ima vlasnika, rok, budžet i spisak alata; podzadatak dobija presek prava i troši isti budžet. |
-| **Odbrana od automatizacije** | Atomske rezervacije budžeta po osobi, organizaciji i servisu; zajednički plafon za hiljade klijenata; deterministički detektor anomalija sa jedinom automatskom reakcijom — vremenski ograničenim smanjenjem kvote jednog identiteta. |
-| **Odlazak zaposlenog** | SCIM 2.0 iz IdP-a (Entra ID, Okta): deaktivacija opoziva sve sesije i dozvole osobe u svim okruženjima i blokira novu prijavu. |
-| **Revizija koja se ne može preskočiti** | Lanac heševa sa nezavisnim kontrolnim tačkama. Ako revizija ne prima zapise, privilegovane promene se ne dešavaju. |
+| **Private services without open ports** | A connector inside the private network dials out to the relays. Databases and SSH have no public entry; the direct path is measured (IPv4, IPv6, segment) and shown as *closed* or *unverified* — never assumed. |
+| **Short-lived, key-bound grants** | A grant is a signed JWS bound to the device key (`cnf.jkt`) and is only valid with a proof of possession. Critical services run on a lease of at most 60 s: when the control plane disappears, the session ends. |
+| **Policy as a signed bundle** | Draft → validation → simulation against recorded decisions → approval by a second person → bundle with two signatures (control plane + independent cosigner) → staged rollout that halts on its own. An older or unsigned bundle is never taken. |
+| **Revocation in a fraction of a second** | Revoking a person, a session or an AI task also closes the flows that are already open. Revoking a parent task ends all its descendants. |
+| **Public HTTP with one reading** | The gateway refuses ambiguous requests (duplicate `Content-Length`, `TE`+`CL`, encoded slashes, …), checks schemas, limits, WebSocket traffic and webhook signatures, and quarantines uploads. |
+| **Business actions with intent** | A refund or a licence goes through a broker: an approval is valid only for the exact parameters, one intent gives one outcome even across lost connections, and an effect without an audit record does not happen. |
+| **Containing a taken-over process** | `stit-sandbox` applies Landlock, seccomp, a dedicated user and resource limits, checks them from inside the process and reports the evidence. |
+| **AI agents acting for people** | A task has an owner, a deadline, a budget and a list of tools; a sub-task gets the intersection of rights and spends the same budget. |
+| **Defence against automation** | Atomic budget reservations per person, organisation and service; one shared ceiling for thousands of clients; a deterministic anomaly detector whose only automatic reaction is a bounded, time-limited budget reduction for one identity. |
+| **Outbound traffic by rule only** | `stit-egress` resolves names itself, checks every address in the answer, refuses blind tunnels where methods or paths are restricted, and does not follow redirects. |
+| **Offboarding** | SCIM 2.0 from the identity provider (Entra ID, Okta): deactivating a person revokes every session and grant in every environment and blocks new sign-ins. |
+| **An audit trail that cannot be skipped** | A hash chain with independent checkpoints. If the trail cannot take an entry, the privileged change does not happen. |
 
-## Kako je sastavljen
+## How it is built
 
 <p align="center">
-  <img src="docs/diagrams/arhitektura.svg" alt="Arhitektura STIT-a" width="100%">
+  <img src="docs/diagrams/architecture.svg" alt="STIT architecture" width="100%">
 </p>
 
-| Deo | Jezik | Gde | Uloga |
+| Part | Language | Where | Role |
 |---|---|---|---|
-| Kontrolna ravan | Go | [`cmd/stit-control`](cmd/stit-control), [`internal/control`](internal/control) | API v1, odluke, dozvole, politike, uvođenje, opoziv, revizija, anomalije, oporavak posle vraćanja iz rezervne kopije |
-| Nezavisni potpisnik | Go | [`cmd/stit-signer`](cmd/stit-signer), [`internal/signer`](internal/signer) | drugi potpis paketa politike posle sopstvene provere |
-| Relej | Go | [`cmd/stit-relay`](cmd/stit-relay), [`internal/relay`](internal/relay) | spaja klijenta i konektor; ne vidi sadržaj; više zona |
-| Konektor | Rust | [`agent/crates/stit-connector`](agent/crates/stit-connector) | izlazna veza ka relejima, provera dozvole i paketa, zatvaranje tokova |
-| Host agent i sandbox | Rust | [`agent/crates/stit-agent`](agent/crates/stit-agent), [`agent/crates/stit-sandbox`](agent/crates/stit-sandbox) | inventar, profil izolacije, probe i dokazi |
-| Gateway | Go | [`cmd/stit-gateway`](cmd/stit-gateway), [`internal/gateway`](internal/gateway) | javni HTTP, WebSocket, webhook, upload |
-| Posrednik operacija | Go | [`cmd/stit-broker`](cmd/stit-broker), [`internal/broker`](internal/broker) | poslovne radnje sa namerom, odobrenja, licence |
-| Potpisnik licenci | Go | [`cmd/stit-license-signer`](cmd/stit-license-signer) | izolovan ključ za licence |
-| Izlazni posrednik | Go | [`cmd/stit-egress`](cmd/stit-egress), [`internal/egress`](internal/egress) | izlazne veze samo po pravilu, provera svake adrese |
-| Konzola | Vue 3 + TS | [`ui`](ui) | pregled, izloženost, politike, incidenti, sesije |
-| CLI | Go | [`cmd/stit`](cmd/stit), [`internal/cli`](internal/cli) | PKI, prijava, uređaj, politike, `stit connect`, opoziv, revizija |
+| Control plane | Go | [`cmd/stit-control`](cmd/stit-control), [`internal/control`](internal/control) | API v1, decisions, grants, policy, rollout, revocation, audit, anomalies, SCIM, recovery after a restore from backup |
+| Independent signer | Go | [`cmd/stit-signer`](cmd/stit-signer), [`internal/signer`](internal/signer) | second signature on a policy bundle after its own checks |
+| Relay | Go | [`cmd/stit-relay`](cmd/stit-relay), [`internal/relay`](internal/relay) | joins client and connector; never sees content; several zones |
+| Connector | Rust | [`agent/crates/stit-connector`](agent/crates/stit-connector) | outbound link to the relays, verifies grants and bundles, closes flows |
+| Host agent and sandbox | Rust | [`agent/crates/stit-agent`](agent/crates/stit-agent), [`agent/crates/stit-sandbox`](agent/crates/stit-sandbox) | inventory, isolation profile, probes and evidence |
+| Gateway | Go | [`cmd/stit-gateway`](cmd/stit-gateway), [`internal/gateway`](internal/gateway) | public HTTP, WebSocket, webhooks, uploads |
+| Operation broker | Go | [`cmd/stit-broker`](cmd/stit-broker), [`internal/broker`](internal/broker) | business actions with intent, approvals, licences |
+| Licence signer | Go | [`cmd/stit-license-signer`](cmd/stit-license-signer) | isolated key for licences |
+| Egress proxy | Go | [`cmd/stit-egress`](cmd/stit-egress), [`internal/egress`](internal/egress) | outbound connections by rule only, every resolved address checked |
+| Console | Vue 3 + TS | [`ui`](ui) | overview, exposure, policy, incidents, sessions |
+| CLI | Go | [`cmd/stit`](cmd/stit), [`internal/cli`](internal/cli) | PKI, sign-in, device key, policy, `stit connect`, revocation, audit |
 
-Detaljno: [arhitektura](docs/arhitektura.md) · [ugovori na žici](docs/contracts.md) · [OpenAPI](api/openapi.yaml) · [odluke (ADR)](docs/adr).
+Every service exposes `/healthz`, `/readyz` and Prometheus `/metrics` on its health listener.
 
-## Prijemni kriterijumi T01–T16
+Details: [architecture](docs/architecture.md) · [wire contracts](docs/contracts.md) · [OpenAPI](api/openapi.yaml) · [decision records](docs/adr).
 
-Specifikacija (poglavlje 12) definiše šesnaest kriterijuma isporuke. Svaki je
-automatski test koji se izvršava u CI-ju. Testovi T01–T16 (osim T04) pokreću
-pravi Rust konektor, prave releje i kontrolnu ravan nad PostgreSQL-om; T04 se
-izvršava na Linux kernelu, i kao običan korisnik i kao root.
+## Acceptance criteria T01–T16
 
-| | Kriterijum | Test | Šta se proverava |
+The specification (chapter 12) defines sixteen delivery criteria. Each one is an
+automated test that runs in CI. T01–T16 (except T04) run the real Rust
+connector, real relays and the control plane on PostgreSQL; T04 runs on a Linux
+kernel, both as an unprivileged user and as root.
+
+| | Criterion | Test | What is checked |
 |---|---|---|---|
-| T01 | Bez identiteta nema veze | [`TestT01NoIdentityNoConnection`](internal/lab/acceptance_test.go) | bez dozvole, sa tuđim ključem, sa isteklom dozvolom: odredište ne vidi nijednu vezu |
-| T02 | Direktan put | [`TestT02DirectPathsAreClosedOrUnverified`](internal/lab/acceptance_test.go) | IPv4, IPv6 i privatni segment se mere; neprovereni segment ne dobija oznaku zaštite |
-| T03 | Dvosmislen HTTP | [`TestT03AmbiguousRequestsNeverReachTheApplication`](internal/gateway/gateway_test.go) | nijedan dvosmislen zahtev ne stiže do aplikacije |
-| T04 | Preuzet proces | [`t04_takeover.rs`](agent/crates/stit-sandbox/tests/t04_takeover.rs) | ne čita tuđi fajl, ne dolazi do tuđeg soketa, ne čita glavni ključ (Linux) |
-| T05 | Tuđi podaci kroz keš i pool | [`TestT05…`](internal/lab/business_test.go) | ni keš ni zajednički pool veza ne mešaju organizacije |
-| T06 | Jedna dozvola, jedan ishod | [`TestT06OneGrantOneBindingResult`](internal/lab/business_test.go) | ista dozvola u tri zone daje jedan obavezujući rezultat |
-| T07 | Izmena posle odobrenja | [`TestT07ApprovalIsBoundToWhatWasApproved`](internal/lab/business_test.go) | promenjen iznos, primalac ili predmet poništava odobrenje |
-| T08 | 1.000 klijenata | [`TestT08SharedCeilingsHoldForAThousandClients`](internal/lab/business_test.go) | zajednički plafon važi i za hiljadu klijenata; opoziv deluje odmah |
-| T09 | Opoziv AI zadatka | [`TestT09RevokingAParentEndsEveryDescendant`](internal/lab/acceptance_test.go) | opoziv roditelja zatvara tokove svih potomaka |
-| T10 | Gubitak kontrolne veze | [`TestT10…`](internal/lab/acceptance_test.go) | stara ili nepotpisana politika ne povećava prava; kritična sesija se gasi u roku zakupa |
-| T11 | Politika koja preseca upravljanje | [`TestT11PolicyThatCutsManagementDoesNotSpread`](internal/lab/acceptance_test.go) | simulacija ili prva faza zaustavlja uvođenje; nezavisan pristup ostaje |
-| T12 | Vraćanje iz rezervne kopije | [`TestT12…`](internal/lab/acceptance_test.go) | posle vraćanja ništa novo se ne izdaje dok operater ne uskladi stanje; opozvano ostaje opozvano |
-| T13 | Revizija nedostupna | [`TestT13…`](internal/control/t13_test.go) | bez zapisa nema privilegovane promene ni obavezujućeg efekta |
-| T14 | Jedna kupovina, jedna licenca | [`TestT14…`](internal/lab/business_test.go) | najviše jedna licenca i uz prekide; samo potvrđena uplata |
-| T15 | Ispad zone tokom merenja | [`TestT15…`](internal/lab/zone_test.go) | pristup ostaje dostupan; potvrđene obaveze se ne gube |
-| T16 | Normalni tokovi | [`TestT16NormalFlows`](internal/lab/flows_test.go) | web, WebSocket, SSH, baza, obračun, zakazan posao — sa izmerenim trajanjem i limitima |
-
-Pokretanje:
+| T01 | No identity, no connection | [`TestT01NoIdentityNoConnection`](internal/lab/acceptance_test.go) | without a grant, with someone else's key, with an expired grant: the destination sees no connection at all |
+| T02 | Direct path | [`TestT02DirectPathsAreClosedOrUnverified`](internal/lab/acceptance_test.go) | IPv4, IPv6 and the private segment are measured; an unverified segment gets no protection mark |
+| T03 | Ambiguous HTTP | [`TestT03AmbiguousRequestsNeverReachTheApplication`](internal/gateway/gateway_test.go) | no ambiguous request reaches the application |
+| T04 | Taken-over process | [`t04_takeover.rs`](agent/crates/stit-sandbox/tests/t04_takeover.rs) | cannot read another application's file, reach its socket or read the master key (Linux) |
+| T05 | Foreign data via cache or pool | [`TestT05…`](internal/lab/business_test.go) | neither the cache nor a shared connection pool mixes organisations |
+| T06 | One grant, one result | [`TestT06OneGrantOneBindingResult`](internal/lab/business_test.go) | the same grant in three zones yields one binding result |
+| T07 | Change after approval | [`TestT07ApprovalIsBoundToWhatWasApproved`](internal/lab/business_test.go) | a changed amount, recipient or subject voids the approval |
+| T08 | 1,000 clients | [`TestT08SharedCeilingsHoldForAThousandClients`](internal/lab/business_test.go) | the shared ceiling holds for a thousand clients; revocation acts at once |
+| T09 | Revoking an AI task | [`TestT09RevokingAParentEndsEveryDescendant`](internal/lab/acceptance_test.go) | revoking the parent closes the flows of all descendants |
+| T10 | Control link lost | [`TestT10…`](internal/lab/acceptance_test.go) | an old or unsigned policy grants nothing more; a critical session ends within the lease |
+| T11 | Policy that cuts management | [`TestT11PolicyThatCutsManagementDoesNotSpread`](internal/lab/acceptance_test.go) | simulation or the first stage stops the rollout; independent access remains |
+| T12 | Restore from backup | [`TestT12…`](internal/lab/acceptance_test.go) | after a restore nothing new is issued until an operator reconciles; what was revoked stays revoked |
+| T13 | Audit trail unavailable | [`TestT13…`](internal/control/t13_test.go) | no record, no privileged change and no binding effect |
+| T14 | One purchase, one licence | [`TestT14…`](internal/lab/business_test.go) | at most one licence, also across interruptions; only for a confirmed payment |
+| T15 | Zone outage under load | [`TestT15…`](internal/lab/zone_test.go) | access stays available; confirmed obligations are not lost |
+| T16 | Normal flows | [`TestT16NormalFlows`](internal/lab/flows_test.go) | web, WebSocket, SSH, database, billing, scheduled job — with measured durations and the limits in force |
 
 ```sh
-make acceptance          # T01–T16 sa izveštajem u .lab/report
-make test                # svi Go i Rust testovi (-race)
+make acceptance          # T01–T16, report in .lab/report
+make test                # every Go and Rust test (-race)
 ```
 
-## Izmereno
+## Measured
 
-Brojevi su sa razvojnog računara (Apple M-serija, debug build, sve na
-loopback-u). Opisuju jedno pokretanje, nisu obećanje; CI pravi isti izveštaj
-na Linuxu kao artefakt `acceptance-report`.
+Numbers from a development machine (Apple M-series, everything on loopback).
+They describe one run and are not a promise; CI produces the same report on
+Linux as the `acceptance-report` artifact.
 
-**Bezbednosne granice**
+**Security bounds**
 
-| Situacija | Rezultat |
+| Situation | Result |
 |---|---|
-| Kritična sesija posle gubitka kontrolne ravni (zakup 4 s u testu, najviše 60 s) | ugašena posle 3,2–3,3 s |
-| Opoziv delegiranog zadatka → zatvoreni tokovi svih potomaka | ≈ 33 ms |
-| Ispad jedne od tri zone pod opterećenjem (6 radnika, 410 zahteva) | 0 neuspelih, dostupnost 100 %, p50 71 ms / p95 106 ms / p99 127 ms |
-| Opoziv izdat tokom ispada zone | primenjen za 88 ms |
-| 60 povraćaja, 21 prekinut gubitkom zone | 60 potvrđenih, 60 zapisanih, nijedan dupli |
+| Critical session after the control plane is lost (lease 4 s in the test, at most 60 s) | ended after 3.2–3.3 s |
+| Revoking a delegated task → flows of all descendants closed | ≈ 33 ms |
+| One of three zones lost under load (6 clients, 410 probes) | 0 failed, 100 % available, p50 71 ms / p95 106 ms / p99 127 ms |
+| Revocation issued during the zone outage | applied in 88 ms |
+| 60 refunds, 21 interrupted by the zone loss | 60 confirmed, 60 recorded, none twice |
 
-**Normalni tokovi (T16)**
+In the T15 access test a client repeats, once, a flow that was cut while open
+by the loss of its zone (as a real client does); such repeats are counted and
+reported, and a failure after the repeat fails the test.
 
-| Tok | Korak | p50 | p95 | Limiti na snazi |
+**Normal flows (T16)**
+
+| Flow | Step | p50 | p95 | Limits in force |
 |---|---|---:|---:|---|
-| web | `GET /products/{sku}` direktno ka aplikaciji | 0,05 ms | 0,08 ms | — |
-| web | isto kroz gateway (TLS 1.3, ≈ 8 KiB) | 0,11 ms | 0,25 ms | zaglavlja ≤ 16 KiB, odgovor ≤ 8 MiB, 600/min po klijentu |
-| web | `POST /cart/items` (prijavljen kupac, JSON šema) | 0,09 ms | 0,20 ms | telo ≤ 2 KiB |
-| web | webhook plaćanja (HMAC) | 0,08 ms | 0,18 ms | potpis ≤ 300 s star |
-| WebSocket | poruka ≈ 220 B tamo i nazad | 0,03 ms | 0,06 ms | poruka ≤ 4 KiB, veza ≤ 3600 s |
-| SSH | od zahteva za sesiju do prve komande | 15,2 ms | 15,2 ms | sesija ≤ 3600 s, uređaj obavezan |
-| SSH | komanda preko otvorene veze | 0,22 ms | 0,33 ms | najviše 2 toka po sesiji |
-| baza | povezivanje na PostgreSQL kroz tunel | 21,1 ms | — | sesija ≤ 1800 s, 6 sesija/h po osobi |
-| baza | `SELECT` po ključu | 0,11 ms | 0,17 ms | — |
-| baza | 2.000 redova (≈ 2 MB) kroz tunel | 3,0 ms | 3,1 ms | — |
-| zakazan posao | sesija zadatka + tunel + SSH + komanda | 15,3 ms | 15,4 ms | samo `connect:admin-ssh`, budžet 6 |
-| obračun | izdavanje licence | 0,31 ms | 1,71 ms | jedna licenca po plaćenoj kupovini |
-| obračun | povraćaj ispod praga odobrenja | 0,19 ms | 0,21 ms | ≤ 5.000.000, odobrenje iznad 500.000 |
+| web | `GET /products/{sku}` straight to the application | 0.05 ms | 0.08 ms | — |
+| web | the same through the gateway (TLS 1.3, ≈ 8 KiB) | 0.11 ms | 0.25 ms | headers ≤ 16 KiB, response ≤ 8 MiB, 600/min per client |
+| web | `POST /cart/items` (signed-in customer, JSON schema) | 0.09 ms | 0.20 ms | body ≤ 2 KiB |
+| web | payment webhook (HMAC) | 0.08 ms | 0.18 ms | signature ≤ 300 s old |
+| WebSocket | ≈ 220 B message round trip | 0.03 ms | 0.06 ms | message ≤ 4 KiB, connection ≤ 3600 s |
+| SSH | session request to first command | 15.2 ms | 15.2 ms | session ≤ 3600 s, registered device required |
+| SSH | command over an open connection | 0.22 ms | 0.33 ms | at most 2 flows per session |
+| database | connect to PostgreSQL through the tunnel | 21.1 ms | — | session ≤ 1800 s, 6 sessions/h per person |
+| database | `SELECT` by key | 0.11 ms | 0.17 ms | — |
+| database | 2,000 rows (≈ 2 MB) through the tunnel | 3.0 ms | 3.1 ms | — |
+| scheduled job | task session + tunnel + SSH + command | 15.3 ms | 15.4 ms | `connect:admin-ssh` only, budget 6 |
+| billing | licence issuance | 0.31 ms | 1.71 ms | one licence per paid purchase |
+| billing | refund below the approval threshold | 0.19 ms | 0.21 ms | ≤ 5,000,000; second approval above 500,000 |
 
-## Konzola
+**Reference load (specification §10.2)**
+
+All four loads at the same time, on the real components (gateway, control plane on
+PostgreSQL, two relays, the release-built Rust connector), for 60 s —
+[`TestReferenceLoad`](internal/lab/load_test.go):
+
+| Load | Target | Reached | p50 | p95 | p99 | Errors |
+|---|---:|---:|---:|---:|---:|---:|
+| HTTP through the gateway (TLS 1.3, route with a response schema) | 10,000/s | 10,005/s | 2.2 ms | 4.2 ms | 8.2 ms | 1 of ≈ 600,000 |
+| concurrent private flows (relay + connector) | 20,000 | 6,063 opened, all alive at the end ¹ | 94 ms | 131 ms | 147 ms | 0 |
+| new sessions (decision, grant, database record) | 200/s | 201/s | 48 ms | 76 ms | 120 ms | 0 |
+| policy size | 5,000 rules | released in 0.44 s | | | | |
+
+Resources: the test process (control plane, relays, gateway, application stand-in
+*and every load generator*) used 2.4 cores of 10 and at most 1.4 GiB; the connector
+used 0.2 cores and 71 MiB. ¹ macOS loopback offers about 16,000 ephemeral ports and a
+flow takes two, so the full 20,000 flows run in the CI job *Reference load* on Linux
+(with HTTP and sessions scaled down to fit a 4-core runner).
+
+The reference load found four defects that the functional tests did not, all fixed and
+covered: the gateway's default backend pool kept two idle connections and exhausted
+local ports under load; the connector wrote its event counter with an fsync while
+holding its main lock, serialising every new flow; the relay dropped a connector —
+with all its flows — when a health check queued behind flows at the stream limit; and
+the connector's HTTP/2 server closed the relay connection after 1,024 abruptly ended
+streams over its lifetime.
+
+## Console
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/img/screens/exposure.png" alt="Pregled kompromitacije"><br><sub><b>Pregled kompromitacije.</b> Šta napadač dosegne ako preuzme proces ili ukrade nalog — prema politici i dokazima.</sub></td>
-    <td width="50%"><img src="docs/img/screens/policy-rollout.png" alt="Uvođenje politike"><br><sub><b>Objava politike.</b> Faze, potvrde instanci i dugme za zaustavljanje.</sub></td>
+    <td width="50%"><img src="docs/img/screens/exposure.png" alt="Compromise view"><br><sub><b>Compromise view.</b> What an attacker reaches after taking over a process or stealing an account — according to policy and evidence.</sub></td>
+    <td width="50%"><img src="docs/img/screens/policy-rollout.png" alt="Policy rollout"><br><sub><b>Policy rollout.</b> Stages, instance confirmations and the stop button.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/img/screens/incident.png" alt="Incident"><br><sub><b>Centar za incidente.</b> Opoziv naloga ili sesije, zamrzavanje servisa, širenje opoziva po instancama i celovitost traga.</sub></td>
-    <td><img src="docs/img/screens/sessions.png" alt="Sesije"><br><sub><b>Sesije i ovlašćenja.</b> Ko ima pristup, po kom pravilu i dokle — hitni pristup, AI zadaci, odobrenja operacija.</sub></td>
+    <td><img src="docs/img/screens/incident.png" alt="Incident centre"><br><sub><b>Incident centre.</b> Revoke an account or a session, freeze a service, follow the revocation across instances, check the integrity of the trail.</sub></td>
+    <td><img src="docs/img/screens/sessions.png" alt="Sessions and permissions"><br><sub><b>Sessions and permissions.</b> Who has access, under which rule and until when — emergency access, AI tasks, operation approvals.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/img/screens/wizard.png" alt="Uvođenje kod korisnika"><br><sub><b>Čarobnjak za uvođenje.</b> Inventar → politika → provera → simulacija nad zabeleženim odlukama → predlog → odobrenje → objava.</sub></td>
-    <td><img src="docs/img/screens/home-dark.png" alt="Tamna tema"><br><sub><b>Tamna tema.</b></sub></td>
+    <td><img src="docs/img/screens/wizard.png" alt="Onboarding wizard"><br><sub><b>Onboarding wizard.</b> Inventory → policy → validation → simulation against recorded decisions → proposal → approval → rollout.</sub></td>
+    <td><img src="docs/img/screens/home-dark.png" alt="Dark theme"><br><sub><b>Dark theme.</b></sub></td>
   </tr>
 </table>
 
-Konzolu sa demo podacima pokreće:
+The console is written for Serbian-speaking operators; the screenshots show its Serbian interface.
+To run it with demo data:
 
 ```sh
 pnpm -C ui install && pnpm -C ui build
 go run ./cmd/stit-demo -ui ui/dist      # http://127.0.0.1:8088
 ```
 
-## Brzi početak
+## Quick start
 
-Potrebno: Go 1.27, Rust (stable), Node 22 + pnpm, po želji PostgreSQL 17.
+Requirements: Go 1.27, Rust (stable), Node 22 + pnpm, optionally PostgreSQL 17.
 
 ```sh
 git clone https://github.com/brstic/stit && cd stit
-make build                      # bin/ i agent/target/debug/
+make build                      # bin/ and agent/target/debug/
 scripts/dev-stack.sh --bootstrap
 ```
 
-`dev-stack.sh` na loopback interfejsu pravi CA i ključeve, pokreće kontrolnu
-ravan, nezavisnog potpisnika, dva releja i konektor, i objavljuje primer
-politike „Radionica“. Zatim:
+`dev-stack.sh` creates a CA and keys on the loopback interface, starts the
+control plane, the independent signer, two relays and a connector, and releases
+the example policy "Workshop". At the end it prints the exact commands for your
+paths, for example:
 
 ```sh
-# skripta na kraju ispiše tačne komande sa svojim putanjama, npr.:
 stit connect orders-db -L 15432 --purpose maintenance --home "$U/mila"
 psql -h 127.0.0.1 -p 15432 …
 ```
 
-Za proveru na jednoj mašini sa Docker-om postoji [`deploy/docker-compose.yml`](deploy);
-za servere [systemd jedinice](deploy/systemd), za klaster [Kubernetes manifesti](deploy/k8s).
-Šta od toga je zaista izvršeno piše u [`deploy/README.md`](deploy/README.md).
+For a single machine with Docker there is [`deploy/docker-compose.yml`](deploy);
+for servers [hardened systemd units](deploy/systemd), for clusters
+[Kubernetes manifests](deploy/k8s). What of that was actually exercised is
+stated in [`deploy/README.md`](deploy/README.md).
 
-## Repozitorijum
+## Repository layout
 
 ```
-cmd/            programi: stit-control, stit-signer, stit-relay, stit-gateway,
+cmd/            programs: stit-control, stit-signer, stit-relay, stit-gateway,
                 stit-broker, stit-license-signer, stit-egress, stit (CLI),
                 stit-demo
-internal/       Go paketi: control, decision, policy, compile, bundle, dsse,
+internal/       Go packages: control, decision, policy, compile, bundle, dsse,
                 grant, lease, revocation, relay, tunnel, gateway, broker,
-                egress, anomaly, audit, store, identity, … i lab (T01–T16)
-agent/          Rust radni prostor: stit-core, stit-runtime, stit-connector,
+                egress, anomaly, audit, store, identity, … and lab (T01–T16,
+                reference load)
+agent/          Rust workspace: stit-core, stit-runtime, stit-connector,
                 stit-agent, stit-sandbox
-ui/             konzola (Vue 3, TypeScript, Vite)
-examples/       primer organizacije „Radionica“ pre i posle uvođenja
+ui/             console (Vue 3, TypeScript, Vite)
+examples/       the example organisation "Workshop", before and after
 deploy/         Docker, Compose, systemd, Kubernetes
-docs/           arhitektura, ugovori, model pretnji, otkazi, status, ADR
-testdata/       zlatni vektori koje proveravaju i Go i Rust
+docs/           architecture, contracts, threat model, failure matrix, status, ADRs
+testdata/       golden vectors checked by both Go and Rust
 ```
 
-## Šta nije urađeno
+## What is not done
 
-STIT je kompletan za kriterijume T01–T16, ali specifikacija opisuje i delove
-koji ovde ne postoje ili postoje samo delimično. Potpun pregled po poglavljima
-je u [docs/status.md](docs/status.md); najvažnije:
+STIT is complete for criteria T01–T16, but the specification also describes
+parts that do not exist here or exist only in part. The full chapter-by-chapter
+account is in [docs/status.md](docs/status.md); the most important:
 
-- nema Terraform provajdera ni Envoy/ext_authz adaptera;
-- nezavisni mrežni sloj (eBPF/nftables) koji ponavlja kritične zabrane nije napravljen;
-- profili detektora anomalija žive u memoriji jedne instance kontrolne ravni
-  (ograničenja i pravila su u bazi);
-- ključevi se čuvaju u fajlovima, ne u HSM-u/KMS-u;
-- referentni test opterećenja iz poglavlja 10.2 nije izveden u punoj razmeri.
+- no Terraform provider and no Envoy/ext_authz adapter;
+- no independent network layer (eBPF/nftables) repeating critical denies;
+- anomaly profiles live in the memory of one control plane replica (restrictions and rules are in the database);
+- keys are kept in files, not in an HSM/KMS;
+- no OpenTelemetry traces (Prometheus metrics exist);
+- no two-hour or 24-hour soak run (the reference load runs for 60 s).
 
-## Dokumentacija
+## Documentation
 
-| Dokument | Sadržaj |
+| Document | Contents |
 |---|---|
-| [docs/arhitektura.md](docs/arhitektura.md) | delovi, granice poverenja, tokovi, životni ciklus politike |
-| [docs/contracts.md](docs/contracts.md) | formati na žici: dozvole, paketi, zakup, opoziv, tunel, događaji |
-| [api/openapi.yaml](api/openapi.yaml) | API kontrolne ravni |
-| [docs/model-pretnji.md](docs/model-pretnji.md) | pretnje, kontrole i testovi koji ih dokazuju, preostali rizici |
-| [docs/otkazi.md](docs/otkazi.md) | matrica otkaza: šta svaka tačka radi kad nešto nestane |
-| [docs/status.md](docs/status.md) | stanje implementacije prema specifikaciji |
-| [docs/adr](docs/adr) | arhitektonske odluke i odbačene alternative |
-| [deploy/README.md](deploy/README.md) | puštanje u rad |
+| [docs/architecture.md](docs/architecture.md) | parts, trust boundaries, flows, policy lifecycle |
+| [docs/contracts.md](docs/contracts.md) | wire formats: grants, bundles, lease, revocation, tunnel, events |
+| [api/openapi.yaml](api/openapi.yaml) | control plane API |
+| [docs/threat-model.md](docs/threat-model.md) | threats, controls and the tests that prove them, residual risks |
+| [docs/failure-matrix.md](docs/failure-matrix.md) | what every enforcement point does when something disappears |
+| [docs/status.md](docs/status.md) | implementation status against the specification |
+| [docs/adr](docs/adr) | architecture decisions and rejected alternatives |
+| [deploy/README.md](deploy/README.md) | deployment |

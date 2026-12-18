@@ -1,441 +1,467 @@
-# Model pretnji
+# Threat model
 
-Ovaj dokument opisuje model pretnji onako kako je sproveden u kodu. Polazna
-osnova je poglavlje 2 specifikacije. Za svaku pretnju navedeni su kontrola koja
-na nju odgovara, paket ili crate koji je sprovodi, test koji je dokazuje i
-rizik koji ostaje. Tamo gde test ne postoji, piše „nema testa“.
+This document describes the threat model as it is enforced in the code. The
+starting point is chapter 2 of the specification. For each threat it lists the
+control that answers it, the package or crate that enforces it, the test that
+proves it and the risk that remains. Where no test exists, it says "no test".
 
-Povezani dokumenti: [arhitektura.md](arhitektura.md), [otkazi.md](otkazi.md),
+Related documents: [architecture.md](architecture.md), [failure-matrix.md](failure-matrix.md),
 [contracts.md](contracts.md), [status.md](status.md).
 
-## 1. Obuhvat i granica obećanja
+## 1. Scope and limits of the promise
 
-### 1.1 Šta se tvrdi
+### 1.1 What is claimed
 
-- Privatni servis ne prima nijednu vezu bez važeće dozvole vezane za ključ
-  klijenta. Provera je brojač veza na samom odredištu
+- A private service receives no connection without a valid grant bound to the
+  client's key. The check is a connection counter at the destination itself
   (`TestT01NoIdentityNoConnection`).
-- Klijent nikada ne zadaje adresu odredišta. Konektor je uzima iz potpisanog
-  paketa politika
+- The client never specifies the destination address. The connector takes it
+  from the signed policy bundle
   (`unknown_services_are_refused_and_the_destination_comes_from_the_bundle`).
-- Opoziv zatvara otvorene tokove i čini već izdate dozvole nevažećim
+- Revocation closes open flows and invalidates grants already issued
   (`TestT09RevokingAParentEndsEveryDescendant`,
   `a_revocation_notice_closes_the_live_flow`,
   `revocations_from_the_control_plane_close_flows_too`).
-- Kritičan servis ne radi duže od 60 s bez veze sa kontrolnom ravni. Granicu
-  sprovodi onaj ko proverava lease, ne podešavanje (`TestT10ControlLinkLost`,
-  `TestLease`).
-- Paket politika se prihvata samo sa dva nezavisna potpisa i samo sa većom
-  revizijom (`TestT10OldAndUnsignedPoliciesAreNotTaken`).
-- Obavezujuća poslovna operacija se izvršava najviše jednom po nameri, i samo
-  uz zapis (`TestT06OneGrantOneBindingResult`, `TestT13NoBindingEffectWithoutARecord`).
-- Preuzeta aplikacija ne dobija od posrednika operacija tuđe podatke
-  (`TestT05ForeignDataNeverLeaves`).
-- Oznaka zaštite servisa prati dokaz. Neproverena putanja ne dobija oznaku
-  (`TestT02DirectPathsAreClosedOrUnverified`).
+- A critical service does not run for longer than 60 s without a connection to
+  the control plane. The limit is enforced by whoever checks the lease, not by
+  configuration (`TestT10ControlLinkLost`, `TestLease`).
+- A policy bundle is accepted only with two independent signatures and only
+  with a higher revision (`TestT10OldAndUnsignedPoliciesAreNotTaken`).
+- A binding business operation is executed at most once per intent, and only
+  with a record (`TestT06OneGrantOneBindingResult`, `TestT13NoBindingEffectWithoutARecord`).
+- A taken-over application does not get another party's data from the
+  operation broker (`TestT05ForeignDataNeverLeaves`).
+- A service's protection label follows the evidence. An unchecked path gets no
+  label (`TestT02DirectPathsAreClosedOrUnverified`).
 
-### 1.2 Šta se ne tvrdi
+### 1.2 What is not claimed
 
-- Javni HTTP mora da primi anonimne zahteve. Gateway odbija dvosmislene zahteve
-  pre aplikacije (`TestT03AmbiguousRequestsNeverReachTheApplication`), ali
-  formalno ispravan zahtev može da aktivira nepoznatu grešku aplikacije.
-- Ako aplikacija sme da pročita podatak, preuzeti proces može da ga vrati kroz
-  legitiman odgovor. Kod to prikazuje kao stalnu putanju u pregledu izloženosti
-  (komentar „Responses over legitimate sessions always remain a channel“ u
+- Public HTTP must accept anonymous requests. The gateway refuses ambiguous
+  requests before the application (`TestT03AmbiguousRequestsNeverReachTheApplication`),
+  but a formally valid request can trigger an unknown application bug.
+- If the application may read a piece of data, a taken-over process can return
+  it through a legitimate response. The code shows this as a permanent path in
+  the exposure overview (the comment "Responses over legitimate sessions always
+  remain a channel" in
   [`internal/exposure/exposure.go`](../internal/exposure/exposure.go)).
-- Ako napadač upravlja kernelom ili ima root na hostu, lokalni agent i
-  pokretač sandbox-a nisu pouzdani. Zaštitu tada nose samo komponente van tog
-  hosta (posrednik operacija, potpisnik licenci, kosigner, kontrolna ravan).
-- Zagušenje veze pre gateway-a i releja nije predmet koda.
-- TCP tunel prenosi bajtove bez parsiranja. Nema kontrole pojedinačnih SQL
-  komandi ili SSH radnji unutar otvorenog toka.
+- If an attacker controls the kernel or has root on the host, the local agent
+  and the sandbox launcher are not trustworthy. Protection then rests only on
+  components outside that host (operation broker, license signer, cosigner,
+  control plane).
+- Link congestion in front of the gateway and the relay is not addressed by
+  the code.
+- The TCP tunnel carries bytes without parsing them. There is no control of
+  individual SQL commands or SSH actions inside an open flow.
 
-### 1.3 Uslovi pod kojima testovi važe
+### 1.3 Conditions under which the tests hold
 
-- Testovi u [`internal/lab`](../internal/lab) koji pokreću konektor preskaču se
-  ako binarni fajl `stit-connector` nije izgrađen (`startWith` poziva `t.Skip`).
-- `TestT02DirectPathsAreClosedOrUnverified` se preskače na mašini koja nema
-  nijednu adresu osim loopback-a.
-- `TestT05PoolKeepsOrganisationsApart` zahteva PostgreSQL
-  (`STIT_TEST_DATABASE_URL`). Bez njega se preskače.
-- T04 testovi rade samo na Linuxu. Prvi zahteva Landlock ABI 4 i seccomp.
-  Drugi zahteva root i inače ispisuje „SKIP“.
-- `TestT10ControlLinkLost` podrazumevano koristi lease od 4 s. Sa
-  `STIT_ACCEPTANCE_FULL` koristi punih 60 s.
-- Brojevi iz `TestT16NormalFlows` i `TestT15ZoneOutageAccess` opisuju jednu
-  mašinu i debug izdanje. Nisu merenje kapaciteta.
+- Tests in [`internal/lab`](../internal/lab) that start the connector are
+  skipped if the `stit-connector` binary has not been built (`startWith` calls
+  `t.Skip`).
+- `TestT02DirectPathsAreClosedOrUnverified` is skipped on a machine that has no
+  address other than loopback.
+- `TestT05PoolKeepsOrganisationsApart` requires PostgreSQL
+  (`STIT_TEST_DATABASE_URL`). Without it, it is skipped.
+- The T04 tests run only on Linux. The first requires Landlock ABI 4 and
+  seccomp. The second requires root and otherwise prints "SKIP".
+- `TestT10ControlLinkLost` uses a 4 s lease by default. With
+  `STIT_ACCEPTANCE_FULL` it uses the full 60 s.
+- The numbers from `TestT16NormalFlows` and `TestT15ZoneOutageAccess` describe
+  one machine and a debug build. They are not a capacity measurement.
 
-## 2. Dobra koja se štite
+## 2. Assets protected
 
-| Dobro | Gde živi | Šta ga štiti |
+| Asset | Where it lives | What protects it |
 |---|---|---|
-| Privatni servisi (TCP odredišta) | iza konektora; adresa samo u paketu politika | dozvola + dokaz posedovanja ključa, provera na konektoru ([`stit-connector`](../agent/crates/stit-connector/src/handler.rs)) |
-| Ključ za potpis dozvola | kontrolna ravan (`Keys.Grant`) | odvojen ključ po nameni ([`internal/keys`](../internal/keys/keys.go)); verifikatori zakucavaju `kid` i izdavaoca |
-| Ključevi za potpis paketa | kontrolna ravan (`bundle`) i kosigner (`cosign`) | prag 2 u korenu poverenja agenta ([`internal/bundle`](../internal/bundle), [`internal/signer`](../internal/signer/signer.go)) |
-| Ključ za lease i ključ za obaveštenja o opozivu | kontrolna ravan | odvojeni ključevi, odvojeni koreni poverenja na instanci |
-| Revizijski trag | baza kontrolne ravni, lanac heševa po organizaciji | tabele samo za dodavanje, potpisane kontrolne tačke u nezavisnom skladištu ([`internal/audit`](../internal/audit), [`internal/store`](../internal/store)) |
-| Obavezujući poslovni efekti (povraćaj novca, licenca) | zapisi posrednika operacija i potpisnika licenci | rezervacija po nameri, jedinstven zapis ishoda ([`internal/broker`](../internal/broker)) |
-| Ključ za potpis licenci | potpisnik licenci (`entitle`) | posrednik ga nikad ne vidi; potpisnik odlučuje iz potvrde uplate ([`licsigner.go`](../internal/broker/licsigner.go)) |
-| Podaci organizacije | PostgreSQL sa RLS, zapisi posrednika | organizacija je svojstvo transakcije ([`internal/store/postgres.go`](../internal/store/postgres.go)) |
-| Lista opoziva | baza, paket politika, obaveštenja, stanje instance | samo raste; epoha se ne vraća ([`internal/revocation`](../internal/revocation/revocation.go)) |
+| Private services (TCP destinations) | behind the connector; the address only in the policy bundle | grant + proof of key possession, checked at the connector ([`stit-connector`](../agent/crates/stit-connector/src/handler.rs)) |
+| Grant signing key | control plane (`Keys.Grant`) | a separate key per purpose ([`internal/keys`](../internal/keys/keys.go)); verifiers pin `kid` and the issuer |
+| Bundle signing keys | control plane (`bundle`) and cosigner (`cosign`) | threshold 2 in the agent's trust root ([`internal/bundle`](../internal/bundle), [`internal/signer`](../internal/signer/signer.go)) |
+| Lease key and revocation notice key | control plane | separate keys, separate trust roots on the instance |
+| Audit trail | control plane database, hash chain per organisation | append-only tables, signed checkpoints in an independent store ([`internal/audit`](../internal/audit), [`internal/store`](../internal/store)) |
+| Binding business effects (refund, license) | records of the operation broker and the license signer | reservation per intent, a unique outcome record ([`internal/broker`](../internal/broker)) |
+| License signing key | license signer (`entitle`) | the broker never sees it; the signer decides from the payment confirmation ([`licsigner.go`](../internal/broker/licsigner.go)) |
+| Organisation data | PostgreSQL with RLS, broker records | the organisation is a property of the transaction ([`internal/store/postgres.go`](../internal/store/postgres.go)) |
+| Revocation list | database, policy bundle, notices, instance state | only grows; the epoch does not go back ([`internal/revocation`](../internal/revocation/revocation.go)) |
 
-## 3. Pretpostavljene sposobnosti napadača
+## 3. Assumed attacker capabilities
 
-Redosled prati tabelu u poglavlju 2 specifikacije.
+The order follows the table in chapter 2 of the specification.
 
-### 3.1 Distribuirana grupa AI agenata
+### 3.1 A distributed group of AI agents
 
-**Pretpostavka.** Veliki broj identiteta. Svaki zahtev je pojedinačno ispravan.
-Sesije su automatizovane. Agenti mogu da delegiraju zadatke podagentima.
+**Assumption.** A large number of identities. Every request is individually
+valid. Sessions are automated. Agents can delegate tasks to sub-agents.
 
-**Kontrole.**
+**Controls.**
 
-- Budžeti su ponderisane atomske rezervacije. Jedan zahtev mora da stane u sve
-  svoje budžete odjednom ili ni u jedan ([`internal/budget`](../internal/budget/budget.go),
-  knjiga u [`internal/store`](../internal/store)). Prekoračenje daje
-  `budget_exhausted` sa statusom 429 i zaglavljem `Retry-After`.
-- Zajednički plafon važi za ceo servis, ne po identitetu. Hiljadu klijenata
-  dobija ukupno 30 izveštaja u minutu, a dnevni plafon povraćaja se ne
-  prekoračuje (`TestT08SharedCeilingsHoldForAThousandClients`,
+- Budgets are weighted atomic reservations. A request must fit into all of its
+  budgets at once or into none ([`internal/budget`](../internal/budget/budget.go),
+  ledger in [`internal/store`](../internal/store)). Exceeding them gives
+  `budget_exhausted` with status 429 and a `Retry-After` header.
+- A shared ceiling applies to the whole service, not per identity. A thousand
+  clients get 30 reports per minute in total, and the daily refund ceiling is
+  not exceeded (`TestT08SharedCeilingsHoldForAThousandClients`,
   `TestConcurrentSharedCeiling`, `TestBudgetLedger`).
-- Gateway naplaćuje ponderisan trošak po klijentu i ograničava broj veza
-  (`TestIdentityRoutesAndBudget`, `TestConnectionLimit`).
-- Konektor ograničava broj istovremenih tokova po sesiji: `flow_limit`, 429
-  (`concurrent_flows_per_session_are_limited`).
-- Relej ima plafon tokova i odgovara `relay_overloaded`, 429
-  ([`internal/relay`](../internal/relay/relay.go)). Nema testa za sam plafon.
-- Delegirani zadatak dobija presek alata roditelja, troši roditeljev budžet,
-  ne može da nadživi roditelja i ne može dublje od tri nivoa
-  (`MaxDelegationDepth`). Dokaz: `TestDelegation` (`tool_not_delegated`,
+- The gateway charges a weighted cost per client and limits the number of
+  connections (`TestIdentityRoutesAndBudget`, `TestConnectionLimit`).
+- The connector limits the number of concurrent flows per session:
+  `flow_limit`, 429 (`concurrent_flows_per_session_are_limited`).
+- The relay has a flow ceiling and answers `relay_overloaded`, 429
+  ([`internal/relay`](../internal/relay/relay.go)). There is no test for the
+  ceiling itself.
+- A delegated task gets the intersection of the parent's tools, consumes the
+  parent's budget, cannot outlive the parent and cannot go deeper than three
+  levels (`MaxDelegationDepth`). Proof: `TestDelegation` (`tool_not_delegated`,
   `delegation_budget_exhausted`, `delegation_too_deep`).
-- Opoziv roditelja gasi sve potomke i njihove otvorene tokove
+- Revoking a parent ends all descendants and their open flows
   (`TestT09RevokingAParentEndsEveryDescendant`).
-- Detekcija anomalija je deterministička. Jedina automatska reakcija je
-  vremenski ograničeno smanjenje budžeta jednog identiteta ili procesa
-  ([`internal/anomaly`](../internal/anomaly/anomaly.go)). Kontrolna ravan
-  detektoru šalje samo jednu metriku: broj odbijanja (`refused`) po identitetu
-  i po procesu. Dokaz: `TestAnomalyReactionIsNarrowBoundedAndRecorded`,
+- Anomaly detection is deterministic. The only automatic reaction is a
+  time-limited budget reduction for one identity or process
+  ([`internal/anomaly`](../internal/anomaly/anomaly.go)). The control plane
+  sends the detector only one metric: the number of refusals (`refused`) per
+  identity and per process. Proof: `TestAnomalyReactionIsNarrowBoundedAndRecorded`,
   `TestTheAutomaticReactionCannotBeWide`.
 
-**Preostali rizik.** Zagušenje pre gateway-a. Plafon je garancija samo ako svi
-primerci dele jednu konzistentnu knjigu budžeta; knjiga u memoriji važi za
-jedan proces (komentar paketa `budget`). Profili anomalija žive u memoriji
-jedne replike kontrolne ravni. U kodu nema posebnog rezervisanog kapaciteta za
-opoziv; T08 pokazuje samo da opoziv prolazi dok su budžeti iscrpljeni.
+**Residual risk.** Congestion in front of the gateway. The ceiling is a
+guarantee only if all instances share one consistent budget ledger; the
+in-memory ledger holds for one process (comment in the `budget` package).
+Anomaly profiles live in the memory of a single control plane replica. The code
+has no separate reserved capacity for revocation; T08 only shows that
+revocation gets through while budgets are exhausted.
 
-### 3.2 Ukraden korisnički nalog
+### 3.2 A stolen user account
 
-**Pretpostavka.** Napadač zna lozinku ili drži aktivan token. Može da iskopira
-dozvolu sa mreže ili iz memorije klijenta.
+**Assumption.** The attacker knows the password or holds an active token. They
+can copy a grant from the network or from the client's memory.
 
-**Kontrole.**
+**Controls.**
 
-- Dozvola je vezana za ključ klijenta (`cnf.jkt`). Svaka upotreba traži svež
-  dokaz posedovanja ključa, najviše 30 s star, sa jednokratnim `jti`
+- A grant is bound to the client's key (`cnf.jkt`). Every use requires a fresh
+  proof of key possession, at most 30 s old, with a single-use `jti`
   ([`internal/grant`](../internal/grant/grant.go),
-  [`stit-core/src/grant.rs`](../agent/crates/stit-core/src/grant.rs)). Ukradena
-  dozvola bez ključa daje `proof_key_mismatch` (`TestT01NoIdentityNoConnection`,
+  [`stit-core/src/grant.rs`](../agent/crates/stit-core/src/grant.rs)). A stolen
+  grant without the key gives `proof_key_mismatch` (`TestT01NoIdentityNoConnection`,
   `TestSessionsAndRevocation`, `TestProofReplay`).
-- Sesija ka privatnom servisu traži registrovan uređaj (`device_not_verified`).
-  Registracija uređaja traži passkey ili hardverski ključ
-  (`strong_authentication_required`).
-- Privilegovane izmene traže jaku i svežu prijavu: 15 minuta podrazumevano
-  (`PrivilegedFreshness`), 5 minuta za hitni pristup
-  (`fresh_authentication_required`). Dokaz: `TestPolicyLifecycle`,
+- A session to a private service requires a registered device
+  (`device_not_verified`). Device registration requires a passkey or a hardware
+  key (`strong_authentication_required`).
+- Privileged changes require a strong and fresh login: 15 minutes by default
+  (`PrivilegedFreshness`), 5 minutes for emergency access
+  (`fresh_authentication_required`). Proof: `TestPolicyLifecycle`,
   `TestBreakGlassAndContainment`.
-- Sesija traje koliko pravilo dozvoli, a nikad duže od 12 h (`grant_lifetime_exceeded`).
-- Opoziv sesije ili subjekta: konektor odgovara `grant_revoked` i zatvara
-  tokove; izdavanje operativnih dozvola odgovara `identity_unverified`
+- A session lasts as long as the rule allows, and never longer than 12 h
+  (`grant_lifetime_exceeded`).
+- Revocation of a session or subject: the connector answers `grant_revoked` and
+  closes flows; issuance of operation grants answers `identity_unverified`
   (`TestSessionsAndRevocation`, `TestT08SharedCeilingsHoldForAThousandClients`).
-- Kontrolni API odbija prijavu stariju od opoziva subjekta sa
-  `subject_revoked`, 401 (`subjectLive` u
-  [`approvals.go`](../internal/control/approvals.go)). Nema testa za ovaj kod.
-- Iznos iznad praga traži odobrenje druge osobe sa njenim uređajem. Odobrenje
-  važi samo za tačan objekat, iznos, parametre, podnosioca i nameru
-  (`TestT07ApprovalIsBoundToWhatWasApproved`).
+- The control API refuses a login older than the subject's revocation with
+  `subject_revoked`, 401 (`subjectLive` in
+  [`approvals.go`](../internal/control/approvals.go)). There is no test for this
+  code.
+- An amount above the threshold requires approval by another person with their
+  device. The approval is valid only for the exact object, amount, parameters,
+  requester and intent (`TestT07ApprovalIsBoundToWhatWasApproved`).
 
-**Preostali rizik.** Potpuno preuzet uređaj (token i ključ uređaja) je
-legitimna sesija do opoziva ili isteka. Gateway ne konsultuje listu opoziva:
-token za javne HTTP rute važi dok ga provajder identiteta smatra važećim
-(u [`internal/gateway`](../internal/gateway/gateway.go) nema provere opoziva).
+**Residual risk.** A fully taken-over device (token and device key) is a
+legitimate session until revocation or expiry. The gateway does not consult the
+revocation list: a token for public HTTP routes is valid as long as the
+identity provider considers it valid (there is no revocation check in
+[`internal/gateway`](../internal/gateway/gateway.go)).
 
-### 3.3 Preuzet aplikacioni proces
+### 3.3 A taken-over application process
 
-**Pretpostavka.** Proizvoljan kod sa svim pravima servisa, uključujući njegov
-sertifikat radnog opterećenja. Proces može da zove posrednika operacija,
-izlazni proxy i API instanci kontrolne ravni pod svojim identitetom.
+**Assumption.** Arbitrary code with all of the service's rights, including its
+workload certificate. The process can call the operation broker, the egress
+proxy and the control plane's instance API under its own identity.
 
-**Kontrole.**
+**Controls.**
 
-- Pokretač sandbox-a primenjuje `no_new_privs`, Landlock (fajlovi i TCP
-  portovi), seccomp listu zabrana, ograničenja resursa i namenskog korisnika
-  ([`stit-sandbox`](../agent/crates/stit-sandbox/src)). Ako obavezan mehanizam
-  nedostaje, proces se ne pokreće (izlazni kod 78). Dokaz:
+- The sandbox launcher applies `no_new_privs`, Landlock (files and TCP ports),
+  a seccomp deny list, resource limits and a dedicated user
+  ([`stit-sandbox`](../agent/crates/stit-sandbox/src)). If a required mechanism
+  is missing, the process is not started (exit code 78). Proof:
   `t04_profile_alone_keeps_a_taken_over_process_inside_its_own_application`,
   `t04_dedicated_users_close_another_applications_unix_socket`.
-- Dokaz izolacije se prikuplja iznutra: proba primeni profil na sebe i pokuša
-  zabranjene radnje. Host agent šalje rezultat kontrolnoj ravni. Profil koji
-  nije aktivan ne daje nivo zaštite
+- Isolation evidence is collected from inside: the probe applies the profile to
+  itself and attempts forbidden actions. The host agent sends the result to the
+  control plane. A profile that is not active gives no protection level
   (`inventory_evidence_and_inactive_events_reach_the_control_plane`,
   `TestInventoryFindingsAndCoverage`).
-- Posrednik operacija prima samo imenovane operacije. Objekat nalazi sam, u
-  svojim zapisima. Nepostojeći, tuđi i objekat druge organizacije daju isti
-  odgovor: `object_not_accessible` (`TestT05ForeignDataNeverLeaves`,
-  `TestNoExistenceOracle`). Generička operacija daje `operation_unknown`.
-- Dozvola važi za tačne parametre i iznos: `grant_not_bound_to_request`,
-  `grant_scope_mismatch`.
-- Potpisnik licenci ne veruje posredniku. Potpisuje samo uz potvrdu uplate
-  koju je potpisala evidencija uplata, i samo poznato pravo
+- The operation broker accepts only named operations. It finds the object
+  itself, in its own records. A nonexistent object, another party's object and
+  an object of another organisation give the same answer:
+  `object_not_accessible` (`TestT05ForeignDataNeverLeaves`,
+  `TestNoExistenceOracle`). A generic operation gives `operation_unknown`.
+- A grant is valid for the exact parameters and amount:
+  `grant_not_bound_to_request`, `grant_scope_mismatch`.
+- The license signer does not trust the broker. It signs only with a payment
+  confirmation signed by the payment ledger, and only a known entitlement
   (`TestT14OnlyAConfirmedPurchaseEarnsALicense`).
-- Izlazni proxy polazi od odbijanja. Imena razrešava sam i proverava svaku
-  adresu iz odgovora ([`internal/egress`](../internal/egress/egress.go),
-  [`internal/netguard`](../internal/netguard)). Dokaz:
-  `TestTheStartingStateIsRefusal`, `TestTheFinalAddressDecides`. Paket je
-  biblioteka: uvozi ga samo sopstveni test, i nijedan binarni fajl u `cmd/` ga
-  ne pokreće.
-- Gateway sam stvara identitetska zaglavlja i ograničava odgovor po ugovoru i
-  veličini (`TestIdentityHeadersAreCreatedOnlyByTheGateway`,
+- The egress proxy starts from refusal. It resolves names itself and checks
+  every address in the response ([`internal/egress`](../internal/egress/egress.go),
+  [`internal/netguard`](../internal/netguard)). Proof:
+  `TestTheStartingStateIsRefusal`, `TestTheFinalAddressDecides`. It runs as
+  [`stit-egress`](../cmd/stit-egress), shared (workload identified by its
+  certificate) or as a sidecar of one workload; the smoke test starts it.
+- The gateway creates identity headers itself and limits the response by
+  contract and size (`TestIdentityHeadersAreCreatedOnlyByTheGateway`,
   `TestResponsesAreBounded`).
 
-**Preostali rizik.** Podaci u memoriji procesa i sve što proces legitimno sme
-da vrati. Landlock pre ABI 9 ne posreduje `connect(2)` na pathname Unix sokete
-(`pathname_unix_sockets_are_reported_truthfully`); to zatvaraju namenski
-korisnici i modovi fajlova, što traži pokretanje kao root. Mrežna pravila
-Landlock-a traže ABI 4 i važe po portu, ne po adresi. Seccomp je lista zabrana,
-ne lista dozvola. Kontrola izlaznog saobraćaja zavisi od postavke: izlazni
-proxy nije povezan ni u jedan binarni fajl, a štiti samo ako proces ne može da
-se poveže mimo njega. Nftables pravila i Kubernetes NetworkPolicy se generišu
-([`internal/sandbox`](../internal/sandbox)), ali ih STIT ne primenjuje.
+**Residual risk.** Data in the process's memory and everything the process may
+legitimately return. Landlock before ABI 9 does not mediate `connect(2)` to
+pathname Unix sockets (`pathname_unix_sockets_are_reported_truthfully`); this
+is closed by dedicated users and file modes, which requires starting as root.
+Landlock network rules require ABI 4 and apply per port, not per address.
+Seccomp is a deny list, not an allow list. Egress control depends on the
+setup: the egress proxy protects only if the process cannot connect around it. Nftables rules and a Kubernetes
+NetworkPolicy are generated ([`internal/sandbox`](../internal/sandbox)), but
+STIT does not apply them.
 
-### 3.4 Preuzet administrator jedne organizacije
+### 3.4 A taken-over administrator of one organisation
 
-**Pretpostavka.** Napadač drži nalog sa administrativnom ulogom u svojoj
-organizaciji. Može da predlaže politike i, zavisno od uloge, da ih objavljuje.
+**Assumption.** The attacker holds an account with an administrative role in
+their organisation. They can propose policies and, depending on the role,
+release them.
 
-**Kontrole.**
+**Controls.**
 
-- Organizacija se izvodi iz verifikovanog identiteta (tvrdnja `stit_tenant` u
-  tokenu, URI u sertifikatu), nikad iz tela zahteva. Tuđi resurs izgleda isto
-  kao nepostojeći: 404 `not_found` (`TestOrganisationsAreIsolated`).
-- U PostgreSQL-u granicu sprovodi i RLS vezan za podešavanje transakcije
-  (`TestRowLevelSecurity`, `TestTenantContextDoesNotLeakThroughPool`,
+- The organisation is derived from the verified identity (the `stit_tenant`
+  claim in the token, the URI in the certificate), never from the request body.
+  Another party's resource looks the same as a nonexistent one: 404 `not_found`
+  (`TestOrganisationsAreIsolated`).
+- In PostgreSQL the boundary is also enforced by RLS bound to the transaction
+  setting (`TestRowLevelSecurity`, `TestTenantContextDoesNotLeakThroughPool`,
   `TestT05PoolKeepsOrganisationsApart`).
-- Zabrane platforme se proveravaju pri validaciji i ne mogu se isključiti
-  politikom: kodovi `forbidden_*` u
-  [`internal/policy/validate.go`](../internal/policy/validate.go), na primer
-  `forbidden_fail_open`. Takva revizija se odbija sa 422 `policy_invalid`
+- Platform prohibitions are checked during validation and cannot be switched
+  off by policy: the `forbidden_*` codes in
+  [`internal/policy/validate.go`](../internal/policy/validate.go), for example
+  `forbidden_fail_open`. Such a revision is refused with 422 `policy_invalid`
   (`TestPolicyLifecycle`).
-- Autor ne može da odobri sopstveni predlog (`self_approval`), ni kada drži
-  obe uloge. Objava bez tuđeg odobrenja daje `approval_required`.
-- Kosigner sam prevodi odobreni izvor i poredi sadržaj. Kontrolna ravan ne
-  može da doda odredište ili oslabi sandbox (`TestCosignRefusals`).
-- Invarijante upravljanja: objava koja bi operaterima oduzela pristup odbija
-  se sa 422 `release_breaks_management`
+- The author cannot approve their own proposal (`self_approval`), even when
+  holding both roles. A release without someone else's approval gives
+  `approval_required`.
+- The cosigner compiles the approved source itself and compares the content.
+  The control plane cannot add a destination or weaken the sandbox
+  (`TestCosignRefusals`).
+- Management invariants: a release that would take access away from operators
+  is refused with 422 `release_breaks_management`
   (`TestReleaseThatBreaksManagementIsRefused`,
   `TestT11PolicyThatCutsManagementDoesNotSpread`).
-- Revizijski trag je samo za dodavanje i ulančan heševima; kontrolne tačke
-  potpisuje ključ koji baza ne drži (`TestAppendOnly`, `TestAuditChain`,
-  `TestCheckpointsDetectRewriteAndTruncation`). Bez zapisa nema promene
-  (`TestT13NoPrivilegedChangeWithoutARecord`).
-- Pravila detekcije anomalija menja tek druga osoba
+- The audit trail is append-only and chained with hashes; checkpoints are
+  signed by a key the database does not hold (`TestAppendOnly`,
+  `TestAuditChain`, `TestCheckpointsDetectRewriteAndTruncation`). Without a
+  record there is no change (`TestT13NoPrivilegedChangeWithoutARecord`).
+- Anomaly detection rules are changed only by a second person
   (`TestAnomalyReactionIsNarrowBoundedAndRecorded`).
 
-**Preostali rizik.** Šteta u domenu sopstvenih prava. Dva saglasna ili dva
-preuzeta naloga (autor i odobravalac) prolaze dvostruku kontrolu. Potpis
-odobrenja je opcion u API-ju, a kosigner sa `MinApprovals = 0` ga ne proverava
-(komentar u `signer.go`: „do that only in a lab“). Nosilac uloge za hitni
-pristup dobija pristup imenovanom servisu bez pravila; to se beleži i
-obaveštenje ide kroz outbox, ali se ne sprečava.
+**Residual risk.** Damage within the scope of the account's own rights. Two
+colluding or two taken-over accounts (author and approver) pass the two-person
+control. The approval signature is optional in the API, and a cosigner with
+`MinApprovals = 0` does not check it (comment in `signer.go`: "do that only in
+a lab"). The holder of the emergency access role gets access to a named service
+without a rule; this is recorded and a notice goes through the outbox, but it
+is not prevented.
 
-### 3.5 Kompromitovan gateway ili relej
+### 3.5 A compromised gateway or relay
 
-**Pretpostavka.** Napadač upravlja relejem ili javnim gateway-em. Vidi tokove
-koji kroz njega prolaze i može da ih prekine.
+**Assumption.** The attacker controls a relay or the public gateway. They see
+the flows that pass through it and can cut them.
 
-**Kontrole.**
+**Controls.**
 
-- Relej nema politiku ni adrese odredišta. Dozvolu samo pregleda radi
-  rutiranja; obavezujuću odluku donosi konektor
+- The relay has neither policy nor destination addresses. It only inspects the
+  grant for routing; the binding decision is made by the connector
   ([`internal/relay`](../internal/relay/relay.go)).
-- Konektor nezavisno proverava potpis, primaoca, rok, opoziv, dokaz i
-  jednokratnost. Relej ne može da otvori tok bez dozvole vezane za ključ koji
-  nikad ne vidi (`grant_and_proof_denials_carry_the_exact_reason`).
-- Konektor prihvata samo relej sa URI identitetom `…/relay/…` iz zakucanog CA
-  i sa ALPN `stit-tunnel/1` (`the_relay_identity_is_enforced`).
-- Relej prima samo konektore ovog CA; konektor druge organizacije nikad ne
-  dobija tuđe tokove (`TestT01NoIdentityNoConnection`).
-- Gateway ne može da izda dozvolu. Izdavanje operativne dozvole traži
-  sertifikat radnog opterećenja; druga uloga dobija 401 `identity_required`
+- The connector independently checks the signature, audience, expiry,
+  revocation, proof and single use. The relay cannot open a flow without a
+  grant bound to a key it never sees
+  (`grant_and_proof_denials_carry_the_exact_reason`).
+- The connector accepts only a relay with a `…/relay/…` URI identity from the
+  pinned CA and with ALPN `stit-tunnel/1` (`the_relay_identity_is_enforced`).
+- The relay accepts only connectors of this CA; a connector of another
+  organisation never gets someone else's flows (`TestT01NoIdentityNoConnection`).
+- The gateway cannot issue a grant. Issuing an operation grant requires a
+  workload certificate; another role gets 401 `identity_required`
   (`TestAuthorizeOperation`).
-- Posrednik operacija sam proverava dozvolu i sertifikat pozivaoca; ne veruje
-  zaglavljima koja je postavio gateway.
+- The operation broker checks the grant and the caller's certificate itself; it
+  does not trust headers set by the gateway.
 
-**Preostali rizik.** Relej vidi bajtove toka; zato unutrašnji TLS ili SSH treba
-da se završi na samom servisu (komentar paketa `relay`). Relej vidi i
-metapodatke: ko, kada, koji servis, koliko. Gateway završava TLS javnog HTTP-a,
-pa vidi sadržaj i tokene korisnika koji kroz njega prolaze, i može da
-prosledi lažna identitetska zaglavlja aplikaciji. Oba mogu da prekinu uslugu.
+**Residual risk.** The relay sees the flow's bytes; inner TLS or SSH should
+therefore terminate at the service itself (comment in the `relay` package). The
+relay also sees metadata: who, when, which service, how much. The gateway
+terminates TLS for public HTTP, so it sees the content and the user tokens that
+pass through it, and it can forward false identity headers to the application.
+Both can cut the service.
 
-### 3.6 Root na origin-u
+### 3.6 Root on the origin
 
-**Pretpostavka.** Napadač ima root na hostu aplikacije ili konektora. Lokalna
-pravila, inventar i telemetrija mogu biti lažni. Čita sve lokalne podatke i
-ključeve tog hosta.
+**Assumption.** The attacker has root on the application or connector host.
+Local rules, inventory and telemetry can be false. They read all local data and
+keys on that host.
 
-**Kontrole van njegove moći.**
+**Controls outside their reach.**
 
-- Posrednik operacija, potpisnik licenci, kosigner i kontrolna ravan su
-  odvojeni procesi sa odvojenim ključevima. Root na hostu aplikacije ne daje
-  ključ za licence ni pristup zapisima posrednika.
-- Paket politika se ne može krivotvoriti lokalno; instanca ga samo proverava.
-- Događaji imaju neprekinute redne brojeve. Rupa se beleži kao `audit.gap`
-  (`TestEventGapsAreRecorded`). Instanca koja prijavi starije stanje beleži se
-  kao `instance.regressed`.
-- Dokaz o zatvorenoj direktnoj putanji dolazi i spolja: proba iz druge tačke
-  ([`internal/pathprobe`](../internal/pathprobe)), ne samo iz inventara hosta
-  (`TestT02DirectPathsAreClosedOrUnverified`). Probu pokreće samo taj test;
-  ništa u kodu je ne pokreće periodično.
+- The operation broker, license signer, cosigner and control plane are separate
+  processes with separate keys. Root on the application host gives neither the
+  license key nor access to the broker's records.
+- A policy bundle cannot be forged locally; the instance only verifies it.
+- Events have unbroken sequence numbers. A gap is recorded as `audit.gap`
+  (`TestEventGapsAreRecorded`). An instance that reports an older state is
+  recorded as `instance.regressed`.
+- Evidence of a closed direct path also comes from outside: a probe from
+  another point ([`internal/pathprobe`](../internal/pathprobe)), not only from
+  the host inventory (`TestT02DirectPathsAreClosedOrUnverified`). Only that test
+  runs the probe; nothing in the code runs it periodically.
 
-**Preostali rizik.** Svi lokalni podaci i svi legitimni identiteti tog hosta do
-opoziva. Konektor pod root-om zna adrese odredišta svoje lokacije i može da im
-pristupi mimo STIT-a. Dokaz izolacije sa takvog hosta nema vrednost. U kodu
-nema provere opoziva sertifikata (CRL ili OCSP); sertifikat instance važi do
-isteka, najduže 30 dana (`MaxLeafTTL` u
-[`internal/identity/ca.go`](../internal/identity/ca.go)).
+**Residual risk.** All local data and all legitimate identities of that host
+until revocation. A connector under root knows the destination addresses of its
+site and can reach them bypassing STIT. Isolation evidence from such a host has
+no value. The code has no certificate revocation check (CRL or OCSP); an
+instance certificate is valid until it expires, at most 30 days (`MaxLeafTTL`
+in [`internal/identity/ca.go`](../internal/identity/ca.go)).
 
-### 3.7 Kompromitovan sistem za distribuciju politika
+### 3.7 A compromised policy distribution system
 
-**Pretpostavka.** Napadač može da ponudi instanci zlonameran, star ili
-nepotpisan paket. U težem slučaju drži ključ za objavu kontrolne ravni.
+**Assumption.** The attacker can offer an instance a malicious, old or unsigned
+bundle. In the harder case they hold the control plane's release key.
 
-**Kontrole.**
+**Controls.**
 
-- Paket je DSSE omotnica sa pragom 2. Potpis nepoznatog ključa se ne broji;
-  isti potpis naveden dvaput je jedan potpisnik
+- The bundle is a DSSE envelope with threshold 2. A signature by an unknown key
+  does not count; the same signature listed twice is one signer
   ([ADR 0002](adr/0002-dsse-bundles-threshold-signatures.md)).
-- Instanca odbija manju ili jednaku reviziju, nazadovanje epohe opoziva, tuđu
-  organizaciju, tuđi cilj i istekao paket, i šalje potvrdu sa razlogom
-  (`TestRejections`, `a_stale_bundle_is_rejected_and_acknowledged_as_rejected`).
-- Sam ključ za objavu nije dovoljan: paket potpisan samo njime instanca odbija
-  (`TestT10OldAndUnsignedPoliciesAreNotTaken`, slučaj „signed by the release
-  key alone“).
-- Kosigner pamti na disku šta je potpisao. Ne potpisuje istu ili manju
-  reviziju, ni listu opoziva koja je izgubila unos
+- An instance refuses a lower or equal revision, a regression of the revocation
+  epoch, another organisation, another target and an expired bundle, and sends
+  a confirmation with the reason (`TestRejections`,
+  `a_stale_bundle_is_rejected_and_acknowledged_as_rejected`).
+- The release key alone is not enough: an instance refuses a bundle signed only
+  with it (`TestT10OldAndUnsignedPoliciesAreNotTaken`, the case "signed by the
+  release key alone").
+- The cosigner remembers on disk what it has signed. It does not sign the same
+  or a lower revision, nor a revocation list that has lost an entry
   (`TestCosignIsMonotonicAcrossRestarts`).
-- Povratak na staru politiku je nova revizija koja nosi tekuću listu opoziva
-  (`TestRollbackKeepsRevocations`).
-- Objava ide u fazama (podrazumevano 5, 25, 100 %). Odbijanje ili ćutanje
-  prve instance zaustavlja širenje (`TestStagedRolloutHaltsOnRejection`,
+- A rollback to an old policy is a new revision that carries the current
+  revocation list (`TestRollbackKeepsRevocations`).
+- A release proceeds in phases (5, 25, 100 % by default). A refusal or silence
+  from the first instance stops the spread (`TestStagedRolloutHaltsOnRejection`,
   `TestRolloutHaltsWhenCanaryGoesSilent`).
-- Potvrda o paketu koji kontrolna ravan nije poslala beleži se kao
+- A confirmation for a bundle the control plane did not send is recorded as
   `bundle.foreign`.
 
-**Preostali rizik.** Koordinisan gubitak oba ključa za potpis paketa. Zaštita
-kanala nadogradnje samih binarnih fajlova (spec §11) nije proveravana za ovaj
-dokument; videti [status.md](status.md).
+**Residual risk.** Coordinated loss of both bundle signing keys. Protection of
+the update channel for the binaries themselves (spec §11) has not been checked
+for this document; see [status.md](status.md).
 
-## 4. Testovi prihvatanja T01–T16
+## 4. Acceptance tests T01–T16
 
-| ID | Test | Šta test tvrdi |
+| ID | Test | What the test claims |
 |---|---|---|
-| T01 | `TestT01NoIdentityNoConnection` ([acceptance_test.go](../internal/lab/acceptance_test.go)) | Deset vrsta lažnih ili ukradenih dozvola, tuđi sertifikati i konektor druge organizacije: odredište broji nula veza; pravi korisnik tačno jednu. |
-| T02 | `TestT02DirectPathsAreClosedOrUnverified` (isti fajl) | Nivo 1 tek kad su IPv4, IPv6 i segment dokazano zatvoreni; otvorena putanja ili promena adrese vraća nivo 0; probe ne dodiruju servis. |
-| T03 | `TestT03AmbiguousRequestsNeverReachTheApplication` ([gateway_test.go](../internal/gateway/gateway_test.go)) | 68 dvosmislenih zahteva: tačno jedan odgovor sa kodom, aplikacija nije pozvana, svako odbijanje zabeleženo. |
-| T04 | `t04_profile_alone_keeps_a_taken_over_process_inside_its_own_application`, `t04_dedicated_users_close_another_applications_unix_socket` ([t04_takeover.rs](../agent/crates/stit-sandbox/tests/t04_takeover.rs)) | Fajl druge aplikacije, njen TCP i Unix soket i glavni ključ: `EACCES`; sadržaj fajlova nepromenjen. Test ne proverava trag van hosta; prenos dokaza pokriva `inventory_evidence_and_inactive_events_reach_the_control_plane`. |
-| T05 | `TestT05ForeignDataNeverLeaves`, `TestT05PoolKeepsOrganisationsApart` ([business_test.go](../internal/lab/business_test.go)) | Tuđa porudžbina kroz keš, tri replike, pretragu i izveštaj: nijedno tuđe polje; kroz pool na PostgreSQL-u druga organizacija ne vidi nijedan red. |
-| T06 | `TestT06OneGrantOneBindingResult` | Jedna dozvola, devet paralelnih pokušaja na tri replike: tačno jedan uspeh, ostalo `grant_uses_exhausted` ili `grant_replayed`. |
-| T07 | `TestT07ApprovalIsBoundToWhatWasApproved` | Izmena iznosa, objekta, podnosioca, parametara ili namere posle odobrenja: `approval_mismatch`, nula izvršenih povraćaja. |
-| T08 | `TestT08SharedCeilingsHoldForAThousandClients` | 1.000 klijenata: 30 izveštaja u minutu, dnevni plafon povraćaja tačno dostignut i ne prekoračen; opoziv radi usred opterećenja. |
-| T09 | `TestT09RevokingAParentEndsEveryDescendant` | Opoziv roditeljskog zadatka zatvara tokove roditelja, deteta i unuka u roku od 10 s; nepovezan zadatak i vlasnikova sesija ostaju. |
-| T10 | `TestT10ControlLinkLost`, `TestT10OldAndUnsignedPoliciesAreNotTaken` | Kritična sesija prestaje u roku lease-a; običan tok nastavlja; stari, izmenjen, nepotpisan i jednom potpisan paket se odbijaju i prijavljuju. |
-| T11 | `TestT11PolicyThatCutsManagementDoesNotSpread` | Simulacija i objava odbijaju zaključavanje operatera; oštećen kandidat staje na jednoj od četiri instance; hitni pristup radi. |
-| T12 | `TestT12RestoredConnectorDoesNoWorkUntilConfirmed`, `TestT12RestoredControlPlaneIssuesNothingUntilReconciled` | Vraćen konektor ne otvara ništa do potvrde; vraćena kontrolna ravan ne izdaje ništa do usklađivanja; opozvana dozvola ostaje opozvana. |
-| T13 | `TestT13NoPrivilegedChangeWithoutARecord` ([t13_test.go](../internal/control/t13_test.go)), `TestT13NoBindingEffectWithoutARecord`, `a_full_event_queue_refuses_new_flows` ([tunnel.rs](../agent/crates/stit-connector/tests/tunnel.rs)) | Dok trag ne prima zapise, nijedna od trinaest privilegovanih promena ne prolazi; pun lokalni red zaustavlja obavezujuće operacije i nove tokove. |
-| T14 | `TestT14InterruptedIssuanceYieldsOneLicense`, `TestT14OnlyAConfirmedPurchaseEarnsALicense`, `TestT14ReconciliationFinishesWithoutSigning` | Prekid u osam tačaka izdavanja: tačno jedna potpisana i jedna zabeležena licenca; neplaćena ili tuđa kupovina ne dobija licencu. |
-| T15 | `TestT15ZoneOutageAccess`, `TestT15ZoneOutageKeepsConfirmedObligations` ([zone_test.go](../internal/lab/zone_test.go)) | Jedna od tri zone ugašena: nijedna proba ne pada, opoziv završava za manje od 10 s; 60 povraćaja potvrđeno i zabeleženo tačno jednom. |
-| T16 | `TestT16NormalFlows` ([flows_test.go](../internal/lab/flows_test.go)) | Web, WebSocket, SSH, baza, zakazan posao i obračun prolaze kroz zaštitu; trajanja i važeća ograničenja se ispisuju. Scenario baze se preskače bez PostgreSQL-a na TCP-u. |
+| T01 | `TestT01NoIdentityNoConnection` ([acceptance_test.go](../internal/lab/acceptance_test.go)) | Ten kinds of forged or stolen grants, foreign certificates and a connector of another organisation: the destination counts zero connections; the real user exactly one. |
+| T02 | `TestT02DirectPathsAreClosedOrUnverified` (same file) | Level 1 only when IPv4, IPv6 and the segment are proven closed; an open path or an address change returns level 0; the probes do not touch the service. |
+| T03 | `TestT03AmbiguousRequestsNeverReachTheApplication` ([gateway_test.go](../internal/gateway/gateway_test.go)) | 68 ambiguous requests: exactly one response with a code, the application is not called, every refusal is recorded. |
+| T04 | `t04_profile_alone_keeps_a_taken_over_process_inside_its_own_application`, `t04_dedicated_users_close_another_applications_unix_socket` ([t04_takeover.rs](../agent/crates/stit-sandbox/tests/t04_takeover.rs)) | Another application's file, its TCP and Unix socket and the master key: `EACCES`; file contents unchanged. The test does not check the off-host trail; transfer of evidence is covered by `inventory_evidence_and_inactive_events_reach_the_control_plane`. |
+| T05 | `TestT05ForeignDataNeverLeaves`, `TestT05PoolKeepsOrganisationsApart` ([business_test.go](../internal/lab/business_test.go)) | Another party's order through the cache, three replicas, search and a report: not a single foreign field; through the pool on PostgreSQL another organisation sees no row. |
+| T06 | `TestT06OneGrantOneBindingResult` | One grant, nine parallel attempts on three replicas: exactly one success, the rest `grant_uses_exhausted` or `grant_replayed`. |
+| T07 | `TestT07ApprovalIsBoundToWhatWasApproved` | Change of amount, object, requester, parameters or intent after approval: `approval_mismatch`, zero refunds executed. |
+| T08 | `TestT08SharedCeilingsHoldForAThousandClients` | 1,000 clients: 30 reports per minute, the daily refund ceiling reached exactly and not exceeded; revocation works in the middle of the load. |
+| T09 | `TestT09RevokingAParentEndsEveryDescendant` | Revoking a parent task closes the flows of the parent, child and grandchild within 10 s; an unrelated task and the owner's session remain. |
+| T10 | `TestT10ControlLinkLost`, `TestT10OldAndUnsignedPoliciesAreNotTaken` | A critical session stops within the lease lifetime; an ordinary flow continues; an old, modified, unsigned and singly signed bundle are refused and reported. |
+| T11 | `TestT11PolicyThatCutsManagementDoesNotSpread` | Simulation and release refuse locking out the operators; a damaged candidate stops at one of four instances; emergency access works. |
+| T12 | `TestT12RestoredConnectorDoesNoWorkUntilConfirmed`, `TestT12RestoredControlPlaneIssuesNothingUntilReconciled` | A restored connector opens nothing until confirmation; a restored control plane issues nothing until reconciliation; a revoked grant stays revoked. |
+| T13 | `TestT13NoPrivilegedChangeWithoutARecord` ([t13_test.go](../internal/control/t13_test.go)), `TestT13NoBindingEffectWithoutARecord`, `a_full_event_queue_refuses_new_flows` ([tunnel.rs](../agent/crates/stit-connector/tests/tunnel.rs)) | While the trail does not accept records, none of thirteen privileged changes goes through; a full local queue stops binding operations and new flows. |
+| T14 | `TestT14InterruptedIssuanceYieldsOneLicense`, `TestT14OnlyAConfirmedPurchaseEarnsALicense`, `TestT14ReconciliationFinishesWithoutSigning` | Interruption at eight points of issuance: exactly one signed and one recorded license; an unpaid or another party's purchase gets no license. |
+| T15 | `TestT15ZoneOutageAccess`, `TestT15ZoneOutageKeepsConfirmedObligations` ([zone_test.go](../internal/lab/zone_test.go)) | One of three zones shut down: no probe fails, revocation completes in less than 10 s; 60 refunds confirmed and recorded exactly once. |
+| T16 | `TestT16NormalFlows` ([flows_test.go](../internal/lab/flows_test.go)) | Web, WebSocket, SSH, database, a scheduled job and billing pass through the protection; durations and the limits in force are printed. The database scenario is skipped without PostgreSQL over TCP. |
 
-## 5. Poverljive komponente
+## 5. Trusted components
 
-Kompromitovanje sledećih komponenti ne pokriva nijedna kontrola iz poglavlja 3.
+Compromise of the following components is not covered by any control in
+chapter 3.
 
-| Komponenta | Šta kompromitovanje znači |
+| Component | What compromise means |
 |---|---|
-| Ključ za potpis dozvola | Proizvoljne dozvole za svaki servis koji je u paketu. Konektor proverava da je pravilo iz dozvole (`pol`) na listi servisa, ali rezervisano ime `break-glass` uvek prolazi. Istim ključem se potpisuju i odobrenja operacija ([`approvals.go`](../internal/control/approvals.go)). |
-| Ključ za objavu paketa zajedno sa ključem kosignera | Proizvoljna politika, uključujući odredišta i sandbox profile. Svaki ključ sam nije dovoljan. |
-| Ključ za lease | Kritični servisi mogu da rade bez kontrolne ravni, u koracima od najviše 60 s po lease-u. |
-| Ključ za obaveštenja o opozivu | Lažni opozivi (uskraćivanje usluge). Opoziv se ne može ukloniti: lista samo raste. |
-| Ključ za kontrolne tačke revizije i nezavisno skladište | Prepravka traga u bazi ostaje neotkrivena samo ako napadač uz bazu drži i ovaj ključ ili skladište kontrolnih tačaka. |
-| CA organizacije | Lažni identiteti svih uloga: konektor, relej, radno opterećenje, kontrolna ravan. |
-| Posrednik operacija | Sve imenovane operacije nad svojim zapisima, bez dozvole. Ne može da potpiše licencu bez potvrde uplate. |
-| Potpisnik licenci i evidencija uplata | Proizvoljne licence. |
-| Provajder identiteta | Proizvoljni korisnici, uloge i organizacije u tokenima, uključujući tvrdnju o jakoj prijavi koja je uslov za registraciju uređaja. |
-| Kernel hosta | Sandbox, inventar i dokazi sa tog hosta nemaju vrednost. |
+| Grant signing key | Arbitrary grants for every service in the bundle. The connector checks that the rule from the grant (`pol`) is in the service list, but the reserved name `break-glass` always passes. The same key also signs operation approvals ([`approvals.go`](../internal/control/approvals.go)). |
+| Bundle release key together with the cosigner key | Arbitrary policy, including destinations and sandbox profiles. Each key alone is not enough. |
+| Lease key | Critical services can run without the control plane, in steps of at most 60 s per lease. |
+| Revocation notice key | False revocations (denial of service). A revocation cannot be removed: the list only grows. |
+| Audit checkpoint key and the independent store | A rewrite of the trail in the database stays undetected only if the attacker, besides the database, also holds this key or the checkpoint store. |
+| Organisation CA | False identities for all roles: connector, relay, workload, control plane. |
+| Operation broker | All named operations on its own records, without a grant. It cannot sign a license without a payment confirmation. |
+| License signer and payment ledger | Arbitrary licenses. |
+| Identity provider | Arbitrary users, roles and organisations in tokens, including the strong-login claim that is a condition for device registration. |
+| Host kernel | The sandbox, inventory and evidence from that host have no value. |
 
-Ključevi se čuvaju kao fajlovi sa modom 0600; fajl čitljiv drugima se odbija
-([`internal/keys/keys.go`](../internal/keys/keys.go)). U kodu nema podrške za
-HSM ili KMS.
+Keys are stored as files with mode 0600; a file readable by others is refused
+([`internal/keys/keys.go`](../internal/keys/keys.go)). The code has no HSM or
+KMS support.
 
-## 6. Preostali rizici
+## 6. Residual risks
 
-1. **Odgovori preko legitimne sesije su kanal curenja.** Priznato u
-   `internal/exposure/exposure.go` i u tabeli `residuals` istog fajla.
-2. **Landlock pre ABI 9 ne posreduje pathname Unix sokete.** Priznato u
-   zaglavlju `t04_takeover.rs` i u testu
-   `pathname_unix_sockets_are_reported_truthfully`. Zatvara se namenskim
-   korisnicima, što traži root pri pokretanju.
-3. **Mrežna pravila Landlock-a postoje od ABI 4 i važe po portu.**
-   `LANDLOCK_ABI_NET` u [`plan.rs`](../agent/crates/stit-sandbox/src/plan.rs).
-   Na starijem kernelu profil koji ih zahteva se ne pokreće.
-4. **Profili anomalija, nalazi i stanje učenja su u memoriji jedne replike.**
-   Komentar uz `detectors` u
+1. **Responses over a legitimate session are a leak channel.** Acknowledged in
+   `internal/exposure/exposure.go` and in the `residuals` table of the same
+   file.
+2. **Landlock before ABI 9 does not mediate pathname Unix sockets.**
+   Acknowledged in the header of `t04_takeover.rs` and in the test
+   `pathname_unix_sockets_are_reported_truthfully`. Closed by dedicated users,
+   which requires root at startup.
+3. **Landlock network rules exist from ABI 4 and apply per port.**
+   `LANDLOCK_ABI_NET` in [`plan.rs`](../agent/crates/stit-sandbox/src/plan.rs).
+   On an older kernel a profile that requires them does not start.
+4. **Anomaly profiles, findings and learning state are in the memory of a
+   single replica.** The comment on `detectors` in
    [`internal/control/anomalies.go`](../internal/control/anomalies.go).
-   Ograničenja i pravila su u bazi.
-5. **Brojač upotreba dozvole u memoriji važi za jedan proces.** `MemoryReplay`
-   u `internal/grant/grant.go`: tačan za jedan konektor; komponente u više
-   primeraka moraju da dele konzistentno skladište. Konektor ga drži u
-   memoriji, pa se dozvola sa `uses > 1` posle restarta konektora ili na
-   drugom konektoru iste lokacije broji iznova.
-6. **Plafon budžeta je garancija samo uz jednu konzistentnu knjigu.** Komentar
-   paketa `budget`.
-7. **Relej vidi bajtove i metapodatke toka.** Komentar paketa `relay`.
-8. **Gateway završava TLS i ne proverava listu opoziva.** Videti 3.2 i 3.5.
-9. **Lokalni red događaja konektora je u memoriji.** `events: VecDeque` u
-   [`node.rs`](../agent/crates/stit-runtime/src/node.rs). Pad procesa gubi
-   neposlate događaje; brojač je na disku, pa se gubitak vidi kao `audit.gap`.
-   Šifrovan red na disku postoji samo u Go tačkama sprovođenja
-   ([`internal/audit/queue.go`](../internal/audit/queue.go)).
-10. **Rutinski događaji se odbacuju kad je red pun.** Odbacivanje se broji i
-    prijavljuje poljem `eventsLostBefore`; sadržaj odbačenih događaja je
-    izgubljen.
-11. **Nema opoziva ključa izdavaoca kroz API.** Lista opoziva ima polje `keys`
-    i verifikatori ga poštuju, ali nijedna ruta kontrolne ravni ga ne
-    popunjava.
-12. **Nema opoziva sertifikata.** Videti 3.6.
-13. **Ključevi su fajlovi na disku.** Videti poglavlje 5.
-14. **`internal/devidp` nije provajder identiteta za produkciju.** Komentar
-    paketa: korisnici su statična lista, prijava je izbor korisnika.
-15. **Vraćena baza ne zna šta je opozvano posle rezervne kopije.** Usklađivanje
-    zato poništava sve ranije izdato za celu organizaciju (`tenant/*`); svi se
-    prijavljuju ponovo. Videti [otkazi.md](otkazi.md#7-baza-vraćena-iz-starije-rezervne-kopije).
-16. **Inventar i dokazi dolaze sa hosta koji se štiti.** Kontrolna ravan ih ne
-    može proveriti ako je host preuzet; nezavisna je samo proba putanje spolja.
-17. **Izlazni proxy nije deo nijednog binarnog fajla.** `internal/egress`
-    uvozi samo sopstveni test. Kontrola izlaza postoji kao testirana
-    biblioteka, ne kao komponenta koja se može pokrenuti.
-18. **Spoljna proba putanje se ne pokreće sama.** `internal/pathprobe` koristi
-    samo `TestT02DirectPathsAreClosedOrUnverified`. Dokaz o zatvorenoj putanji
-    u radu zavisi od toga ko i kada pošalje rezultat probe.
-19. **Opoziv do konektora stiže samo kroz sinhronizaciju.** `Relay.Broadcast`
-    nema pozivaoca. Kontrolna ravan budi instance koje čekaju u dugom upitu
-    (`TestRevocationWakesWaitingInstances`); kašnjenje opoziva je ograničeno
-    sinhronizacijom, ne guranjem kroz relej. Konektor bez veze sa kontrolnom
-    ravni saznaje za opoziv tek kad se veza vrati; za kritične servise to
-    ograničava lease.
-20. **Dozvola se troši pre povezivanja na odredište.** Konektor upiše
-    upotrebu pre nego što pozove odredište, pa `destination_unreachable`
-    košta jednu upotrebu
+   Restrictions and rules are in the database.
+5. **The in-memory grant use counter holds for one process.** `MemoryReplay`
+   in `internal/grant/grant.go`: correct for one connector; components with
+   several instances must share a consistent store. The connector keeps it in
+   memory, so a grant with `uses > 1` is counted afresh after a connector
+   restart or on another connector of the same site.
+6. **The budget ceiling is a guarantee only with one consistent ledger.**
+   Comment in the `budget` package.
+7. **The relay sees the flow's bytes and metadata.** Comment in the `relay`
+   package.
+8. **The gateway terminates TLS and does not check the revocation list.** See
+   3.2 and 3.5.
+9. **The connector's local event queue is in memory.** `events: VecDeque` in
+   [`node.rs`](../agent/crates/stit-runtime/src/node.rs). A process crash loses
+   unsent events; the counter is on disk, so the loss is visible as
+   `audit.gap`. An encrypted on-disk queue exists only in the Go enforcement
+   points ([`internal/audit/queue.go`](../internal/audit/queue.go)).
+10. **Routine events are dropped when the queue is full.** Drops are counted
+    and reported in the `eventsLostBefore` field; the content of dropped events
+    is lost.
+11. **There is no revocation of an issuer key through the API.** The revocation
+    list has a `keys` field and verifiers honour it, but no control plane route
+    fills it.
+12. **There is no certificate revocation.** See 3.6.
+13. **Keys are files on disk.** See chapter 5.
+14. **`internal/devidp` is not an identity provider for production.** Package
+    comment: users are a static list, login is a choice of user.
+15. **A restored database does not know what was revoked after the backup.**
+    Reconciliation therefore invalidates everything issued earlier for the whole
+    organisation (`tenant/*`); everyone logs in again. See
+    [failure-matrix.md](failure-matrix.md#7-database-restored-from-an-older-backup).
+16. **Inventory and evidence come from the host being protected.** The control
+    plane cannot verify them if the host is taken over; only the path probe
+    from outside is independent.
+17. **The egress proxy decides only for traffic that goes through it.**
+    `stit-egress` enforces the policy for workloads that use it as their
+    proxy; a process that can open sockets directly bypasses it unless the
+    sandbox profile (Landlock TCP ports) or the network denies that.
+18. **The external path probe does not run on its own.** `internal/pathprobe`
+    is used only by `TestT02DirectPathsAreClosedOrUnverified`. Evidence of a
+    closed path in operation depends on who sends the probe result and when.
+19. **Revocation reaches the connector only through synchronisation.**
+    `Relay.Broadcast` has no caller. The control plane wakes instances waiting
+    in a long poll (`TestRevocationWakesWaitingInstances`); revocation latency
+    is bounded by synchronisation, not by a push through the relay. A connector
+    without a connection to the control plane learns of a revocation only when
+    the connection returns; for critical services this is bounded by the
+    lease.
+20. **A grant is consumed before connecting to the destination.** The connector
+    records the use before it calls the destination, so
+    `destination_unreachable` costs one use
     ([`handler.rs`](../agent/crates/stit-connector/src/handler.rs)).
-21. **Detekcija anomalija vidi samo odbijanja.** Kontrolna ravan detektoru
-    šalje samo metriku `refused`. Zloupotreba koja ne izaziva odbijanja ne
-    ostavlja nalaz.
+21. **Anomaly detection sees only refusals.** The control plane sends the
+    detector only the `refused` metric. Abuse that causes no refusals leaves no
+    finding.
