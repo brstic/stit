@@ -317,6 +317,18 @@ health: {listen: "127.0.0.1:%d"}
 	r.waitOK(plain, gatewayHealthURL+"/readyz", gateway, 15*time.Second)
 	r.waitOK(plain, brokerHealthURL+"/readyz", broker, 15*time.Second)
 	r.waitOK(plain, egressHealthURL+"/readyz", egressProc, 15*time.Second)
+	// Every service exposes Prometheus metrics on its health listener.
+	for name, u := range map[string]string{"gateway": gatewayHealthURL, "broker": brokerHealthURL, "egress": egressHealthURL} {
+		resp, err := plain.Get(u + "/metrics")
+		if err != nil {
+			t.Fatalf("%s metrics: %v", name, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "stit_ready 1\n") || !strings.Contains(string(body), "stit_build_info{version=") {
+			t.Fatalf("%s metrics: %d %s", name, resp.StatusCode, body)
+		}
+	}
 
 	// ---- egress ----------------------------------------------------------------
 	// A destination nobody named is refused before anything is resolved; a

@@ -308,7 +308,15 @@ func TestHealth(t *testing.T) {
 	if code, body := get("/readyz"); code != http.StatusOK || !strings.Contains(body, `"revision":7`) || !strings.Contains(body, `"flows":3`) {
 		t.Fatalf("ready: %d %s", code, body)
 	}
-	if code, _ := get("/metrics"); code != http.StatusNotFound {
+	if code, body := get("/metrics"); code != http.StatusOK || !strings.Contains(body, "stit_ready 1\n") || !strings.Contains(body, `stit_events_total{event="flows"} 3`) ||
+		!strings.Contains(body, "# TYPE stit_events_total counter") || !strings.Contains(body, "stit_build_info{version=") {
+		t.Fatalf("metrics: %d %s", code, body)
+	}
+	ready = false
+	if _, body := get("/metrics"); !strings.Contains(body, "stit_ready 0\n") {
+		t.Fatalf("metrics while not ready: %s", body)
+	}
+	if code, _ := get("/nothing"); code != http.StatusNotFound {
 		t.Fatalf("unknown path: %d", code)
 	}
 	if code, body := func() (int, string) {

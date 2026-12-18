@@ -100,6 +100,7 @@ func (s *Server) observe(ctx context.Context, tenant, env string, scope anomaly.
 			s.Log.Error("anomaly finding not recorded; the restriction is not applied", "finding", f.ID, "error", err)
 			continue
 		}
+		s.count("anomaly:" + f.Rule)
 		s.loadRestrictions(ctx, tenant)
 	}
 }

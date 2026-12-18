@@ -54,7 +54,7 @@ Izlazni proxy se pokreće kao [`stit-egress`](../cmd/stit-egress/).
   tvrdnje koju šalje IdP.
 - Hardverski ključevi za oporavak.
 - HSM ili KMS. Privatni ključevi su fajlovi sa režimom 0600.
-- OpenTelemetry i Prometheus izvoz. Nema `/metrics` krajnje tačke.
+- OpenTelemetry tragovi. Prometheus metrike postoje (`/metrics` na health listeneru svakog servisa).
 - Namenski SIEM konektor. Postoji samo potpisani webhook iz outbox-a.
 - Profil „jednokratni“ (mikroVM, Firecracker), gVisor, rootless kontejneri.
   Pokretač za zahtev `microvm` uvek prijavi da mehanizam nedostaje.
@@ -135,7 +135,7 @@ Kontrole po akteru i testovi koji ih dokazuju opisani su u
 | Konzola u TypeScript-u i Vue-u | implementirano | [ui/src](../ui/src/) |
 | CLI | implementirano | [internal/cli](../internal/cli/cli.go), `cmd/stit` |
 | Terraform provider | nije implementirano | Pretraga po `terraform` ne daje pogodak |
-| OpenTelemetry, Prometheus | nije implementirano | Pretraga po `otel`, `opentelemetry`, `prometheus`, `/metrics` ne daje pogodak u kodu |
+| OpenTelemetry, Prometheus | delimično | Svaki servis na health listeneru daje `/metrics` u Prometheus formatu (`stit_up`, `stit_ready`, `stit_events_total{event=…}` po kodu razloga, runtime, verzija); [internal/run](../internal/run/run.go), `TestHealth`, smoke test. OpenTelemetry tragovi ne postoje |
 | SIEM izvoz | delimično | Outbox isporučuje poruke na potpisani webhook (`Stit-Signature`, HMAC-SHA256). Teme koje se šalju: `breakglass`, `license.issued`, `license.revocation_opened`, `order.refunded`. Revizioni trag se ne izvozi u celini |
 
 ### §3.2 Topologije

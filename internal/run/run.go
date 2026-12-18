@@ -21,6 +21,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -476,7 +478,64 @@ func (h *Health) Handler() http.Handler {
 		}
 		json.NewEncoder(w).Encode(detail)
 	})
+	mux.HandleFunc("GET /metrics", h.metrics)
 	return mux
+}
+
+// metrics serves the Prometheus text exposition format: readiness, the
+// process's own counters and a few runtime gauges. No labels carry user
+// data; counter names are the fixed reason codes of the component.
+func (h *Health) metrics(w http.ResponseWriter, r *http.Request) {
+	ready := true
+	if h.Ready != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		ready, _ = h.Ready(ctx)
+		cancel()
+	}
+	var b strings.Builder
+	gauge := func(name, help string, v float64) {
+		fmt.Fprintf(&b, "# HELP %s %s\n# TYPE %s gauge\n%s %g\n", name, help, name, name, v)
+	}
+	gauge("stit_up", "1 while the process runs.", 1)
+	r01 := 0.0
+	if ready {
+		r01 = 1
+	}
+	gauge("stit_ready", "1 when the process can do its job (verified policy, confirmed state).", r01)
+	if h.Stats != nil {
+		stats := h.Stats()
+		keys := make([]string, 0, len(stats))
+		for k := range stats {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		b.WriteString("# HELP stit_events_total Decisions and outcomes of this component, by reason code.\n# TYPE stit_events_total counter\n")
+		for _, k := range keys {
+			fmt.Fprintf(&b, "stit_events_total{event=%q} %d\n", promLabel(k), stats[k])
+		}
+	}
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	gauge("stit_go_goroutines", "Goroutines.", float64(runtime.NumGoroutine()))
+	gauge("stit_go_heap_bytes", "Heap in use, bytes.", float64(ms.HeapInuse))
+	gauge("stit_build_info", "Version of the binary, as a label.", 1)
+	out := strings.Replace(b.String(), "stit_build_info 1", fmt.Sprintf("stit_build_info{version=%q} 1", promLabel(Version)), 1)
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	io.WriteString(w, out)
+}
+
+// promLabel keeps a label value printable and short.
+func promLabel(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+	if len(s) > 120 {
+		s = s[:120]
+	}
+	return s
 }
 
 // ServeHealth starts the health listener when one is configured.

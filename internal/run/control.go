@@ -367,7 +367,7 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 	if err := g.ServeHealth(cfg.Health, &Health{Ready: func(ctx context.Context) (bool, map[string]any) {
 		_, err := st.Outbox(ctx, 1)
 		return err == nil, map[string]any{"store": err == nil}
-	}}); err != nil {
+	}, Stats: srv.Stats}); err != nil {
 		return err
 	}
 	log.Info("stit-control is ready", "trustDomain", cfg.TrustDomain, "store", cfg.Store.Driver, "dev", opt.Dev, "version", Version)

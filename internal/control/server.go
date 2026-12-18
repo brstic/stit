@@ -127,6 +127,8 @@ type Server struct {
 	hub       hub
 	engines   engineCache
 	anomalies detectors
+	statsMu   sync.Mutex
+	stats     map[string]int64
 	mintMu    sync.Mutex
 }
 
@@ -229,6 +231,7 @@ var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 const maxBody = 2 << 20
 
 func (s *Server) writeError(w http.ResponseWriter, id string, e *apiError) {
+	s.count("refused:" + e.Code)
 	body := map[string]any{"code": e.Code, "message": e.Message, "status": e.Status, "requestId": id}
 	for k, v := range e.Extra {
 		body[k] = v
@@ -360,7 +363,29 @@ func (s *Server) finish(c *reqCtx, h handler) (int, []byte) {
 		}
 		return e.Status, rec.buf
 	}
+	s.count(fmt.Sprintf("api:%dxx", resp.Status/100))
 	return resp.Status, writeJSON(c.w, resp.Status, resp.Header, resp.Body)
+}
+
+func (s *Server) count(key string) {
+	s.statsMu.Lock()
+	if s.stats == nil {
+		s.stats = map[string]int64{}
+	}
+	s.stats[key]++
+	s.statsMu.Unlock()
+}
+
+// Stats returns counters: "api:2xx" for answered requests and
+// "refused:<code>" for every refusal of the user and instance APIs.
+func (s *Server) Stats() map[string]int64 {
+	s.statsMu.Lock()
+	defer s.statsMu.Unlock()
+	out := make(map[string]int64, len(s.stats))
+	for k, v := range s.stats {
+		out[k] = v
+	}
+	return out
 }
 
 // refusedWork reports whether a status is a refusal of something the caller
