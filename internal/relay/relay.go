@@ -260,11 +260,32 @@ func (r *Relay) attach(raw net.Conn, cfg *tls.Config) {
 	if interval <= 0 {
 		interval = 10 * time.Second
 	}
+	// A connector is dropped - and every flow through it with it - only when
+	// it is gone or says something it may not: when its connection is
+	// closed, when it answers for another identity, or when it has not
+	// answered three times in a row. One slow answer under load, or every
+	// stream in use by flows, is not a reason to cut thousands of flows.
+	failures := 0
 	for {
 		time.Sleep(interval)
-		if err := r.refresh(c); err != nil {
+		if r.isClosed() || c.cc.State().Closed {
 			break
 		}
+		err := r.check(c)
+		if errors.Is(err, errHelloMismatch) {
+			r.log().Warn("connector dropped: hello does not match its certificate", "connector", id.String())
+			break
+		}
+		if err != nil {
+			failures++
+			r.count("hello_failed")
+			if failures >= 3 {
+				r.log().Warn("connector dropped: no answer", "connector", id.String(), "error", err.Error())
+				break
+			}
+			continue
+		}
+		failures = 0
 	}
 	r.detach(key, c)
 }
@@ -287,6 +308,27 @@ func (r *Relay) detach(key string, c *connector) {
 	r.log().Info("connector detached", "connector", c.id.String())
 }
 
+func (r *Relay) isClosed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.closed
+}
+
+var errHelloMismatch = errors.New("relay: hello does not match the connector's certificate")
+
+// check refreshes the connector's state, or - when every stream it allows
+// is taken by flows, so a hello would only queue - checks with an HTTP/2
+// PING that it is alive.
+func (r *Relay) check(c *connector) error {
+	st := c.cc.State()
+	if st.MaxConcurrentStreams > 0 && st.StreamsActive+st.StreamsPending >= int(st.MaxConcurrentStreams) {
+		ctx, cancel := context.WithTimeout(context.Background(), r.setupTimeout())
+		defer cancel()
+		return c.cc.Ping(ctx)
+	}
+	return r.refresh(c)
+}
+
 // refresh asks the connector for its state and checks that it speaks for
 // the organisation and site its certificate names.
 func (r *Relay) refresh(c *connector) error {
@@ -307,7 +349,7 @@ func (r *Relay) refresh(c *connector) error {
 		return err
 	}
 	if h.Tenant != c.id.Tenant || h.Environment != c.id.Environment || h.Site != c.id.Site || h.Instance != c.id.Name {
-		return errors.New("relay: hello does not match the connector's certificate")
+		return errHelloMismatch
 	}
 	c.hello.Store(&h)
 	return nil
