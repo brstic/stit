@@ -234,7 +234,7 @@ type handler func(c *reqCtx) (*response, error)
 
 var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-const maxBody = 2 << 20
+const maxBody = 4 << 20
 
 func (s *Server) writeError(w http.ResponseWriter, id string, e *apiError) {
 	s.count("refused:" + e.Code)

@@ -616,7 +616,7 @@ func (g *Gateway) serveProxy(x *exchange) {
 	}
 	rt := be.Transport
 	if rt == nil {
-		rt = http.DefaultTransport
+		rt = defaultBackend
 	}
 	resp, err := rt.RoundTrip(out) // RoundTrip never follows redirects
 	if err != nil {
@@ -748,4 +748,20 @@ func (g *Gateway) serveStatic(x *exchange) {
 	h.Set("Cache-Control", "public, max-age=300")
 	g.count("static")
 	http.ServeContent(x.w, x.r, name, st.ModTime(), rs)
+}
+
+// defaultBackend is used when a backend names no transport. It keeps enough
+// idle connections for a busy gateway: with the two of the standard
+// transport every request beyond them opens and closes a connection, and
+// under load the sockets left in TIME_WAIT use up the local ports. It never
+// takes a proxy from the environment: where the application is comes from
+// the configuration alone.
+var defaultBackend = &http.Transport{
+	Proxy:                 nil,
+	DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	MaxIdleConns:          4096,
+	MaxIdleConnsPerHost:   1024,
+	IdleConnTimeout:       90 * time.Second,
+	TLSHandshakeTimeout:   5 * time.Second,
+	ResponseHeaderTimeout: 60 * time.Second,
 }

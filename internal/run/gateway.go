@@ -51,12 +51,14 @@ func loadSecrets(src map[string]config.SecretSource, env config.Getenv) (map[str
 }
 
 // backendTransport never uses a proxy from the environment: where the
-// application is comes from the configuration alone.
+// application is comes from the configuration alone. The idle pool is sized
+// for a busy gateway; a small pool turns load into connection churn and
+// exhausts local ports with sockets in TIME_WAIT.
 func backendTransport(tlsConfig *tls.Config) *http.Transport {
 	return &http.Transport{
 		TLSClientConfig: tlsConfig, Proxy: nil, ForceAttemptHTTP2: false,
-		DialContext:         (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 60 * time.Second,
+		DialContext:  (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		MaxIdleConns: 4096, MaxIdleConnsPerHost: 1024, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 60 * time.Second,
 	}
 }
 

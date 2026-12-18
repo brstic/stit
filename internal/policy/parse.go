@@ -11,8 +11,8 @@ import (
 
 // Limits on what a single publication may contain.
 const (
-	MaxSourceBytes = 1 << 20
-	MaxDocuments   = 2000
+	MaxSourceBytes = 2 << 20
+	MaxDocuments   = 8000
 )
 
 // Severity of an issue.

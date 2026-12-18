@@ -2596,7 +2596,7 @@ components:
       additionalProperties: false
       properties:
         environment: {type: string, description: "Overrides the `environment` query parameter."}
-        source: {type: string, description: "Policy source, a stream of YAML documents (at most 1 MiB and 2000 documents)."}
+        source: {type: string, description: "Policy source, a stream of YAML documents (at most 2 MiB and 8000 documents; sized for the reference load of 5000 rules)."}
         summary: {type: string, description: "Free-text summary of the change. Ignored by validate."}
     RevisionCreated:
       type: object
