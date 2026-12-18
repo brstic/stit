@@ -225,6 +225,10 @@ func TestReferenceLoad(t *testing.T) {
 	}
 	conn, err := l.StartConnector("connector-1", ConnectorOptions{Config: func(c map[string]any) {
 		c["tuning"].(map[string]any)["maxStreamsPerRelay"] = targetFlows + 1000
+		// Every flow is recorded before it opens; the queue of events not
+		// yet acknowledged by the control plane has to hold a burst of that
+		// many openings, or new flows are refused (audit_unavailable).
+		c["tuning"].(map[string]any)["maxQueuedEvents"] = 3 * targetFlows
 	}})
 	if err != nil {
 		t.Fatal(err)
