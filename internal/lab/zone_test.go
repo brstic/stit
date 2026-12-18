@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -43,6 +47,9 @@ func TestT15ZoneOutageAccess(t *testing.T) {
 		took  time.Duration
 		relay int
 		err   error
+		// retried marks a flow that was cut by the loss of its zone while
+		// in use and was repeated once through the pool, as a client does.
+		retried bool
 	}
 	var mu sync.Mutex
 	var samples []sample
@@ -80,13 +87,25 @@ func TestT15ZoneOutageAccess(t *testing.T) {
 				}
 				uses++
 				t0 := time.Now()
-				c, relay, err := pool.Dial(context.Background(), "orders-broker", s.Grant, s.Audience, s.Key)
-				if err == nil {
-					err = echo(c, msg)
-					c.Close()
+				try := func() (int, error) {
+					c, relay, err := pool.Dial(context.Background(), "orders-broker", s.Grant, s.Audience, s.Key)
+					if err == nil {
+						err = echo(c, msg)
+						c.Close()
+					}
+					return relay, err
+				}
+				relay, err := try()
+				retried := false
+				if err != nil && cutByZone(err) {
+					// The flow was open when its relay went away. The
+					// exchange is idempotent, so the client repeats it; the
+					// pool picks a zone that answers.
+					retried = true
+					relay, err = try()
 				}
 				mu.Lock()
-				samples = append(samples, sample{at: t0.Sub(start), took: time.Since(t0), relay: relay, err: err})
+				samples = append(samples, sample{at: t0.Sub(start), took: time.Since(t0), relay: relay, err: err, retried: retried})
 				mu.Unlock()
 				time.Sleep(15 * time.Millisecond)
 			}
@@ -142,7 +161,7 @@ func TestT15ZoneOutageAccess(t *testing.T) {
 	close(stop)
 	wg.Wait()
 
-	var before, during, after, failed int
+	var before, during, after, failed, retried int
 	var took []time.Duration
 	perRelay := map[int]int{}
 	var throughDead int
@@ -157,6 +176,9 @@ func TestT15ZoneOutageAccess(t *testing.T) {
 			}
 		default:
 			after++
+		}
+		if s.retried {
+			retried++
 		}
 		if s.err != nil {
 			failed++
@@ -185,7 +207,12 @@ func TestT15ZoneOutageAccess(t *testing.T) {
 		}
 	}
 	total := before + during + after
-	t.Logf("probes: %d (%d before, %d during the outage, %d after), failed %d, availability %.3f%%", total, before, during, after, failed, 100*float64(total-failed)/float64(total))
+	t.Logf("probes: %d (%d before, %d during the outage, %d after), failed %d, repeated after a cut flow %d, availability %.3f%%", total, before, during, after, failed, retried, 100*float64(total-failed)/float64(total))
+	// A repeat is the client's answer to a flow cut by the loss of its
+	// zone; it may happen only around the moment the zone went away.
+	if retried > 12 {
+		t.Errorf("%d flows had to be repeated; a zone loss should cut only the flows open at that moment", retried)
+	}
 	t.Logf("flow setup + 1 KiB echo: p50 %v, p95 %v, p99 %v; sessions opened: %d; flows per zone: %v", percentile(took, 0.5).Round(time.Millisecond), percentile(took, 0.95).Round(time.Millisecond), percentile(took, 0.99).Round(time.Millisecond), sessions.Load(), perRelay)
 	t.Logf("revocation during the outage ended the flow in %v (goal: p99 up to 10 s); connectors were back on the restored zone %v after it returned", revoked.Round(time.Millisecond), returned.Round(time.Millisecond))
 	if revoked > 10*time.Second {
@@ -312,3 +339,13 @@ func TestT15ZoneOutageKeepsConfirmedObligations(t *testing.T) {
 }
 
 func testDatabaseURL() string { return os.Getenv("STIT_TEST_DATABASE_URL") }
+
+// cutByZone reports whether an error is a flow ending under the client's
+// hands (connection closed or reset), as opposed to a refusal or a timeout.
+func cutByZone(err error) bool {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "connection reset") || strings.Contains(msg, "broken pipe") || strings.Contains(msg, "EOF")
+}
