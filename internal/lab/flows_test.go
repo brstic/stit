@@ -346,8 +346,8 @@ func TestT16NormalFlows(t *testing.T) {
 		page := timed(t, 300, func(i int) error {
 			return expect(200)(do("GET", "/products/MF-"+strconv.Itoa(i), "", "", nil, nil))
 		})
-		rep.add("web", "GET /products/{sku}, direktno ka aplikaciji (bez STIT-a, bez TLS-a)", "—", base)
-		rep.add("web", "GET /products/{sku} kroz gateway (TLS 1.3, odgovor ≈ 8 KiB)", "zaglavlja ≤ 16 KiB, odgovor ≤ 8 MiB, 600 zahteva/min po klijentu", page)
+		rep.add("web", "GET /products/{sku} straight to the application (no STIT, no TLS)", "—", base)
+		rep.add("web", "GET /products/{sku} through the gateway (TLS 1.3, ≈ 8 KiB response)", "headers ≤ 16 KiB, response ≤ 8 MiB, 600 requests/min per client", page)
 		cart := timed(t, 200, func(i int) error {
 			resp, b, err := do("POST", "/cart/items", "token-c-77", "application/json", []byte(`{"sku":"MF-PRO-1","qty":2}`), nil)
 			if e := expect(200)(resp, b, err); e != nil {
@@ -358,12 +358,12 @@ func TestT16NormalFlows(t *testing.T) {
 			}
 			return nil
 		})
-		rep.add("web", "POST /cart/items (prijavljen kupac, JSON šema)", "telo ≤ 2 KiB, samo application/json, polja po šemi", cart)
+		rep.add("web", "POST /cart/items (signed-in customer, JSON schema)", "body ≤ 2 KiB, application/json only, fields per schema", cart)
 		hook := timed(t, 100, func(i int) error {
 			body := []byte(`{"type":"payment.confirmed","purchase":"p-` + strconv.Itoa(i) + `"}`)
 			return expect(204)(do("POST", "/webhooks/payment", "", "application/json", body, map[string]string{"X-Payment-Signature": gateway.WebhookSignature(secret, body, time.Now())}))
 		})
-		rep.add("web", "POST /webhooks/payment (HMAC nad sirovim telom)", "telo ≤ 64 KiB, potpis ne stariji od 300 s", hook)
+		rep.add("web", "POST /webhooks/payment (HMAC over the raw body)", "body ≤ 64 KiB, signature at most 300 s old", hook)
 		// The limits are in force while the normal flow passes.
 		for name, c := range map[string]struct {
 			status int
@@ -403,7 +403,7 @@ func TestT16NormalFlows(t *testing.T) {
 		if err != nil || resp.StatusCode != 101 || resp.Header.Get("Sec-WebSocket-Accept") != wsAccept("dGhlIHNhbXBsZSBub25jZQ==") {
 			t.Fatalf("upgrade: %v %v", resp, err)
 		}
-		rep.add("websocket", "nadogradnja veze (TLS + provera identiteta)", "samo prijavljen korisnik", []time.Duration{time.Since(t0)})
+		rep.add("websocket", "connection upgrade (TLS + identity check)", "signed-in users only", []time.Duration{time.Since(t0)})
 		msgs := timed(t, 300, func(i int) error {
 			msg := []byte(fmt.Sprintf(`{"seq":%d,"text":"%s"}`, i, strings.Repeat("n", 200)))
 			if _, err := ws.Write(wsFrame(1, msg, true)); err != nil {
@@ -415,7 +415,7 @@ func TestT16NormalFlows(t *testing.T) {
 			}
 			return nil
 		})
-		rep.add("websocket", "poruka od ≈ 220 B tamo i nazad", "poruka ≤ 4 KiB, ≤ 10.000 poruka, veza ≤ 3600 s", msgs)
+		rep.add("websocket", "≈ 220 B message round trip", "message ≤ 4 KiB, ≤ 10,000 messages, connection ≤ 3600 s", msgs)
 		// One message over the limit ends the connection with 1009.
 		ws.Write(wsFrame(1, bytes.Repeat([]byte("x"), 5000), true))
 		for {
@@ -471,7 +471,7 @@ func TestT16NormalFlows(t *testing.T) {
 			held = s
 			return run(cl, "uptime")
 		})
-		rep.add("ssh", "od zahteva za sesiju do prve izvršene komande (odluka, dozvola, tunel, SSH rukovanje)", "sesija ≤ 3600 s, uređaj obavezan, 10 sesija/h po osobi", setup)
+		rep.add("ssh", "session request to first executed command (decision, grant, tunnel, SSH handshake)", "session ≤ 3600 s, registered device required, 10 sessions/h per person", setup)
 		c, err := l.Dial(0, "admin-ssh", held)
 		if err != nil {
 			t.Fatal(err)
@@ -482,7 +482,7 @@ func TestT16NormalFlows(t *testing.T) {
 		}
 		defer cl.Close()
 		cmds := timed(t, 100, func(i int) error { return run(cl, "df -h /var/"+strconv.Itoa(i)) })
-		rep.add("ssh", "komanda preko otvorene veze", "najviše 2 toka po sesiji, prekid posle 900 s mirovanja", cmds)
+		rep.add("ssh", "command over an open connection", "at most 2 flows per session, closed after 900 s idle", cmds)
 		// The session carries two flows; the third is refused.
 		c2, err := l.Dial(1, "admin-ssh", held)
 		if err != nil {
@@ -520,7 +520,7 @@ func TestT16NormalFlows(t *testing.T) {
 			return err
 		})
 		defer conn.Close(ctx)
-		rep.add("baza", "povezivanje na PostgreSQL kroz tunel (tunel + prijava na bazu)", "sesija ≤ 1800 s, sveža prijava ≤ 900 s, 6 sesija/h po osobi, kritičan servis: zakup ≤ 60 s", connect)
+		rep.add("database", "connect to PostgreSQL through the tunnel (tunnel + database login)", "session ≤ 1800 s, sign-in ≤ 900 s old, 6 sessions/h per person, critical service: lease ≤ 60 s", connect)
 		if _, err := conn.Exec(ctx, "create temp table t16 (id int primary key, note text)"); err != nil {
 			t.Fatal(err)
 		}
@@ -528,7 +528,7 @@ func TestT16NormalFlows(t *testing.T) {
 			_, err := conn.Exec(ctx, "insert into t16 values ($1, $2)", i, strings.Repeat("r", 100))
 			return err
 		})
-		rep.add("baza", "INSERT jednog reda", "—", ins)
+		rep.add("database", "INSERT of one row", "—", ins)
 		sel := timed(t, 200, func(i int) error {
 			var n int
 			var note string
@@ -540,7 +540,7 @@ func TestT16NormalFlows(t *testing.T) {
 			}
 			return nil
 		})
-		rep.add("baza", "SELECT po ključu", "—", sel)
+		rep.add("database", "SELECT by key", "—", sel)
 		bulk := timed(t, 5, func(int) error {
 			rows, err := conn.Query(ctx, "select g, repeat('d', 1000) from generate_series(1, 2000) g")
 			if err != nil {
@@ -556,7 +556,7 @@ func TestT16NormalFlows(t *testing.T) {
 			}
 			return nil
 		})
-		rep.add("baza", "čitanje 2.000 redova (≈ 2 MB) kroz tunel", "—", bulk)
+		rep.add("database", "read 2,000 rows (≈ 2 MB) through the tunnel", "—", bulk)
 	})
 
 	t.Run("scheduled job", func(t *testing.T) {
@@ -586,7 +586,7 @@ func TestT16NormalFlows(t *testing.T) {
 			return run(cl, "backup --run "+strconv.Itoa(i))
 		}
 		runs := timed(t, 5, once)
-		rep.add("zakazan posao", "jedno izvršavanje: sesija zadatka, tunel, SSH, komanda", "samo alat connect:admin-ssh, budžet 6 sesija, rok 600 min, svrha backup", runs)
+		rep.add("scheduled job", "one run: task session, tunnel, SSH, command", "tool connect:admin-ssh only, budget 6 sessions, deadline 600 min, purpose backup", runs)
 		// The job cannot do anything else, and not more than its budget.
 		if s := l.Peer(runner, "POST", "/v1/delegations/"+job.ID+"/sessions", map[string]any{"service": "orders-db", "purpose": "maintenance", "jwk": job.jwk()}, job.proof()); s.Status != 403 || s.Code() != "tool_not_delegated" {
 			t.Fatalf("the backup job reached for the database: %d %s", s.Status, s.Raw)
@@ -616,7 +616,7 @@ func TestT16NormalFlows(t *testing.T) {
 			t.Fatal(err)
 		}
 		pay := timed(t, n, func(i int) error { return b.Pay("payment.confirmed", fmt.Sprintf("p-n%02d", i), 2400000) })
-		rep.add("obračun", "potvrda uplate od provajdera (HMAC, knjiženje, potpisana potvrda)", "iznos mora da odgovara kupovini, obaveštenje ne starije od 5 min", pay)
+		rep.add("billing", "payment confirmation from the provider (HMAC, ledger entry, signed receipt)", "amount must match the purchase, notification at most 5 min old", pay)
 		licences := map[string]bool{}
 		issued := timed(t, n, func(i int) error {
 			b.H.Advance(13 * time.Second)
@@ -637,7 +637,7 @@ func TestT16NormalFlows(t *testing.T) {
 		if len(licences) != n {
 			t.Fatalf("%d distinct licences for %d purchases", len(licences), n)
 		}
-		rep.add("obračun", "izdavanje licence (dozvola, posrednik, izolovani potpisnik, zapis)", "najviše jedna licenca po plaćenoj kupovini, kritičan posrednik: zakup ≤ 60 s", issued)
+		rep.add("billing", "licence issuance (grant, broker, isolated signer, record)", "at most one licence per paid purchase, critical broker: lease ≤ 60 s", issued)
 		refunds := timed(t, 10, func(i int) error {
 			b.H.Advance(7 * time.Second)
 			order := fmt.Sprintf("o-b%02d", i)
@@ -652,7 +652,7 @@ func TestT16NormalFlows(t *testing.T) {
 			}
 			return nil
 		})
-		rep.add("obračun", "povraćaj novca ispod praga odobrenja", "≤ 5.000.000 po povraćaju, odobrenje drugog lica iznad 500.000, 10/min po osobi, 50.000.000 dnevno", refunds)
+		rep.add("billing", "refund below the approval threshold", "≤ 5,000,000 per refund, second-person approval above 500,000, 10/min per person, 50,000,000 per day", refunds)
 		if signed, recorded := b.licenses(t); signed != n || recorded != n {
 			t.Fatalf("%d signed, %d recorded for %d purchases", signed, recorded, n)
 		}
