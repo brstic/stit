@@ -12,6 +12,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -261,6 +262,10 @@ type Listener struct {
 type Tenant struct {
 	Name         string   `yaml:"name"`
 	Environments []string `yaml:"environments"`
+	// SCIMTokenSHA256 turns on SCIM provisioning for the organisation: the
+	// hex SHA-256 of the bearer token its identity provider sends
+	// (`printf %s "$TOKEN" | sha256sum`). The token itself is never stored.
+	SCIMTokenSHA256 string `yaml:"scimTokenSHA256"`
 }
 
 // DevUser is a person of the development identity provider.
@@ -402,6 +407,11 @@ func (c *Control) Validate(dev bool) error {
 		}
 		for j, e := range t.Environments {
 			checkName(&p, fmt.Sprintf("%s.environments[%d]", key, j), e)
+		}
+		if h := t.SCIMTokenSHA256; h != "" {
+			if b, err := hex.DecodeString(h); err != nil || len(b) != 32 {
+				p.add("%s.scimTokenSHA256 must be 64 hex characters (the SHA-256 of the token, not the token)", key)
+			}
 		}
 	}
 	for i, r := range c.Relays {

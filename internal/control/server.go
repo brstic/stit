@@ -71,6 +71,12 @@ type Config struct {
 	MaxDelegationDepth int
 	// Relays are the relay addresses handed to clients.
 	Relays []string
+	// SCIMTokens maps the SHA-256 (hex) of a provisioning token to the
+	// organisation it provisions. Empty turns SCIM off.
+	SCIMTokens map[string]string
+	// TenantEnvironments lists the environments of each organisation; a
+	// deprovisioned user is cut off in all of them (default: production).
+	TenantEnvironments map[string][]string
 }
 
 func (c *Config) defaults() {
@@ -523,6 +529,9 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	h := func(pattern string, fn handler) { mux.HandleFunc(pattern, s.user(fn)) }
 
+	if len(s.Config.SCIMTokens) > 0 {
+		mux.Handle("/scim/v2/", s.SCIMHandler())
+	}
 	h("GET /v1/me", s.me)
 	h("GET /v1/anomalies", s.getAnomalies)
 	h("POST /v1/anomalies/incident", s.declareIncident)

@@ -97,7 +97,9 @@ func NewHarness(st store.Store, start time.Time) *Harness {
 	if m, ok := st.(*store.Memory); ok {
 		m.Clock = h.Now
 	}
-	h.Server = New(Config{TrustDomain: "stit.test", Relays: []string{"relay.stit.test:7443"}}, st, &clockedAuth{h: h}, k, h.Signer)
+	h.Server = New(Config{TrustDomain: "stit.test", Relays: []string{"relay.stit.test:7443"},
+		SCIMTokens:         map[string]string{SCIMTokenHash("scim-workshop"): "workshop", SCIMTokenHash("scim-rival"): "rival"},
+		TenantEnvironments: map[string][]string{"workshop": {"production", "staging"}}}, st, &clockedAuth{h: h}, k, h.Signer)
 	h.Server.Clock = h.Now
 	h.Server.Anchor = h.Anchor
 	h.Server.Peer = func(r *http.Request) (identity.ID, error) {
@@ -177,6 +179,11 @@ func Header(k, v string) Opt { return func(r *http.Request) { r.Header.Set(k, v)
 // Do calls the administrative API as a user.
 func (h *Harness) Do(user, method, path string, body any, opts ...Opt) Result {
 	return h.call(h.API, method, path, body, append([]Opt{Header("Authorization", "Bearer token-"+user)}, opts...)...)
+}
+
+// SCIM calls the provisioning API with a provider token.
+func (h *Harness) SCIM(token, method, path string, body any) Result {
+	return h.call(h.API, method, path, body, Header("Authorization", "Bearer "+token), Header("Content-Type", "application/scim+json"))
 }
 
 // WithProof adds a proof of possession made with the user's device key.

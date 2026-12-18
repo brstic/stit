@@ -131,6 +131,7 @@ func TestControlValidation(t *testing.T) {
 		"signer with path":     func(c *Control) { c.Signer.URL = "https://signer:7443/v1" },
 		"tenant twice":         func(c *Control) { c.Tenants = append(c.Tenants, c.Tenants[0]) },
 		"tenant without env":   func(c *Control) { c.Tenants[0].Environments = nil },
+		"scim token, not hash": func(c *Control) { c.Tenants[0].SCIMTokenSHA256 = "the-token-itself" },
 		"relay without port":   func(c *Control) { c.Relays = []string{"relay"} },
 		"stages not to 100":    func(c *Control) { c.Rollout.Stages = []int{5, 50} },
 		"stages decreasing":    func(c *Control) { c.Rollout.Stages = []int{50, 5, 100} },

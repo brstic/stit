@@ -42,7 +42,6 @@ Izlazni proxy se pokreće kao [`stit-egress`](../cmd/stit-egress/).
 
 ### Nije implementirano
 
-- SCIM sinhronizacija zaposlenih.
 - Terraform provider.
 - Envoy, ext_authz i xDS adapter. Gateway je sopstveni Go proces.
 - OPA/Rego. Odluke donosi sopstveni deterministički mehanizam.
@@ -309,7 +308,7 @@ Kontrole po akteru i testovi koji ih dokazuju opisani su u
 | Revizor vidi redigovane događaje | implementirano | `redact` u [internal/control/views.go](../internal/control/views.go); `TestAuditTrail` |
 | Hitni pristup: ograničeno vreme, nezavisan kanal, bez brisanja tragova | implementirano | `POST /v1/break-glass`, poruka `breakglass` u outbox-u; `TestBreakGlassAndContainment` |
 | SSO preko OIDC | implementirano | [internal/authn](../internal/authn/authn.go) |
-| SCIM | nije implementirano | Pretraga po `scim` ne daje pogodak |
+| SCIM | implementirano | SCIM 2.0 `/scim/v2/Users` i `/Groups` ([internal/control/scim.go](../internal/control/scim.go)); token po organizaciji (u konfiguraciji samo SHA-256). Deaktivacija ili brisanje opoziva sve izdato osobi u svim okruženjima i blokira novu prijavu; ponovna aktivacija dozvoljava novu prijavu bez vraćanja starog. Grupe se samo čuvaju — prava i dalje daje politika. `TestSCIMDeprovisioningCutsAPersonOff` |
 | Passkeys za privilegovane izmene | delimično | Provera `amr` tvrdnje i svežine prijave. WebAuthn u STIT-u ne postoji |
 | Dva hardverska ključa za oporavak | nije implementirano | Nema koda ni procedure |
 | Potvrda dve osobe i sveža autentifikacija za najosetljivije operacije | implementirano | `privileged` u `server.go`, odobrenja revizija i operacija; `TestPolicyLifecycle` |

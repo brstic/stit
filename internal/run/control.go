@@ -277,12 +277,20 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 		Transport: &http.Transport{TLSClientConfig: ClientTLS(leaf, pool, cfg.TrustDomain, identity.RoleSigner, cfg.Signer.Name), ForceAttemptHTTP2: true, IdleConnTimeout: 90 * time.Second},
 	}}
 
+	scimTokens, tenantEnvs := map[string]string{}, map[string][]string{}
+	for _, t := range cfg.Tenants {
+		tenantEnvs[t.Name] = t.Environments
+		if t.SCIMTokenSHA256 != "" {
+			scimTokens[strings.ToLower(t.SCIMTokenSHA256)] = t.Name
+			log.Info("SCIM provisioning is on", "tenant", t.Name, "path", "/scim/v2/")
+		}
+	}
 	srv := control.New(control.Config{
 		TrustDomain: cfg.TrustDomain, Issuer: cfg.Issuer,
 		BundleTTL: cfg.BundleTTL.D(), LeaseTTL: cfg.LeaseTTL.D(),
 		Stages: cfg.Rollout.Stages, Soak: cfg.Rollout.Soak.D(), SilenceHalt: cfg.Rollout.SilenceHalt.D(),
 		MinAgentVersion: cfg.MinAgentVersion, PrivilegedFreshness: cfg.PrivilegedFreshness.D(), MaxDelegationDepth: cfg.MaxDelegationDepth,
-		Relays: cfg.Relays,
+		Relays: cfg.Relays, SCIMTokens: scimTokens, TenantEnvironments: tenantEnvs,
 	}, st, auth, k, cosigner)
 	srv.Log = log
 	if cfg.Audit.AnchorDir != "" {

@@ -55,6 +55,7 @@ ne tuđe podatke kroz zajednički keš.
 | **Izolacija preuzetog procesa** | `stit-sandbox` primenjuje Landlock, seccomp, poseban korisnik i limite; proverava ih iznutra i prijavljuje dokaz. |
 | **AI agenti u ime ljudi** | Zadatak ima vlasnika, rok, budžet i spisak alata; podzadatak dobija presek prava i troši isti budžet. |
 | **Odbrana od automatizacije** | Atomske rezervacije budžeta po osobi, organizaciji i servisu; zajednički plafon za hiljade klijenata; deterministički detektor anomalija sa jedinom automatskom reakcijom — vremenski ograničenim smanjenjem kvote jednog identiteta. |
+| **Odlazak zaposlenog** | SCIM 2.0 iz IdP-a (Entra ID, Okta): deaktivacija opoziva sve sesije i dozvole osobe u svim okruženjima i blokira novu prijavu. |
 | **Revizija koja se ne može preskočiti** | Lanac heševa sa nezavisnim kontrolnim tačkama. Ako revizija ne prima zapise, privilegovane promene se ne dešavaju. |
 
 ## Kako je sastavljen
@@ -218,7 +219,7 @@ STIT je kompletan za kriterijume T01–T16, ali specifikacija opisuje i delove
 koji ovde ne postoje ili postoje samo delimično. Potpun pregled po poglavljima
 je u [docs/status.md](docs/status.md); najvažnije:
 
-- nema SCIM-a, Terraform provajdera ni Envoy/ext_authz adaptera;
+- nema Terraform provajdera ni Envoy/ext_authz adaptera;
 - nezavisni mrežni sloj (eBPF/nftables) koji ponavlja kritične zabrane nije napravljen;
 - profili detektora anomalija žive u memoriji jedne instance kontrolne ravni
   (ograničenja i pravila su u bazi);

@@ -126,16 +126,23 @@ func (s *Server) approveOperation(c *reqCtx) (*response, error) {
 // moment it authenticated. An unknown authentication time counts as old.
 func (s *Server) subjectLive(ctx context.Context, p *authn.Principal, env string) error {
 	var at int64
+	var off bool
 	err := s.Store.Tx(ctx, p.Tenant, func(tx store.Tx) error {
 		set, err := tx.Revocations(env)
 		if err != nil {
 			return err
 		}
 		at = set.Subjects[p.Tenant+"/"+p.Subject]
-		return nil
+		off, err = blocked(tx, p.Subject)
+		return err
 	})
 	if err != nil {
 		return err
+	}
+	if off {
+		// The identity provider said this person no longer works here; a
+		// fresh sign-in does not change that.
+		return fail(http.StatusUnauthorized, "subject_deprovisioned", "this account was deprovisioned by the organisation's identity provider")
 	}
 	if at > 0 && (p.AuthTime.IsZero() || p.AuthTime.Unix() <= at) {
 		return fail(http.StatusUnauthorized, "subject_revoked", "access for this account was revoked; sign in again")

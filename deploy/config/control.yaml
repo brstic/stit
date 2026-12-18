@@ -86,6 +86,12 @@ relays:
 tenants:
   - name: workshop
     environments: [production]
+    # SCIM 2.0 provisioning at <api>/scim/v2/ (Entra ID, Okta, ...). The
+    # value is the SHA-256 of the bearer token the provider sends:
+    #   printf %s "$TOKEN" | sha256sum
+    # A user set to active=false or deleted loses every session and grant in
+    # all environments listed above, and cannot sign in until reactivated.
+    # scimTokenSHA256: 0000000000000000000000000000000000000000000000000000000000000000
 
 audit:
   # Signed checkpoints of the audit chain are appended here. Use storage the
