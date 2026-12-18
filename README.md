@@ -170,17 +170,21 @@ PostgreSQL, two relays, the release-built Rust connector), for 60 s —
 
 Resources: the test process (control plane, relays, gateway, application stand-in
 *and every load generator*) used 2.4 cores of 10 and at most 1.4 GiB; the connector
-used 0.2 cores and 71 MiB. ¹ macOS loopback offers about 16,000 ephemeral ports and a
-flow takes two, so the full 20,000 flows run in the CI job *Reference load* on Linux
-(with HTTP and sessions scaled down to fit a 4-core runner).
+used 0.2 cores and 71 MiB.
 
-The reference load found four defects that the functional tests did not, all fixed and
-covered: the gateway's default backend pool kept two idle connections and exhausted
-local ports under load; the connector wrote its event counter with an fsync while
-holding its main lock, serialising every new flow; the relay dropped a connector —
-with all its flows — when a health check queued behind flows at the stream limit; and
-the connector's HTTP/2 server closed the relay connection after 1,024 abruptly ended
-streams over its lifetime.
+¹ macOS loopback offers about 16,000 ephemeral ports and a flow takes two. The flow
+dimension at full size runs in the CI job *Reference load* on a 4-core Linux runner, with
+HTTP at 1,000/s and sessions at 50/s next to it: 19,871 flows opened within the 60 s
+window and all 19,871 alive at the end, connector at 367 MiB and 0.5 cores, each relay
+connection attached once. Sessions reached only 21/s there (p50 1.1 s): the control
+plane shares four cores with the relays, the gateway and every load generator.
+
+The reference load found defects that the functional tests did not, all fixed:
+
+- the gateway's default backend pool kept two idle connections and exhausted local ports under load;
+- the connector wrote its event counter with an fsync while holding its main lock, serialising every new flow (64 concurrent flow setups: 550 ms → 115 ms mean);
+- the relay dropped a connector — with all its flows — when a health check queued behind flows at the stream limit (`TestRelayKeepsABusyConnector`);
+- the connector's HTTP/2 server used library defaults meant for one client with a few requests (1,024 locally reset streams per connection lifetime, 20 streams reset before acceptance, ≈ 25 KB of small-frame overhead) and closed the relay connection with `ENHANCE_YOUR_CALM` under thousands of flows, cutting all of them.
 
 ## Console
 
