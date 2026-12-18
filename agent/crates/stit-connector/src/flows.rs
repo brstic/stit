@@ -107,6 +107,21 @@ impl Flows {
     /// Re-evaluates every live flow against the current state of `node`.
     /// Returns how many were told to close.
     pub fn evaluate(&self, node: &Node) -> usize {
+        self.evaluate_where(node, None)
+    }
+
+    /// Re-evaluates the flow that `slot` holds, and only it. A new flow
+    /// calls this after it was registered: the world may have moved while
+    /// the destination was being dialled. Checking every live flow here
+    /// would make each admission cost as much as all flows together.
+    pub fn evaluate_slot(&self, node: &Node, slot: &Slot) -> usize {
+        match slot.id {
+            Some(id) => self.evaluate_where(node, Some(id)),
+            None => 0,
+        }
+    }
+
+    fn evaluate_where(&self, node: &Node, only: Option<u64>) -> usize {
         // Snapshot the node state first; the registry lock is never held
         // while the node is asked.
         let policy = node.policy();
@@ -115,13 +130,8 @@ impl Flows {
         let site = node.config().site.as_str();
         let revocations = node.revocations();
         let inner = self.lock();
-        let mut closed = 0;
-        for entry in inner.live.values() {
-            if entry.cancel.borrow().is_some() {
-                continue;
-            }
-            let m = &entry.meta;
-            let reason = match &policy {
+        let verdict = |m: &FlowMeta| -> Option<&'static str> {
+            match &policy {
                 Err(r) => Some(*r),
                 Ok(bundle) => match bundle.content.service(&m.service, site) {
                     None => Some("service_unknown"),
@@ -139,11 +149,25 @@ impl Flows {
                         }
                     }
                 },
-            };
-            if let Some(reason) = reason {
+            }
+        };
+        let mut closed = 0;
+        let mut judge = |entry: &Entry| {
+            if entry.cancel.borrow().is_some() {
+                return;
+            }
+            if let Some(reason) = verdict(&entry.meta) {
                 let _ = entry.cancel.send(Some(reason));
                 closed += 1;
             }
+        };
+        match only {
+            Some(id) => {
+                if let Some(entry) = inner.live.get(&id) {
+                    judge(entry);
+                }
+            }
+            None => inner.live.values().for_each(&mut judge),
         }
         closed
     }

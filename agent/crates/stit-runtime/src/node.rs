@@ -541,25 +541,70 @@ impl Node {
     /// *without consuming a sequence number*, the drop is counted, and the
     /// next event that fits carries the count (`detail.eventsLostBefore`).
     pub fn emit(&self, e: Event) {
-        let mut inner = self.lock();
-        self.emit_locked(&mut inner, e);
+        let seq = {
+            let mut inner = self.lock();
+            self.queue_locked(&mut inner, e)
+        };
+        if let Some(seq) = seq {
+            // Routine: a failure leaves the number reserved; the next write
+            // covers it, and nothing unwritten leaves the instance.
+            if let Err(err) = self.sequencer.persist_through(seq) {
+                error!("event counter cannot be persisted", error = err.to_string());
+            }
+        }
     }
 
     /// Records an event that must not be lost. Fails when it cannot be
     /// queued; the caller then refuses the action it was about to perform
     /// (a flow that cannot be recorded is not opened).
     pub fn record(&self, e: Event) -> Result<(), AuditUnavailable> {
-        let mut inner = self.lock();
-        self.push_locked(&mut inner, e)
+        let seq = {
+            let mut inner = self.lock();
+            self.push_locked(&mut inner, e)?
+        };
+        // The number is written outside the instance lock, together with
+        // the numbers of every other caller waiting at the same time.
+        if let Err(err) = self.sequencer.persist_through(seq) {
+            error!("event counter cannot be persisted", error = err.to_string());
+            // The number is taken and the event is queued, so it stays -
+            // gap free - but it now says what happened: the action was
+            // refused because it could not be recorded.
+            let mut inner = self.lock();
+            if let Some(ev) = inner.events.iter_mut().find(|ev| ev.seq == seq) {
+                let intended = std::mem::replace(&mut ev.kind, event::EVENT_VOID.to_owned());
+                ev.reason = "audit_unavailable".to_owned();
+                ev.detail
+                    .insert("intended".to_owned(), Json::from(intended));
+            }
+            return Err(AuditUnavailable);
+        }
+        Ok(())
     }
 
-    fn emit_locked(&self, inner: &mut Inner, e: Event) {
-        if self.push_locked(inner, e).is_err() {
-            inner.events_dropped += 1;
+    /// Queues a routine event under the instance lock and leaves making its
+    /// number durable to the caller (outside the lock).
+    fn queue_locked(&self, inner: &mut Inner, e: Event) -> Option<u64> {
+        match self.push_locked(inner, e) {
+            Ok(seq) => Some(seq),
+            Err(_) => {
+                inner.events_dropped += 1;
+                None
+            }
         }
     }
 
-    fn push_locked(&self, inner: &mut Inner, mut e: Event) -> Result<(), AuditUnavailable> {
+    /// Queues a routine event from a state change that already holds the
+    /// instance lock (bundle acks, lease loss: rare) and makes its number
+    /// durable at once, so it survives a restart that follows immediately.
+    fn emit_locked(&self, inner: &mut Inner, e: Event) {
+        if let Some(seq) = self.queue_locked(inner, e) {
+            if let Err(err) = self.sequencer.persist_through(seq) {
+                error!("event counter cannot be persisted", error = err.to_string());
+            }
+        }
+    }
+
+    fn push_locked(&self, inner: &mut Inner, mut e: Event) -> Result<u64, AuditUnavailable> {
         if inner.events.len() >= self.cfg.max_queued_events.max(1) {
             if !inner.queue_full_logged {
                 inner.queue_full_logged = true;
@@ -570,7 +615,7 @@ impl Node {
         inner.queue_full_logged = false;
         // Numbering and queueing happen under one lock so that queue order is
         // sequence order. `seq`, `id`, `time` and `tenant` are filled in here.
-        e.seq = match self.sequencer.next() {
+        e.seq = match self.sequencer.reserve() {
             Ok(seq) => seq,
             Err(err) => {
                 error!(
@@ -591,8 +636,9 @@ impl Node {
             );
             inner.events_dropped = 0;
         }
+        let seq = e.seq;
         inner.events.push_back(e);
-        Ok(())
+        Ok(seq)
     }
 
     /// Events not yet acknowledged by the control plane (tests, diagnostics).
@@ -630,13 +676,27 @@ impl Node {
             || inner
                 .events
                 .back()
-                .is_some_and(|e| e.seq > inner.events_sent)
+                .is_some_and(|e| e.seq > inner.events_sent && e.seq <= self.sequencer.persisted())
     }
 
     /// Builds the `/agent/v1/sync` request body (contracts §7).
     pub fn build_sync_request(&self, wait_seconds: u64) -> (Vec<u8>, Receipt) {
+        // Events numbered on paths that do not wait for the disk (state
+        // changes recorded under the instance lock) are made durable here,
+        // before anything is sent.
+        if let Err(err) = self.sequencer.persist_through(self.sequencer.issued()) {
+            error!("event counter cannot be persisted", error = err.to_string());
+        }
         let inner = self.lock();
-        let events: Vec<&Event> = inner.events.iter().take(MAX_EVENTS_PER_SYNC).collect();
+        // Only numbers already on disk leave the instance: a number that was
+        // sent and then lost in a crash would be handed out again.
+        let persisted = self.sequencer.persisted();
+        let events: Vec<&Event> = inner
+            .events
+            .iter()
+            .take_while(|e| e.seq <= persisted)
+            .take(MAX_EVENTS_PER_SYNC)
+            .collect();
         let receipt = Receipt {
             acks: inner.acks.len(),
             evidence: inner.evidence.len(),
@@ -745,7 +805,7 @@ impl Node {
     }
 
     fn acknowledge_events(&self, acked: u64) {
-        let last = self.sequencer.last();
+        let last = self.sequencer.persisted().max(self.sequencer.last());
         if acked > last {
             // The control plane has seen numbers this instance does not
             // remember handing out (state directory lost). Its `seq` values

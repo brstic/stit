@@ -131,7 +131,17 @@ async fn serve(
     let mut builder = h2::server::Builder::new();
     builder
         .max_concurrent_streams(ctx.tuning.max_streams_per_relay.max(1))
-        .max_header_list_size(MAX_HEADER_LIST);
+        .max_header_list_size(MAX_HEADER_LIST)
+        // h2 counts, over the whole life of a connection, the streams this
+        // side had to reset because of something the peer did, and tears the
+        // connection down with ENHANCE_YOUR_CALM after 1024 of them - a guard
+        // against reset floods from unknown clients. The peer here is a relay
+        // that proved its identity with a certificate, and on a long-lived
+        // relay connection flows ending abruptly (clients going away, mass
+        // revocation) add up to that number in ordinary operation; reaching
+        // it cut every flow on the relay. The per-moment guard (streams reset
+        // before they were accepted) stays at its default.
+        .max_local_error_reset_streams(None);
     let mut conn = within(
         limit,
         "http2 handshake",

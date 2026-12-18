@@ -321,7 +321,7 @@ async fn connect(ctx: Arc<Ctx>, req: Request<RecvStream>, mut respond: SendRespo
         },
     );
     // The world may have moved while the destination was being dialled.
-    ctx.flows.evaluate(node);
+    ctx.flows.evaluate_slot(node, &slot);
     let moved = *cancel.borrow();
     if let Some(reason) = moved {
         deny!(status_for(reason), reason);

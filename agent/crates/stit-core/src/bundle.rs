@@ -202,7 +202,14 @@ pub const BREAK_GLASS: &str = "break-glass";
 impl Service {
     /// Whether a grant issued under `rule` may still be used here.
     pub fn admits(&self, rule: &str) -> bool {
-        rule == BREAK_GLASS || self.policies.iter().any(|p| p == rule)
+        // The control plane emits the names sorted; a list that is not sorted
+        // is still answered correctly, only more slowly.
+        rule == BREAK_GLASS
+            || self
+                .policies
+                .binary_search_by(|p| p.as_str().cmp(rule))
+                .is_ok()
+            || (!self.policies.is_sorted() && self.policies.iter().any(|p| p == rule))
     }
 }
 
