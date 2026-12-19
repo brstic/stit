@@ -10,7 +10,7 @@
 //!
 //! The only connection this process opens is the one to the control plane.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,6 +32,8 @@ use stit_runtime::node::{ActiveBundle, Kind, Node, NodeConfig};
 use stit_runtime::shutdown::{self, Shutdown, Trigger};
 use stit_runtime::sync::{self, SyncOptions};
 use stit_runtime::{error, info, log, tls, warn};
+
+use crate::netlayer;
 
 use crate::evidence::{self, Collected, Evidence, EvidenceMeta, ProbeRun};
 use crate::inventory;
@@ -89,8 +91,23 @@ pub struct Config {
     /// File system tree the inventory reads (`/`; another tree for tests).
     #[serde(rename = "inventoryRoot", default = "default_root")]
     pub inventory_root: PathBuf,
+    /// The independent network layer: apply the nftables chains of the
+    /// bundle (Linux, needs CAP_NET_ADMIN). Off by default.
+    #[serde(default)]
+    pub network: NetworkConfig,
     #[serde(default)]
     pub tuning: Tuning,
+}
+
+/// Applying the bundle's nftables chains.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkConfig {
+    #[serde(default)]
+    pub apply: bool,
+    /// Path of `nft` (default: `nft` from `PATH`).
+    #[serde(default)]
+    pub nft: Option<PathBuf>,
 }
 
 /// Operational knobs; every member has a default.
@@ -245,6 +262,12 @@ impl Agent {
                 Duration::from_secs(cfg.inventory_interval_seconds),
                 worker_shutdown.clone(),
             )),
+            tokio::spawn(network_loop(
+                node.clone(),
+                cfg.network.clone(),
+                cfg.state_dir.clone(),
+                worker_shutdown.clone(),
+            )),
             tokio::spawn(evidence_loop(
                 node.clone(),
                 Prober {
@@ -317,6 +340,103 @@ async fn inventory_loop(node: Arc<Node>, root: PathBuf, every: Duration, mut shu
             Ok(Ok(inv)) => node.set_inventory(inv),
             Ok(Err(e)) => warn!("inventory could not be encoded", error = e.to_string()),
             Err(e) => warn!("inventory collection failed", error = e.to_string()),
+        }
+    }
+}
+
+/// Applies the nftables chains of this site's workloads whenever the active
+/// bundle changes. Each outcome is an event: `network.applied` with the
+/// number of tables, or `network.refused` with the reason (a chain that is
+/// not the workload's own table, or nft failing).
+async fn network_loop(
+    node: Arc<Node>,
+    cfg: NetworkConfig,
+    state_dir: PathBuf,
+    mut shutdown: Shutdown,
+) {
+    if !cfg.apply {
+        return;
+    }
+    let nft = cfg.nft.unwrap_or_else(|| PathBuf::from("nft"));
+    let mut changed = node.subscribe();
+    let mut applied_hash: Option<String> = None;
+    loop {
+        let hash = node.bundle_hash();
+        if applied_hash.as_deref() != Some(hash.as_str()) {
+            if let Ok(active) = node.policy() {
+                let site = node.config().site.clone();
+                let (chains, refused) =
+                    netlayer::chains(active.content.workloads.iter().filter(|w| w.site == site));
+                for name in &refused {
+                    node.emit(Event {
+                        kind: "network.refused".into(),
+                        reason: "chain_not_owned".into(),
+                        detail: [("workload".to_owned(), serde_json::Value::from(name.clone()))]
+                            .into(),
+                        ..Default::default()
+                    });
+                }
+                let previous = netlayer::load_applied(&state_dir);
+                let script = netlayer::script(&chains, &previous);
+                let nft2 = nft.clone();
+                let res = tokio::task::spawn_blocking(move || {
+                    netlayer::apply(&nft2, &script, Duration::from_secs(10))
+                })
+                .await
+                .unwrap_or_else(|_| Err("nft_task_failed".into()));
+                match res {
+                    Ok(()) => {
+                        let tables: BTreeSet<String> =
+                            chains.iter().map(|c| c.table.clone()).collect();
+                        if let Err(e) = netlayer::store_applied(&state_dir, &tables) {
+                            warn!("applied nftables state not stored", error = e.to_string());
+                        }
+                        info!(
+                            "network layer applied",
+                            tables = tables.len(),
+                            revision = active.manifest.revision
+                        );
+                        node.emit(Event {
+                            kind: "network.applied".into(),
+                            reason: "ok".into(),
+                            detail: [
+                                ("tables".to_owned(), serde_json::Value::from(tables.len())),
+                                (
+                                    "revision".to_owned(),
+                                    serde_json::Value::from(active.manifest.revision),
+                                ),
+                            ]
+                            .into(),
+                            ..Default::default()
+                        });
+                    }
+                    Err(reason) => {
+                        warn!("network layer not applied", reason = reason);
+                        let code = reason.split(':').next().unwrap_or("nft_failed").to_owned();
+                        node.emit(Event {
+                            kind: "network.refused".into(),
+                            reason: code,
+                            detail: [(
+                                "detail".to_owned(),
+                                serde_json::Value::from(
+                                    reason.chars().take(300).collect::<String>(),
+                                ),
+                            )]
+                            .into(),
+                            ..Default::default()
+                        });
+                    }
+                }
+                applied_hash = Some(hash);
+            }
+        }
+        tokio::select! {
+            r = changed.changed() => {
+                if r.is_err() {
+                    return;
+                }
+            }
+            () = shutdown.wait() => return,
         }
     }
 }

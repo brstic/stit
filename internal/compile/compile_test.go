@@ -2,6 +2,8 @@ package compile
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -107,6 +109,31 @@ func TestSandboxArtefacts(t *testing.T) {
 	}
 	if strings.Contains(nft, "10.0.4.12") {
 		t.Error("the database is reachable from the web shop")
+	}
+	if strings.Contains(nft, `oifname "lo" accept`) {
+		t.Error("loopback is a way around the chain")
+	}
+	// The chain travels in the bundle to the host agents of the site.
+	for _, w := range res.Content.Workloads {
+		if w.Name == "shop-web" && w.Nftables != nft {
+			t.Errorf("the bundle carries another chain for shop-web: %q", w.Nftables)
+		}
+	}
+	// The Rust agent's Linux test checks this exact text with the real nft.
+	golden := filepath.Join("..", "..", "testdata", "vectors", "nftables-shop-web.nft")
+	if os.Getenv("STIT_UPDATE_GOLDEN") != "" {
+		if err := os.WriteFile(golden, []byte(nft), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if raw, err := os.ReadFile(golden); err != nil || string(raw) != nft {
+		t.Errorf("%s is out of date (regenerate with STIT_UPDATE_GOLDEN=1): %v", golden, err)
+	}
+	// No account of its own, no chain: rules for root would bind the host.
+	rootless := *shop
+	rootless.Spec.Sandbox.User = nil
+	if sandbox.Nftables(&rootless, targets) != "" {
+		t.Error("a chain was rendered for a workload without its own account")
 	}
 	// Metadata is dropped before anything is accepted.
 	if strings.Index(nft, "169.254.0.0/16") > strings.Index(nft, "ct state established") {

@@ -34,8 +34,9 @@ required mechanism is missing.
 
 Parts that exist only as a library with tests, without a binary that runs
 them: the direct path probe ([internal/pathprobe](../internal/pathprobe/), used
-only by test T02) and the generators for the systemd unit, nftables rules and
-Kubernetes NetworkPolicy ([internal/sandbox](../internal/sandbox/)). Sending
+only by test T02) and the generators for the systemd unit and the Kubernetes
+NetworkPolicy ([internal/sandbox](../internal/sandbox/)). The nftables chains
+are applied by the host agent (`network.apply`). Sending
 revocation notices through the relay (`Relay.Broadcast`) has no caller;
 revocation reaches the connector only through sync. The anomaly detector
 receives only the `refused` metric. The egress proxy runs as
@@ -48,9 +49,8 @@ receives only the `refused` metric. The egress proxy runs as
 - OPA/Rego. Decisions are made by a native deterministic engine.
 - SPIRE integration. Identities are SPIFFE URIs in certificates from the
   organisation CA.
-- An independent network layer based on eBPF or nftables. The agent only
-  detects whether the kernel has these capabilities; nftables rules are
-  generated as text and nobody applies them.
+- An eBPF-based network layer. The independent layer is nftables, applied
+  by the host agent; eBPF is only detected as a kernel capability.
 - A WebAuthn/passkey ceremony in STIT itself. Strong login is read from the
   `amr` claim sent by the IdP.
 - Hardware keys for recovery.
@@ -107,7 +107,7 @@ given here.
 | Budgets per organisation, resource and operation | implemented | [internal/budget](../internal/budget/), [internal/decision](../internal/decision/); `TestT08SharedCeilingsHoldForAThousandClients` |
 | Reserved capacity for revocation and recovery | partial | The relay has flow ceilings (`MaxFlows`, `MaxFlowsPerConnector`) and a separate control channel. Specifically reserved capacity for revocation is not set aside in the code |
 | Device confirmation, short session, independent confirmation of a risky action | implemented | Registered device key and proof of possession ([internal/control/sessions.go](../internal/control/sessions.go)), `maxSessionSeconds`, operation approval ([internal/approval](../internal/approval/)); `TestT07ApprovalIsBoundToWhatWasApproved` |
-| OS isolation, network rules, external broker | partial | Process isolation and the broker exist. Network rules outside the process (nftables, NetworkPolicy) are only generated |
+| OS isolation, network rules, external broker | partial | Process isolation, the broker and the nftables layer applied by the host agent exist. The Kubernetes NetworkPolicy is only generated |
 | Organisation separation and immutable prohibitions | implemented | RLS in [internal/store/migrations](../internal/store/migrations/0001_init.sql), `MandatoryDeny` in [internal/policy](../internal/policy/types.go); `TestRowLevelSecurity`, `TestOrganisationsAreIsolated`, `TestMandatoryDenyMatching` |
 | Two-person control | implemented | `approvals_no_self_approval` trigger, the cosigner checks signed approvals; `TestPolicyLifecycle`, `TestCosignRefusals` |
 | Check at the connector independent of the relay | implemented | [stit-connector/src/handler.rs](../agent/crates/stit-connector/src/handler.rs); `grant_and_proof_denials_carry_the_exact_reason` |
@@ -221,7 +221,7 @@ given here.
 |---|---|---|
 | The starting state is refusal | implemented | [internal/egress](../internal/egress/egress.go); `TestTheStartingStateIsRefusal`. Holds only if the workload has no path other than the proxy |
 | The local agent enforces allowed flows | not implemented | The host agent is read-only. Egress is restricted by Landlock TCP ports in the launcher (per port, not per address) |
-| A separate network layer repeats critical prohibitions | not implemented | `Nftables` and `NetworkPolicy` in [internal/sandbox](../internal/sandbox/sandbox.go) return text; nobody applies it |
+| A separate network layer repeats critical prohibitions | implemented (nftables) | The control plane puts each workload's output chain in the site bundle; the host agent applies them in one `nft -f` transaction ([netlayer.rs](../agent/crates/stit-agent/src/netlayer.rs), contracts §7.3). Proved on a real kernel as root in CI: the account reaches its listed destination and not another application's local service, other accounts are untouched ([netlayer_linux.rs](../agent/crates/stit-agent/tests/netlayer_linux.rs)). The Kubernetes NetworkPolicy is still only generated |
 | 1. Inventory: IPv4, IPv6, local sockets, interfaces | implemented | [stit-agent/src/inventory](../agent/crates/stit-agent/src/inventory/); `tests/inventory.rs` |
 | 1. Inventory: cloud security groups, published ports, load balancers, VPN | not implemented | The inventory reads only `/proc` and `/sys` of the local host |
 | 2. Destinations from the registry, a controlled resolver | implemented | The proxy resolves names itself; `TestRegisteredServiceIsReachedByNameOnly` |
@@ -500,7 +500,7 @@ listed.
 | 0 · Boundaries and contracts | implemented | [threat-model.md](threat-model.md), [contracts.md](contracts.md), [adr/](adr/), the lab in [internal/lab](../internal/lab/), the example in [examples/workshop](../examples/workshop/) |
 | 1 · Visibility | implemented | Read-only agent, inventory, exposure graph, simulation, CLI |
 | 2 · Private access | implemented | Connector, relay, OIDC, mTLS, authorisation, revocation, audit trail; T01, T02, T10, T11 |
-| 3 · Isolation and public gateway | partial | The gateway and the "isolated" profile exist; T03 and T04. The egress proxy runs as `stit-egress`; nftables and systemd are only generated. T16 was not run on PHP, Node and a native service, but on stand-in services in the test |
+| 3 · Isolation and public gateway | partial | The gateway and the "isolated" profile exist; T03 and T04. The egress proxy runs as `stit-egress`; the host agent applies the nftables chains; the systemd unit is only generated. T16 was not run on PHP, Node and a native service, but on stand-in services in the test |
 | 4 · Operations and budgets | implemented | Order and license broker, delegation, budgets, idempotency; T05–T09, T14 |
 | 5 · Resilience | partial | Several zones, organisation isolation, recovery after a database restore; T12, T13, T15. SIEM is only a webhook; controlled upgrades and capacity measurement do not exist |
 | 6 · Independent validation | not implemented | No pilot environment and no review in the repository |

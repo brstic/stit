@@ -236,6 +236,9 @@ pub struct Workload {
     pub sandbox: Option<Value>,
     /// The isolation probes (§7.2) exactly as signed.
     pub probes: Option<Value>,
+    /// The nftables output chain for the workload's account (contracts
+    /// §7.3), when the workload has an account of its own.
+    pub nftables: Option<String>,
 }
 
 /// The sections of `content` agents read; everything else is ignored.
@@ -269,6 +272,11 @@ impl Content {
                     profile: w.profile,
                     sandbox: item.get("sandbox").filter(|s| **s != Value::Null).cloned(),
                     probes: item.get("probes").filter(|s| **s != Value::Null).cloned(),
+                    nftables: item
+                        .get("nftables")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
                 });
             }
         }

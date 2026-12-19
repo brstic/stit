@@ -17,6 +17,7 @@
   },
   "stateDir": "/var/lib/stit/agent",
   "targets": ["site:belgrade-dc"],
+  "network": {"apply": false},
   "syncWaitSeconds": 20,
   "inventoryIntervalSeconds": 300,
   "probeIntervalSeconds": 300,

@@ -262,7 +262,6 @@ parts that do not exist here or exist only in part. The full chapter-by-chapter
 account is in [docs/status.md](docs/status.md); the most important:
 
 - no Terraform provider and no Envoy/ext_authz adapter;
-- no independent network layer (eBPF/nftables) repeating critical denies;
 - keys are kept in files, not in an HSM/KMS;
 - no OpenTelemetry traces (Prometheus metrics exist);
 - no two-hour or 24-hour soak run (the reference load runs for 60 s).

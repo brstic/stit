@@ -44,6 +44,9 @@ type Workload struct {
 	Profile     string          `json:"profile"`
 	Sandbox     sandbox.Profile `json:"sandbox"`
 	Probes      []policy.Probe  `json:"probes"`
+	// Nftables is the output chain host agents apply for the workload's
+	// account (empty when the workload has no account of its own).
+	Nftables string `json:"nftables,omitempty"`
 }
 
 // Content is the bundle content.
@@ -121,7 +124,7 @@ func Source(tenant, environment string, src []byte) (*Result, error) {
 		}
 		res.Content.Workloads = append(res.Content.Workloads, Workload{
 			Name: name, Site: w.Spec.Site, ImageDigest: w.Spec.ImageDigest, Profile: w.Spec.Profile,
-			Sandbox: sandbox.ForWorkload(w), Probes: probes,
+			Sandbox: sandbox.ForWorkload(w), Probes: probes, Nftables: sandbox.Nftables(w, EgressTargets(set, name)),
 		})
 	}
 	return res, nil
