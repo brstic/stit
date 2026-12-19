@@ -1,0 +1,46 @@
+# Thin clients
+
+For applications that perform operations through a STIT operation broker
+(and for anything else that presents a grant with a proof of possession).
+Each library does three things: holds the application's Ed25519 key, asks
+the control plane for a grant over mutual TLS, and calls the broker with
+the grant and a fresh proof. Decisions stay with STIT.
+
+| Language | Where | Dependencies | Test |
+|---|---|---|---|
+| Go | [`internal/grant`](../internal/grant), [`internal/tunnel`](../internal/tunnel) | — | the Go suites |
+| Python ≥ 3.9 | [`python/stit_client`](python/stit_client) | `cryptography` | `python3 -m unittest discover -s clients/python/tests` |
+| TypeScript / Node ≥ 22.6 | [`typescript/src`](typescript/src) | none | `node --experimental-strip-types --test clients/typescript/test/*.test.ts` |
+
+Every library's proof for the golden vector in
+[`testdata/vectors/grant.json`](../testdata/vectors/grant.json) is
+byte-identical to the Go implementation's, so a verifier cannot tell them
+apart.
+
+```python
+from stit_client import Key, Control, Broker
+
+key = Key.generate()                     # keep it for the life of the process
+control = Control("https://control:9443", cert="app.crt", key="app.key", ca="ca.crt")
+broker = Broker("https://orders-broker:8443", cert="app.crt", key="app.key", ca="ca.crt")
+
+g = control.authorize("order.refund", "order", "o-1001", key,
+                      subject_token=user_token, intent="refund-o-1001", amount=800000)
+result = broker.call("order.refund", g, key, "order", "o-1001", amount=800000)
+```
+
+```ts
+import { Key, Control, Broker } from "@stit/client";
+
+const key = Key.generate();
+const tls = { cert: readFileSync("app.crt"), key: readFileSync("app.key"), ca: readFileSync("ca.crt") };
+const g = await new Control("https://control:9443", tls).authorize({
+  operation: "order.refund", resourceType: "order", resourceId: "o-1001",
+  key, subjectToken: userToken, intent: "refund-o-1001", amount: 800000,
+});
+const result = await new Broker("https://orders-broker:8443", tls).call({
+  operation: "order.refund", grant: g, key, resourceType: "order", resourceId: "o-1001", amount: 800000,
+});
+```
+
+PHP, Java and .NET clients do not exist yet.

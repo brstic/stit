@@ -1,0 +1,13 @@
+{
+  "name": "@stit/client",
+  "version": "0.1.0",
+  "description": "Thin STIT client: operation grants and proofs of possession",
+  "type": "module",
+  "main": "src/index.ts",
+  "engines": { "node": ">=22.6" },
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts"
+  },
+  "license": "UNLICENSED",
+  "private": true
+}

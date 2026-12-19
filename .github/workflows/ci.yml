@@ -119,6 +119,27 @@ jobs:
           name: acceptance-report
           path: report
 
+  clients:
+    name: Python and TypeScript clients
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Python
+        run: |
+          pip install cryptography
+          cd clients/python && python -m unittest discover -s tests -v
+      - name: TypeScript
+        run: |
+          cd clients/typescript
+          npx -y -p typescript@5 -p @types/node@22 tsc -p tsconfig.json
+          node --experimental-strip-types --test test/*.test.ts
+
   terraform:
     name: Terraform provider (acceptance, real Terraform)
     runs-on: ubuntu-24.04

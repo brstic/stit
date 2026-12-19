@@ -11,3 +11,5 @@ node_modules/
 .env
 *.pem
 !testdata/**/*.pem
+__pycache__/
+*.pyc
