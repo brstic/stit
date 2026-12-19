@@ -75,7 +75,7 @@ receives only the `refused` metric. The egress proxy runs as
 - An agent update channel with protection against rollback to a vulnerable
   version.
 - Retention period settings (30/180 days) and deletion on expiry.
-- Automatic release halt on a rise in errors or p99.
+- Automatic release halt on a rise in latency (p99): instances report no latency. A rise in refusals halts a release (`TestRolloutHaltsWhenTheCandidateRefusesMore`).
 
 ## §1 Product decision
 
@@ -504,7 +504,7 @@ listed.
 | 6 · Independent validation | not implemented | No pilot environment and no review in the repository |
 | §13.2 Staged rollout 5%, 25%, 100% | implemented | `Stages` (5, 25, 100 by default), `Soak`; `TestStagedRolloutHaltsOnRejection` |
 | §13.2 Automatic halt: rejected bundle or an instance that goes silent | implemented | `tick` in [releases.go](../internal/control/releases.go); `TestStagedRolloutHaltsOnRejection`, `TestRolloutHaltsWhenCanaryGoesSilent` |
-| §13.2 Automatic halt: error rise of 0.5 p.p. or p99 growth over 20% | not implemented | The release does not read error or latency metrics |
+| §13.2 Automatic halt: error rise of 0.5 p.p. or p99 growth over 20% | partial | A release halts when instances on the candidate refuse markedly more than those on the stable policy (default: at least 200 events, above 10 % and more than three times the stable share; `RefusalHalt`, `TestRolloutHaltsWhenTheCandidateRefusesMore`). The spec's finer 0.5 p.p. threshold is not the default, and latency is not reported by instances |
 | §13.2 A new impermissible right halts the release | partial | Simulation reports `newAllows`; the release is refused only when the revision cuts management (`release_breaks_management`) |
 
 ## §14 Key decisions

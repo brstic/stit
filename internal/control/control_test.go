@@ -942,3 +942,78 @@ func TestBreakGlassAndContainment(t *testing.T) {
 	want(t, h.Do("mila", "POST", "/v1/sessions", map[string]any{"service": "orders-db", "purpose": "incident"}, h.WithProof("mila")), 201, "")
 	want(t, h.Do("oto", "POST", "/v1/incidents/"+id+"/close", map[string]any{"summary": "false alarm", "recovered": []string{"orders-db"}}), 200, "")
 }
+
+// A candidate that starts refusing what the stable policy allowed stops its
+// own rollout; one that refuses as much as before does not.
+func TestRolloutHaltsWhenTheCandidateRefusesMore(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		deniedPerc int
+		halt       bool
+	}{{"refusals rose", 60, true}, {"refusals as before", 3, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			h := NewHarness(nil, start)
+			var fleet []*FakeInstance
+			seq := map[*FakeInstance]int64{}
+			report := func(f *FakeInstance, n, deniedPerc int) {
+				f.Events = nil
+				for i := 0; i < n; i++ {
+					seq[f]++
+					typ := "flow.open"
+					if i*100/n < deniedPerc {
+						typ = "flow.deny"
+					}
+					f.Events = append(f.Events, audit.Event{Seq: seq[f], ID: fmt.Sprintf("%s-%d", f.ID.Name, seq[f]), Time: h.Now().Unix(), Type: typ, Subject: "mila", Reason: "test"})
+				}
+				f.Sync()
+			}
+			for i := 0; i < 10; i++ {
+				f := h.NewInstance(connector(i))
+				f.Sync()
+				fleet = append(fleet, f)
+			}
+			h.Release(examples.Workshop("target"), fleet...)
+			for _, f := range fleet {
+				report(f, 100, 2) // the stable policy refuses 2 %
+			}
+			v2 := strings.Replace(string(examples.Workshop("target")), "maxSessionSeconds: 3600", "maxSessionSeconds: 3000", 1)
+			number, hash, _ := h.Propose([]byte(v2))
+			h.Approve("vera", number, hash)
+			rel := h.Do("oto", "POST", "/v1/releases", map[string]any{"revision": number, "hash": hash})
+			want(t, rel, 202, "")
+			for _, f := range fleet {
+				f.Sync()
+			}
+			var canary *FakeInstance
+			for _, f := range fleet {
+				var m struct {
+					Policy PolicyRef `json:"policy"`
+				}
+				json.Unmarshal(f.Manifest.Content, &m)
+				if m.Policy.Hash == hash {
+					canary = f
+				}
+			}
+			if canary == nil {
+				t.Fatal("no canary")
+			}
+			canary.Sync() // the ack makes the candidate its active policy
+			report(canary, 300, c.deniedPerc)
+			for _, f := range fleet {
+				if f != canary {
+					report(f, 50, 2)
+				}
+			}
+			h.Server.Tick(context.Background(), "workshop", "production")
+			view := h.Do("ana", "GET", "/v1/releases/"+rel.Body["id"].(string), nil)
+			relView := view.Body["release"].(map[string]any)
+			halted := relView["state"] == StateHalted
+			if halted != c.halt {
+				t.Fatalf("halted=%v, want %v: %s", halted, c.halt, view.Raw)
+			}
+			if c.halt && !strings.Contains(relView["reason"].(string), "refused 60%") {
+				t.Fatalf("reason: %v", relView["reason"])
+			}
+		})
+	}
+}

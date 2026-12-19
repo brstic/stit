@@ -64,6 +64,16 @@ type Config struct {
 	// PrivilegedFreshness is how recent authentication must be for a
 	// privileged change.
 	PrivilegedFreshness time.Duration
+	// RefusalHalt stops a rollout when instances on the candidate refuse
+	// markedly more than instances on the stable policy: at least
+	// MinEvents on the candidate, a refusal share above Floor, and more than
+	// Factor times the stable share. Zero values take the defaults (200
+	// events, 10 %, 3x); MinEvents below zero turns the check off.
+	RefusalHalt struct {
+		MinEvents int64
+		Floor     float64
+		Factor    float64
+	}
 	// AnomalyOff turns the automatic anomaly reaction off (findings are not
 	// produced, no budget is reduced).
 	AnomalyOff bool

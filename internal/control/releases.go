@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -463,6 +464,13 @@ func (s *Server) tick(ctx context.Context, tenant, env string) bool {
 				confirmed++
 			}
 		}
+		if why := s.refusalsRose(insts, rel.Policy.Hash, ro.Stable); why != nil {
+			changed = true
+			if err := s.halt(tx, &rel, ver, why.reason); err != nil {
+				return err
+			}
+			return tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: "rollout", Action: "release.halt", Resource: "release/" + rel.ID, Outcome: "ok", Reason: "refusals_rose", Detail: mustJSON(why)})
+		}
 		if confirmed < len(tg) || now.Sub(rel.StageSince) < s.Config.Soak {
 			return nil
 		}
@@ -493,6 +501,59 @@ func (s *Server) tick(ctx context.Context, tenant, env string) bool {
 		return true
 	}
 	return false
+}
+
+type refusalRise struct {
+	reason          string
+	CandidateEvents int64   `json:"candidateEvents"`
+	CandidateShare  float64 `json:"candidateShare"`
+	StableEvents    int64   `json:"stableEvents"`
+	StableShare     float64 `json:"stableShare"`
+}
+
+// refusalsRose compares the refusal share of instances that apply the
+// candidate with that of instances still on the stable policy. A candidate
+// that suddenly refuses what used to be allowed - a rule that cuts off
+// legitimate work - stops its own rollout like a rejected bundle does.
+func (s *Server) refusalsRose(insts []Instance, candidate string, stable *PolicyRef) *refusalRise {
+	cfg := s.Config.RefusalHalt
+	if cfg.MinEvents < 0 {
+		return nil
+	}
+	minEvents, floor, factor := cfg.MinEvents, cfg.Floor, cfg.Factor
+	if minEvents == 0 {
+		minEvents = 200
+	}
+	if floor == 0 {
+		floor = 0.10
+	}
+	if factor == 0 {
+		factor = 3
+	}
+	var r refusalRise
+	var cDenied, sDenied int64
+	for _, i := range insts {
+		switch {
+		case i.Outcomes.Policy == candidate:
+			r.CandidateEvents += i.Outcomes.Events
+			cDenied += i.Outcomes.Denied
+		case stable != nil && i.Outcomes.Policy == stable.Hash:
+			r.StableEvents += i.Outcomes.Events
+			sDenied += i.Outcomes.Denied
+		}
+	}
+	if r.CandidateEvents < minEvents {
+		return nil
+	}
+	r.CandidateShare = float64(cDenied) / float64(r.CandidateEvents)
+	if r.StableEvents > 0 {
+		r.StableShare = float64(sDenied) / float64(r.StableEvents)
+	}
+	if r.CandidateShare <= floor || r.CandidateShare <= factor*r.StableShare {
+		return nil
+	}
+	r.reason = fmt.Sprintf("instances on the candidate refused %.0f%% of %d events, against %.0f%% on the stable policy", 100*r.CandidateShare, r.CandidateEvents, 100*r.StableShare)
+	return &r
 }
 
 func mustJSON(v any) json.RawMessage {

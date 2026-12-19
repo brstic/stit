@@ -202,10 +202,19 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		refusals = refusals[:0]
+		policyNow := ""
+		if inst.Active != nil {
+			policyNow = inst.Active.Hash
+		}
+		if inst.Outcomes.Policy != policyNow {
+			inst.Outcomes = Outcomes{Policy: policyNow}
+		}
 		for _, e := range fresh {
+			inst.Outcomes.Events++
 			outcome := "ok"
 			if strings.HasSuffix(e.Type, ".deny") || strings.HasSuffix(e.Type, ".refused") || e.Type == "lease.lost" || e.Type == "sandbox.inactive" {
 				outcome = "deny"
+				inst.Outcomes.Denied++
 				if e.Subject != "" {
 					w, _ := e.Detail["workload"].(string)
 					refusals = append(refusals, [2]string{e.Subject, w})

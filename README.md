@@ -51,7 +51,7 @@ shared cache.
 |---|---|
 | **Private services without open ports** | A connector inside the private network dials out to the relays. Databases and SSH have no public entry; the direct path is measured (IPv4, IPv6, segment) and shown as *closed* or *unverified* — never assumed. |
 | **Short-lived, key-bound grants** | A grant is a signed JWS bound to the device key (`cnf.jkt`) and is only valid with a proof of possession. Critical services run on a lease of at most 60 s: when the control plane disappears, the session ends. |
-| **Policy as a signed bundle** | Draft → validation → simulation against recorded decisions → approval by a second person → bundle with two signatures (control plane + independent cosigner) → staged rollout that halts on its own. An older or unsigned bundle is never taken. |
+| **Policy as a signed bundle** | Draft → validation → simulation against recorded decisions → approval by a second person → bundle with two signatures (control plane + independent cosigner) → staged rollout that halts on its own when an instance rejects the bundle, goes silent, or starts refusing markedly more than instances on the stable policy. An older or unsigned bundle is never taken. |
 | **Revocation in a fraction of a second** | Revoking a person, a session or an AI task also closes the flows that are already open. Revoking a parent task ends all its descendants. |
 | **Public HTTP with one reading** | The gateway refuses ambiguous requests (duplicate `Content-Length`, `TE`+`CL`, encoded slashes, …), checks schemas, limits, WebSocket traffic and webhook signatures, and quarantines uploads. |
 | **Business actions with intent** | A refund or a licence goes through a broker: an approval is valid only for the exact parameters, one intent gives one outcome even across lost connections, and an effect without an audit record does not happen. |
@@ -268,7 +268,7 @@ account is in [docs/status.md](docs/status.md); the most important:
 - no WebAuthn ceremony of its own (strong sign-in is taken from the identity provider's `amr`), no SPIRE;
 - no protocol-level database proxy, no UDP or industrial protocols, no microVM isolation profile;
 - no client libraries beyond Go, no desktop or mobile client (there is the CLI);
-- no offline bundle import, no data-retention settings, no automatic rollout halt on error or latency rise (rollouts halt on rejection or silence);
+- no offline bundle import, no data-retention settings, no rollout halt on a latency rise (rollouts halt on rejection, silence or a rise in refusals);
 - no release signing, SBOM or provenance yet, and no multi-region database replication.
 
 ## Documentation
