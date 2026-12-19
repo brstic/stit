@@ -1,0 +1,72 @@
+# Envoy in front of an application, with stit-gateway as its ext_authz
+# service (stit-gateway with `extAuthz: true`). Exercised by the CI job
+# "Envoy with the gateway as ext_authz" (test/envoy).
+#
+# - Every header goes to the check, and the body (with_request_body), so the
+#   gateway can apply the route's schema, limits and webhook signatures.
+# - Only headers the gateway creates (stit-*, x-forwarded-*, traceparent)
+#   are passed upstream from its answer; client-supplied ones of those names
+#   are removed through x-envoy-auth-headers-to-remove.
+# - failure_mode_allow is false: no answer from the gateway, no request.
+#
+# Response-side checks (response schema and size) and WebSocket limits after
+# the upgrade are applied only when stit-gateway proxies itself.
+static_resources:
+  listeners:
+  - name: main
+    address: {socket_address: {address: 0.0.0.0, port_value: 8080}}
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: ingress
+          route_config:
+            virtual_hosts:
+            - name: all
+              domains: ["*"]
+              routes:
+              - match: {prefix: "/"}
+                route: {cluster: app}
+          http_filters:
+          - name: envoy.filters.http.ext_authz
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+              transport_api_version: V3
+              failure_mode_allow: false
+              with_request_body: {max_request_bytes: 65536, allow_partial_message: false}
+              http_service:
+                server_uri: {uri: "http://stit-gateway:8443", cluster: stit, timeout: 2s}
+                authorization_request:
+                  allowed_headers:
+                    patterns: [{safe_regex: {regex: ".*"}}]
+                authorization_response:
+                  allowed_upstream_headers:
+                    patterns:
+                    - {prefix: "stit-", ignore_case: true}
+                    - {prefix: "x-forwarded-", ignore_case: true}
+                    - {exact: "traceparent", ignore_case: true}
+                  allowed_client_headers:
+                    patterns:
+                    - {exact: "stit-reason", ignore_case: true}
+                    - {exact: "stit-request-id", ignore_case: true}
+                    - {exact: "www-authenticate", ignore_case: true}
+                    - {exact: "retry-after", ignore_case: true}
+          - name: envoy.filters.http.router
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+  - name: app
+    type: STRICT_DNS
+    connect_timeout: 1s
+    load_assignment:
+      cluster_name: app
+      endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: shop-web, port_value: 8000}}}}]}]
+  - name: stit
+    type: STRICT_DNS
+    connect_timeout: 1s
+    load_assignment:
+      cluster_name: stit
+      endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: stit-gateway, port_value: 8443}}}}]}]
+admin:
+  address: {socket_address: {address: 127.0.0.1, port_value: 9901}}

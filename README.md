@@ -75,7 +75,7 @@ shared cache.
 | Relay | Go | [`cmd/stit-relay`](cmd/stit-relay), [`internal/relay`](internal/relay) | joins client and connector; never sees content; several zones |
 | Connector | Rust | [`agent/crates/stit-connector`](agent/crates/stit-connector) | outbound link to the relays, verifies grants and bundles, closes flows |
 | Host agent and sandbox | Rust | [`agent/crates/stit-agent`](agent/crates/stit-agent), [`agent/crates/stit-sandbox`](agent/crates/stit-sandbox) | inventory, isolation profile, probes and evidence |
-| Gateway | Go | [`cmd/stit-gateway`](cmd/stit-gateway), [`internal/gateway`](internal/gateway) | public HTTP, WebSocket, webhooks, uploads |
+| Gateway | Go | [`cmd/stit-gateway`](cmd/stit-gateway), [`internal/gateway`](internal/gateway) | public HTTP, WebSocket, webhooks, uploads; or Envoy's ext_authz service |
 | Operation broker | Go | [`cmd/stit-broker`](cmd/stit-broker), [`internal/broker`](internal/broker) | business actions with intent, approvals, licences |
 | Licence signer | Go | [`cmd/stit-license-signer`](cmd/stit-license-signer) | isolated key for licences |
 | Egress proxy | Go | [`cmd/stit-egress`](cmd/stit-egress), [`internal/egress`](internal/egress) | outbound connections by rule only, every resolved address checked |
@@ -261,7 +261,7 @@ STIT is complete for criteria T01–T16, but the specification also describes
 parts that do not exist here or exist only in part. The full chapter-by-chapter
 account is in [docs/status.md](docs/status.md); the most important:
 
-- no Terraform provider and no Envoy/ext_authz adapter;
+- no Terraform provider; Envoy integration is HTTP ext_authz only (no gRPC ext_authz, no xDS);
 - keys are kept in files, not in an HSM/KMS;
 - no two-hour or 24-hour soak run (the reference load runs for 60 s).
 

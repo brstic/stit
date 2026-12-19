@@ -119,6 +119,20 @@ jobs:
           name: acceptance-report
           path: report
 
+  envoy:
+    name: Envoy with the gateway as ext_authz
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: docker pull envoyproxy/envoy:v1.33-latest
+      - name: Envoy integration
+        env:
+          STIT_ENVOY_IMAGE: envoyproxy/envoy:v1.33-latest
+        run: go test -count=1 -v ./test/envoy/
+
   load:
     name: Reference load (Linux, 20,000 flows)
     runs-on: ubuntu-24.04

@@ -87,6 +87,7 @@ func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *s
 		TrustedProxies: proxies, Scheme: cfg.Scheme,
 		Events:      func(e audit.Event) { pt.Queue.RecordOrCount(e) },
 		BodyTimeout: cfg.BodyTimeout.D(), BackendTimeout: cfg.BackendTimeout.D(),
+		DecideOnly: cfg.ExtAuthz,
 	}
 	if gw.Scheme == "" {
 		gw.Scheme = "https"

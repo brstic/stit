@@ -1000,6 +1000,27 @@ stops the operation there as a crash would (`500 interrupted`). Points:
 `after_verify`, `before_reply` (every operation), `after_reserve`,
 `after_sign`, `after_record` (`license.issue`).
 
+## 11a. Gateway as Envoy ext_authz
+
+With `extAuthz: true` the gateway is an Envoy ext_authz HTTP service
+(example: [`deploy/envoy/envoy.yaml`](../deploy/envoy/envoy.yaml)). Envoy
+sends each request's method, path, headers and body (`with_request_body`)
+to the gateway, which runs the same pipeline as in proxy mode: one reading
+of the request, route, identity, schema, limits, budgets, webhook
+signature.
+
+- **Allowed:** `200`, no body. Response headers are those the gateway would
+  have created for the application (`Stit-Request-Id`, `Stit-Route`,
+  `Stit-Tenant`, `Stit-Subject` and `Authorization` for a verified identity,
+  `X-Forwarded-*`, `traceparent`) plus `X-Envoy-Auth-Headers-To-Remove`
+  listing the client-supplied headers only the gateway may create. Envoy
+  must pass upstream only the gateway's headers (`allowed_upstream_headers`).
+- **Refused:** the same status and `Stit-Reason` as in proxy mode; Envoy
+  returns them to the client.
+- **Not available in this mode:** upload routes (`501 upload_needs_gateway`;
+  they need the gateway's quarantine), response schema and size limits, and
+  WebSocket limits after the upgrade.
+
 ## 12. Egress proxy
 
 An HTTP forward proxy for the connections a workload opens itself. The

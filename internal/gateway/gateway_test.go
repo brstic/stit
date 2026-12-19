@@ -1030,3 +1030,45 @@ func TestTheApplicationContinuesTheGatewaysTrace(t *testing.T) {
 		t.Fatalf("exported: %v (application got %s)", got, tp)
 	}
 }
+
+// As an Envoy ext_authz service the gateway decides exactly as when it
+// proxies, contacts no application, and tells Envoy which headers to set and
+// which client-supplied ones to remove.
+func TestDecideOnlyAnswersEnvoyChecks(t *testing.T) {
+	l := newLab(t, nil)
+	l.gw.DecideOnly = true
+	before := l.app.count()
+
+	r := l.one(get("/products", "Stit-Subject: admin", "X-Forwarded-For: 10.9.9.9"))
+	if r.Status != 200 || r.Header.Get("Stit-Route") != "product-list" || r.Header.Get("Stit-Tenant") != "workshop" {
+		t.Fatalf("allowed check: %d %v", r.Status, r.Header)
+	}
+	remove := r.Header.Get("X-Envoy-Auth-Headers-To-Remove")
+	if !strings.Contains(remove, "stit-subject") || !strings.Contains(remove, "x-forwarded-for") {
+		t.Fatalf("forged headers are not removed: %q", remove)
+	}
+	if r.Header.Get("Stit-Subject") != "" {
+		t.Fatalf("an anonymous request got a subject: %v", r.Header)
+	}
+	// A verified customer is named by the gateway.
+	if r := l.one(get("/orders/o-1001", asCustomer)); r.Status != 200 || r.Header.Get("Stit-Subject") != "c-77" {
+		t.Fatalf("customer check: %d %v", r.Status, r.Header)
+	}
+	// Refusals are the same as in proxy mode.
+	for _, c := range []struct {
+		wire   string
+		status int
+	}{
+		{get("/admin"), 404},
+		{post("/cart/items", `{"sku":"A","qty":1,"admin":true}`, asCustomer, jsonType), 422},
+		{post("/cart/items", `{"sku":"A","qty":1}`, jsonType), 401},
+		{post("/account/avatar", "x", asCustomer, "Content-Type: image/png"), 501},
+	} {
+		if r := l.one(c.wire); r.Status != c.status {
+			t.Errorf("%q: %d %s, want %d", strings.SplitN(c.wire, "\r\n", 2)[0], r.Status, r.Body, c.status)
+		}
+	}
+	if n := l.app.count(); n != before {
+		t.Fatalf("decision mode contacted the application %d times", n-before)
+	}
+}

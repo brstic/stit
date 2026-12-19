@@ -709,6 +709,9 @@ type Gateway struct {
 	BodyTimeout    Duration                `yaml:"bodyTimeout"`
 	BackendTimeout Duration                `yaml:"backendTimeout"`
 	Health         Health                  `yaml:"health"`
+	// ExtAuthz runs the gateway as an Envoy ext_authz HTTP service: it
+	// decides and returns headers, Envoy forwards. Backends are not used.
+	ExtAuthz bool `yaml:"extAuthz"`
 }
 
 // ApplyEnv applies the environment overrides.

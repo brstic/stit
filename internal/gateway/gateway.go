@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,6 +68,12 @@ type Gateway struct {
 	// whole exchange with the application.
 	BodyTimeout    time.Duration
 	BackendTimeout time.Duration
+	// DecideOnly turns the gateway into an Envoy ext_authz HTTP service:
+	// every request is checked exactly as when proxying, and an allowed one
+	// is answered with 200 and the headers the application is to receive
+	// instead of being forwarded. Envoy forwards it. See DecideOnly in
+	// docs/contracts.md for what this mode cannot check.
+	DecideOnly bool
 
 	mu     sync.Mutex
 	counts map[string]int64
@@ -311,6 +318,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.count("allowed")
+	if g.DecideOnly {
+		g.decide(x)
+		return
+	}
 	switch {
 	case x.route.Static:
 		g.serveStatic(x)
@@ -580,6 +591,52 @@ func (x *exchange) forwardHeaders() http.Header {
 		out.Set("Authorization", "Bearer "+x.token)
 	}
 	return out
+}
+
+// decide answers an Envoy ext_authz check for an allowed request: 200 with
+// the headers the gateway would have created for the application, and the
+// list of client-supplied headers Envoy must remove (only this gateway may
+// create them). Uploads need the gateway's quarantine and are refused here.
+func (g *Gateway) decide(x *exchange) {
+	switch {
+	case x.route.Upload != nil:
+		x.refuse(http.StatusNotImplemented, "upload_needs_gateway", "upload routes are served by the gateway itself, not through ext_authz")
+		return
+	case x.route.Static, x.route.WebSocket != nil:
+		// Nothing to validate before the request is passed on.
+	default:
+		// The body Envoy included (with_request_body) is checked like a
+		// proxied one: size, content type, schema, webhook signature.
+		if _, ok := x.prepareBody(); !ok {
+			return
+		}
+	}
+	var remove []string
+	for name := range x.r.Header {
+		if internalHeader(strings.ToLower(name)) {
+			remove = append(remove, strings.ToLower(name))
+		}
+	}
+	sort.Strings(remove)
+	h := x.w.Header()
+	for name, values := range x.forwardHeaders() {
+		lower := strings.ToLower(name)
+		if internalHeader(lower) || lower == "authorization" {
+			h[name] = values
+		}
+	}
+	if span := trace.FromContext(x.r.Context()); span != nil {
+		span.Set("stit.route", x.route.ID)
+		h.Set("traceparent", span.Traceparent())
+	}
+	if len(remove) > 0 {
+		h.Set("X-Envoy-Auth-Headers-To-Remove", strings.Join(remove, ","))
+	}
+	g.count("decided")
+	if x.route.Sensitive {
+		x.event("gateway.decided", "ok", nil)
+	}
+	x.w.WriteHeader(http.StatusOK)
 }
 
 func (g *Gateway) serveProxy(x *exchange) {

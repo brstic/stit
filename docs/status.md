@@ -45,7 +45,7 @@ receives only the `refused` metric. The egress proxy runs as
 ### Not implemented
 
 - Terraform provider.
-- Envoy, ext_authz and xDS adapter. The gateway is its own Go process.
+- xDS, and the gRPC variant of ext_authz (the HTTP ext_authz service exists).
 - OPA/Rego. Decisions are made by a native deterministic engine.
 - SPIRE integration. Identities are SPIFFE URIs in certificates from the
   organisation CA.
@@ -121,7 +121,7 @@ given here.
 
 | Specification item | Status | Evidence or reason |
 |---|---|---|
-| Public gateway: Envoy, ext_authz, xDS | partial | The gateway exists as its own Go process ([internal/gateway](../internal/gateway/), `cmd/stit-gateway`). Envoy, ext_authz and xDS are not implemented. The public side accepts only HTTP/1.1 |
+| Public gateway: Envoy, ext_authz, xDS | partial | The gateway is its own Go process ([internal/gateway](../internal/gateway/), `cmd/stit-gateway`) and can also serve as Envoy's ext_authz HTTP service (`extAuthz: true`, contracts §11a), tested against a real Envoy in CI (`TestEnvoyWithTheGatewayAsExtAuthz`). The gRPC ext_authz API and xDS are not implemented |
 | Private access: HTTP/2 CONNECT over TLS 1.3 with mTLS | partial | Connector → relay is TLS 1.3, mTLS and HTTP/2 CONNECT ([internal/relay](../internal/relay/relay.go)). Client → relay is TLS 1.3 and HTTP/1.1 `CONNECT`, without a client certificate; the client is proven by the grant and the proof of possession ([internal/tunnel](../internal/tunnel/tunnel.go)) |
 | Agent and connector in Rust, unprivileged process | implemented | [agent/crates](../agent/crates/); the agent has `#![forbid(unsafe_code)]` and opens only the connection to the control plane |
 | A separate minimal privileged helper | partial | `stit-sandbox` is a separate binary that changes uid/gid when started as root. A helper that verifies the identity of the local caller does not exist |
@@ -527,7 +527,8 @@ specification proposes:
 - **Public gateway.** Instead of Envoy with ext_authz and xDS, its own Go
   process with a strict HTTP/1.1 header reader is used
   ([internal/gateway](../internal/gateway/)). Configuration arrives as the same
-  signed policy bundle, not via xDS.
+  signed policy bundle, not via xDS. It can also act as Envoy's ext_authz HTTP
+  service when an organisation keeps Envoy at the edge (contracts §11a).
 - **Service identity.** Instead of SPIRE, an organisation CA with a SPIFFE URI
   SAN is used ([internal/identity](../internal/identity/)).
 - **Client → relay.** The specification states HTTP/2 CONNECT with mTLS. The
