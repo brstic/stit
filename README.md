@@ -82,7 +82,7 @@ shared cache.
 | Console | Vue 3 + TS | [`ui`](ui) | overview, exposure, policy, incidents, sessions |
 | CLI | Go | [`cmd/stit`](cmd/stit), [`internal/cli`](internal/cli) | PKI, sign-in, device key, policy, `stit connect`, revocation, audit |
 
-Every service exposes `/healthz`, `/readyz` and Prometheus `/metrics` on its health listener.
+Every service exposes `/healthz`, `/readyz` and Prometheus `/metrics` on its health listener; the control plane, gateway, broker and egress proxy export OpenTelemetry traces (OTLP/HTTP) when configured.
 
 Details: [architecture](docs/architecture.md) · [wire contracts](docs/contracts.md) · [OpenAPI](api/openapi.yaml) · [decision records](docs/adr).
 
@@ -263,7 +263,6 @@ account is in [docs/status.md](docs/status.md); the most important:
 
 - no Terraform provider and no Envoy/ext_authz adapter;
 - keys are kept in files, not in an HSM/KMS;
-- no OpenTelemetry traces (Prometheus metrics exist);
 - no two-hour or 24-hour soak run (the reference load runs for 60 s).
 
 ## Documentation

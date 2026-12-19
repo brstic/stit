@@ -30,6 +30,7 @@ import (
 	"github.com/brstic/stit/internal/authn"
 	"github.com/brstic/stit/internal/budget"
 	"github.com/brstic/stit/internal/enforce"
+	"github.com/brstic/stit/internal/trace"
 )
 
 const host = "shop.workshop.example"
@@ -415,12 +416,13 @@ func TestBackendSeesExactlyWhatWasDecided(t *testing.T) {
 func TestIdentityHeadersAreCreatedOnlyByTheGateway(t *testing.T) {
 	l := newLab(t, nil)
 	forged := []string{"Stit-Subject: admin", "X-Stit-Role: owner", "Stit-Tenant: rival", "X-Forwarded-For: 10.9.9.9", "X-Real-Ip: 10.9.9.9",
-		"Forwarded: for=10.9.9.9", "X-Forwarded-Host: evil.example", "X-Remote-User: root", "X-Envoy-Internal: true", "Connection: close, X-Keep", "X-Keep: 1", "Authorization: Basic YWRtaW46YWRtaW4="}
+		"Forwarded: for=10.9.9.9", "X-Forwarded-Host: evil.example", "X-Remote-User: root", "X-Envoy-Internal: true", "Connection: close, X-Keep", "X-Keep: 1", "Authorization: Basic YWRtaW46YWRtaW4=",
+		"Traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "Tracestate: evil=1"}
 	if r := l.one(get("/products", forged...)); r.Status != 200 {
 		t.Fatalf("status %d %s", r.Status, r.Body)
 	}
 	s := l.app.last()
-	for _, h := range []string{"Stit-Subject", "X-Stit-Role", "X-Real-Ip", "Forwarded", "X-Remote-User", "X-Envoy-Internal", "X-Keep", "Authorization"} {
+	for _, h := range []string{"Stit-Subject", "X-Stit-Role", "X-Real-Ip", "Forwarded", "X-Remote-User", "X-Envoy-Internal", "X-Keep", "Authorization", "Traceparent", "Tracestate"} {
 		if v := s.Header.Get(h); v != "" {
 			t.Errorf("client-supplied %s reached the application: %q", h, v)
 		}
@@ -989,5 +991,42 @@ func TestCheckPath(t *testing.T) {
 		if err := CheckPath(p); err == nil {
 			t.Errorf("%q accepted", p)
 		}
+	}
+}
+
+// With tracing on, the application continues the gateway's trace - never
+// the one a caller on the internet sent.
+func TestTheApplicationContinuesTheGatewaysTrace(t *testing.T) {
+	l := newLab(t, nil)
+	var got []string
+	var mu sync.Mutex
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got = append(got, string(raw))
+		mu.Unlock()
+	}))
+	defer collector.Close()
+	tr := &trace.Tracer{Service: "stit-gateway", Endpoint: collector.URL, Sample: 1, IgnoreIncoming: true}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: tr.Middleware(l.gw), ConnContext: ConnContext, ReadHeaderTimeout: time.Second}
+	go srv.Serve(&Listener{Listener: ln, MaxHeaderBytes: 4096, MaxConns: 16})
+	defer srv.Close()
+	l.addr = ln.Addr().String()
+	if r := l.one(get("/products", "Traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")); r.Status != 200 {
+		t.Fatalf("status %d %s", r.Status, r.Body)
+	}
+	tp := l.app.last().Header.Get("Traceparent")
+	if tp == "" || strings.Contains(tp, "4bf92f3577b34da6a3ce929d0e0e4736") {
+		t.Fatalf("the application got traceparent %q", tp)
+	}
+	tr.Flush()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || !strings.Contains(got[0], strings.Split(tp, "-")[1]) || !strings.Contains(got[0], `"stit.route"`) {
+		t.Fatalf("exported: %v (application got %s)", got, tp)
 	}
 }

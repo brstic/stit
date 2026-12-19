@@ -84,12 +84,14 @@ func Broker(ctx context.Context, cfg *config.Broker, log *slog.Logger) error {
 	}
 	pt.sync(g)
 	SweepLoop(g, st)
+	tracer := newTracer("stit-broker", cfg.Tracing, false)
+	defer tracer.Close()
 	g.Serve("operations", &http.Server{
-		Handler:     AccessLog(log, cfg.TrustDomain, b.Handler()),
+		Handler:     AccessLog(log, cfg.TrustDomain, tracer.Middleware(b.Handler())),
 		TLSConfig:   ServerTLS(pt.Leaf, pt.Pool, true, "h2", "http/1.1"),
 		ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute,
 	}, ln)
-	if err := g.ServeHealth(cfg.Health, &Health{Ready: pt.ready, Stats: b.Stats}); err != nil {
+	if err := g.ServeHealth(cfg.Health, &Health{Ready: pt.ready, Stats: withTraceStats(tracer, b.Stats)}); err != nil {
 		return err
 	}
 	log.Info("stit-broker is ready", "identity", id.String(), "domain", cfg.Domain, "audience", b.Audience, "critical", b.Critical, "operations", b.Operations(), "version", Version)

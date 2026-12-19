@@ -45,5 +45,12 @@ listen: 0.0.0.0:3128
 # timeout: 30s
 # idleTimeout: 5m
 
+
+# OpenTelemetry traces over OTLP/HTTP (JSON). Spans carry the method, the
+# route pattern, the status and STIT reason codes - never paths with
+# identifiers, subjects, tokens or bodies. Off when otlpEndpoint is empty.
+# tracing:
+#   otlpEndpoint: http://otel-collector:4318
+#   sampleRatio: 1.0
 health:
   listen: 127.0.0.1:9180

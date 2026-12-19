@@ -55,7 +55,6 @@ receives only the `refused` metric. The egress proxy runs as
   `amr` claim sent by the IdP.
 - Hardware keys for recovery.
 - HSM or KMS. Private keys are files with mode 0600.
-- OpenTelemetry traces. Prometheus metrics exist (`/metrics` on every service's health listener).
 - A dedicated SIEM connector. There is only a signed webhook from the outbox.
 - The "ephemeral" profile (microVM, Firecracker), gVisor, rootless containers.
   For a `microvm` requirement the launcher always reports that the mechanism is
@@ -138,7 +137,7 @@ given here.
 | Console in TypeScript and Vue | implemented | [ui/src](../ui/src/) |
 | CLI | implemented | [internal/cli](../internal/cli/cli.go), `cmd/stit` |
 | Terraform provider | not implemented | A search for `terraform` gives no hit |
-| OpenTelemetry, Prometheus | partial | Every service exposes `/metrics` in Prometheus format on its health listener (`stit_up`, `stit_ready`, `stit_events_total{event=…}` per reason code, runtime, version); [internal/run](../internal/run/run.go), `TestHealth`, smoke test. OpenTelemetry traces do not exist |
+| OpenTelemetry, Prometheus | implemented | Prometheus `/metrics` on every service's health listener (`stit_up`, `stit_ready`, `stit_events_total{event=…}` per reason code, runtime, version; `TestHealth`, smoke test). OpenTelemetry traces over OTLP/HTTP JSON from the control plane, gateway, broker and egress proxy with W3C `traceparent` ([internal/trace](../internal/trace/trace.go), `tracing` in each configuration): the gateway starts its own trace for every internet request and gives the application its own context, never the caller's (`TestTheApplicationContinuesTheGatewaysTrace`, `TestPublicListenersStartTheirOwnTraces`). Spans carry no user data. The relay and the Rust connector do not emit spans |
 | SIEM export | partial | The outbox delivers messages to a signed webhook (`Stit-Signature`, HMAC-SHA256). Topics sent: `breakglass`, `license.issued`, `license.revocation_opened`, `order.refunded`. The audit trail is not exported in full |
 
 ### §3.2 Topologies

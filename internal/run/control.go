@@ -315,7 +315,9 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 	if idp != nil {
 		api.Handle(DevIdPPath+"/", http.StripPrefix(DevIdPPath, idp.Handler()))
 	}
-	apiSrv := &http.Server{Handler: AccessLog(log.With("api", "user"), "", api), ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
+	tracer := newTracer("stit-control", cfg.Tracing, false)
+	defer tracer.Close()
+	apiSrv := &http.Server{Handler: AccessLog(log.With("api", "user"), "", tracer.Middleware(api)), ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 	if apiTLS {
 		apiSrv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return apiCert.Get(), nil }}
 	} else {
@@ -339,7 +341,7 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 		inst.ServeHTTP(w, r)
 	})
 	g.Serve("instance-api", &http.Server{
-		Handler:   AccessLog(log.With("api", "instance"), cfg.TrustDomain, observed),
+		Handler:   AccessLog(log.With("api", "instance"), cfg.TrustDomain, tracer.Middleware(observed)),
 		TLSConfig: ServerTLS(leaf, pool, true, "h2", "http/1.1"),
 	}, instLn)
 
@@ -375,7 +377,7 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 	if err := g.ServeHealth(cfg.Health, &Health{Ready: func(ctx context.Context) (bool, map[string]any) {
 		_, err := st.Outbox(ctx, 1)
 		return err == nil, map[string]any{"store": err == nil}
-	}, Stats: srv.Stats}); err != nil {
+	}, Stats: withTraceStats(tracer, srv.Stats)}); err != nil {
 		return err
 	}
 	log.Info("stit-control is ready", "trustDomain", cfg.TrustDomain, "store", cfg.Store.Driver, "dev", opt.Dev, "version", Version)

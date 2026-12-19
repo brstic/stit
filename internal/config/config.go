@@ -160,6 +160,34 @@ func (s *Store) check(p *problems, key, envVar string) {
 	}
 }
 
+// Tracing configures OpenTelemetry trace export (OTLP over HTTP, JSON).
+// Empty OTLPEndpoint turns it off.
+type Tracing struct {
+	// OTLPEndpoint is the collector's base URL, e.g. http://otel-collector:4318.
+	OTLPEndpoint string `yaml:"otlpEndpoint"`
+	// SampleRatio is the share of new traces recorded (default 1).
+	SampleRatio *float64 `yaml:"sampleRatio"`
+}
+
+func (t Tracing) check(p *problems) {
+	if t.OTLPEndpoint != "" {
+		if u, err := url.Parse(t.OTLPEndpoint); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			p.add("tracing.otlpEndpoint must be an http or https URL")
+		}
+	}
+	if t.SampleRatio != nil && (*t.SampleRatio < 0 || *t.SampleRatio > 1) {
+		p.add("tracing.sampleRatio must be between 0 and 1")
+	}
+}
+
+// Ratio returns the sampling ratio (default 1).
+func (t Tracing) Ratio() float64 {
+	if t.SampleRatio == nil {
+		return 1
+	}
+	return *t.SampleRatio
+}
+
 // Health configures the plain HTTP listener for liveness and readiness
 // probes. It serves nothing else and is off when Listen is empty.
 type Health struct {
@@ -346,6 +374,7 @@ type Control struct {
 	MinAgentVersion     string   `yaml:"minAgentVersion"`
 	MaxDelegationDepth  int      `yaml:"maxDelegationDepth"`
 	Health              Health   `yaml:"health"`
+	Tracing             Tracing  `yaml:"tracing"`
 	// Dev is read only when the binary runs with --dev.
 	Dev struct {
 		// Users replaces the built-in Workshop people.
@@ -370,6 +399,7 @@ func (c *Control) ApplyEnv(env Getenv) {
 func (c *Control) Validate(dev bool) error {
 	var p problems
 	checkName(&p, "trustDomain", c.TrustDomain)
+	c.Tracing.check(&p)
 	c.Store.check(&p, "store", "STIT_DATABASE_URL")
 	p.require("keys.dir", c.Keys.Dir)
 	checkListen(&p, "api.listen", c.API.Listen)
@@ -599,11 +629,14 @@ type Point struct {
 		// Key comes from STIT_QUEUE_KEY only.
 		Key string `yaml:"-"`
 	} `yaml:"queue"`
+	// Tracing exports OpenTelemetry spans of this instance.
+	Tracing Tracing `yaml:"tracing"`
 }
 
 func (c *Point) applyEnv(env Getenv) { c.Queue.Key = env("STIT_QUEUE_KEY") }
 
 func (c *Point) check(p *problems, needControl bool) {
+	c.Tracing.check(p)
 	checkName(p, "trustDomain", c.TrustDomain)
 	checkName(p, "tenant", c.Tenant)
 	checkName(p, "environment", c.Environment)

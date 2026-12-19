@@ -166,13 +166,16 @@ func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *s
 
 	g := NewGroup(ctx, log)
 	pt.sync(g)
+	// The public side never continues a trace an outside caller sends.
+	tracer := newTracer("stit-gateway", cfg.Tracing, true)
+	defer tracer.Close()
 	g.Serve("public", &http.Server{
-		Handler: gw, ConnContext: gateway.ConnContext,
+		Handler: tracer.Middleware(gw), ConnContext: gateway.ConnContext,
 		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: cfg.MaxHeaderBytes,
 		// The strict listener speaks HTTP/1.1 on every connection.
 		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
 	}, &gateway.Listener{Listener: ln, MaxHeaderBytes: cfg.MaxHeaderBytes, MaxConns: cfg.MaxConns})
-	if err := g.ServeHealth(cfg.Health, &Health{Ready: pt.ready, Stats: gw.Stats}); err != nil {
+	if err := g.ServeHealth(cfg.Health, &Health{Ready: pt.ready, Stats: withTraceStats(tracer, gw.Stats)}); err != nil {
 		return err
 	}
 	log.Info("stit-gateway is ready", "identity", id.String(), "backends", len(gw.Backends), "tls", cfg.TLS.Set(), "version", Version)

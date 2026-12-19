@@ -60,14 +60,16 @@ func Egress(ctx context.Context, cfg *config.Egress, log *slog.Logger) error {
 	}
 	g := NewGroup(ctx, log)
 	pt.sync(g)
+	tracer := newTracer("stit-egress", cfg.Tracing, false)
+	defer tracer.Close()
 	g.Serve("egress", &http.Server{
-		Handler:           p,
+		Handler:           tracer.Middleware(p),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		// CONNECT tunnels and absolute-form requests are HTTP/1.1.
 		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
 	}, ln)
-	if err := g.ServeHealth(cfg.Health, &Health{Ready: pt.ready, Stats: p.Counts}); err != nil {
+	if err := g.ServeHealth(cfg.Health, &Health{Ready: pt.ready, Stats: withTraceStats(tracer, p.Counts)}); err != nil {
 		return err
 	}
 	mode := "mutual TLS"

@@ -28,6 +28,7 @@ import (
 	"github.com/brstic/stit/internal/grant"
 	"github.com/brstic/stit/internal/policy"
 	"github.com/brstic/stit/internal/strictjson"
+	"github.com/brstic/stit/internal/trace"
 )
 
 // Backend is where a workload runs. The address comes from deployment
@@ -530,7 +531,8 @@ var hopByHop = map[string]bool{
 // client sent under these names is dropped.
 func internalHeader(lower string) bool {
 	switch lower {
-	case "forwarded", "via", "x-real-ip", "x-client-ip", "true-client-ip", "x-cluster-client-ip", "cf-connecting-ip", "x-remote-user", "remote-user", "x-user", "x-authenticated-user":
+	case "forwarded", "via", "x-real-ip", "x-client-ip", "true-client-ip", "x-cluster-client-ip", "cf-connecting-ip", "x-remote-user", "remote-user", "x-user", "x-authenticated-user",
+		"traceparent", "tracestate", "baggage":
 		return true
 	}
 	for _, p := range []string{"stit-", "x-stit-", "x-forwarded-", "x-original-", "x-envoy-", "x-accel-", "x-sendfile"} {
@@ -609,6 +611,12 @@ func (g *Gateway) serveProxy(x *exchange) {
 		return
 	}
 	out.Header = x.forwardHeaders()
+	// The application continues this gateway's trace, never the caller's:
+	// a traceparent from the internet was not forwarded above.
+	if span := trace.FromContext(x.r.Context()); span != nil {
+		span.Set("stit.route", x.route.ID)
+		out.Header.Set("traceparent", span.Traceparent())
+	}
 	out.Host = x.host
 	out.ContentLength = int64(len(body))
 	if len(body) == 0 {
