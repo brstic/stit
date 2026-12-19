@@ -386,7 +386,10 @@ pub async fn request(
         .body(())
         .unwrap();
     let (response, mut send) = client.send_request(req, false).unwrap();
-    send.send_data(Bytes::copy_from_slice(body), true).unwrap();
+    // The connector may answer (and close the stream) before the body is
+    // sent - a refusal does not wait for it - so a body that can no longer
+    // be sent is not an error of the request.
+    let _ = send.send_data(Bytes::copy_from_slice(body), true);
     let response = tokio::time::timeout(WAIT, response).await.unwrap().unwrap();
     Refused {
         status: response.status().as_u16(),
