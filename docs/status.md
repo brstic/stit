@@ -46,8 +46,6 @@ receives only the `refused` metric. The egress proxy runs as
 
 - xDS, and the gRPC variant of ext_authz (the HTTP ext_authz service exists).
 - OPA/Rego. Decisions are made by a native deterministic engine.
-- SPIRE integration. Identities are SPIFFE URIs in certificates from the
-  organisation CA.
 - An eBPF-based network layer. The independent layer is nftables, applied
   by the host agent; eBPF is only detected as a kernel capability.
 - A WebAuthn/passkey ceremony in STIT itself. Strong login is read from the
@@ -128,7 +126,7 @@ given here.
 | OIDC via an existing IdP | implemented | [internal/authn](../internal/authn/authn.go) (`go-oidc`, discovery, pinned issuer and audience); `TestOIDCVerification`. Tested only against the lab IdP ([internal/devidp](../internal/devidp/devidp.go)) |
 | Stateless API process | partial | Persistent state is in PostgreSQL. Anomaly counts, profiles and learning state are shared through the database (`TestAnomalyCountsAreSharedBetweenReplicas`). The cache of compiled policies, the list of latest anomaly findings and the wake-up of long polls live in the memory of one replica (`hub` in `server.go`) |
 | Local OPA with signed bundles | partial | Signed bundles and local evaluation exist. OPA is not used; the engine is [internal/decision](../internal/decision/engine.go). See [ADR 0001](adr/0001-native-decision-engine.md) |
-| SPIFFE/SPIRE or an organisation CA | partial | Organisation CA and SPIFFE URI SAN ([internal/identity](../internal/identity/)); `TestMutualTLS`. SPIRE is mentioned only in a comment |
+| SPIFFE/SPIRE or an organisation CA | implemented | Organisation CA with SPIFFE URI SAN ([internal/identity](../internal/identity/)), and X.509-SVIDs from SPIRE: CI runs a SPIRE server and agent, fetches SVIDs through the Workload API and checks STIT's parser and mutual TLS with them ([test/spire](../test/spire/), `TestSpireIssuedIdentities`). Components read their certificate from files, so SPIRE-issued certificates are delivered by spiffe-helper or the agent's file output; there is no in-process Workload API client |
 | PostgreSQL for configuration | implemented | [internal/store/postgres.go](../internal/store/postgres.go); `TestRowLevelSecurity`, `TestAppendOnly` |
 | Transactional outbox | implemented | `outbox` table, `Enqueue` in the same transaction; `TestOutbox`. Delivery in [internal/run](../internal/run/) |
 | Separate audit store with locked retention | partial | The hash chain is in the same database. Signed checkpoints go to `audit.Anchor`; the only persistent implementation is `FileAnchor` (a file, one line per checkpoint). Locked retention depends on the underlying storage |

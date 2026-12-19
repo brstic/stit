@@ -271,7 +271,7 @@ account is in [docs/status.md](docs/status.md); the most important:
 
 - Envoy integration is HTTP ext_authz only (no gRPC ext_authz, no xDS);
 - signing keys live in files or in HashiCorp Vault (transit); a PKCS#11 HSM is not supported;
-- no WebAuthn ceremony of its own (strong sign-in is taken from the identity provider's `amr`), no SPIRE;
+- no WebAuthn ceremony of its own (strong sign-in is taken from the identity provider's `amr`); SPIRE-issued identities work through certificate files, without an in-process Workload API client;
 - no protocol-level database proxy, no UDP or industrial protocols, no microVM isolation profile;
 - no desktop or mobile client (there is the CLI and client libraries for Go, Python, TypeScript, PHP, Java and .NET);
 - no offline bundle import, no data-retention settings, no rollout halt on a latency rise (rollouts halt on rejection, silence or a rise in refusals);
