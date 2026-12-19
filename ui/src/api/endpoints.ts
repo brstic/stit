@@ -51,6 +51,12 @@ const enc = encodeURIComponent
 export function createEndpoints(c: ApiClient) {
   return {
     me: () => c.get<T.Me>('/v1/me'),
+    passkeys: {
+      beginRegistration: () => c.post<Record<string, any>>('/v1/passkeys/register/begin', {}, { idempotencyKey: false }),
+      finishRegistration: (body: Record<string, any>) => c.post<unknown>('/v1/passkeys/register/finish', body, { idempotencyKey: false }),
+      beginStepUp: () => c.post<Record<string, any>>('/v1/passkeys/stepup/begin', {}, { idempotencyKey: false }),
+      finishStepUp: (body: Record<string, any>) => c.post<{ validUntil: string }>('/v1/passkeys/stepup/finish', body, { idempotencyKey: false }),
+    },
     overview: () => c.get<T.Overview>('/v1/overview'),
     services: (q: { site?: string; cursor?: string; limit?: number } = {}) => c.get<T.ServiceList>('/v1/services', { limit: 200, ...q }),
     exposure: (service: string, q: { revision?: number; scenario?: string; principal?: string } = {}) =>

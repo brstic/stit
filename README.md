@@ -272,7 +272,7 @@ account is in [docs/status.md](docs/status.md); the most important:
 
 - Envoy integration is ext_authz (HTTP and gRPC), not xDS;
 - signing keys live in files or in HashiCorp Vault (transit); a PKCS#11 HSM is not supported;
-- passkey step-up exists in the API but the console has no passkey button yet; SPIRE-issued identities work through certificate files, without an in-process Workload API client;
+- SPIRE-issued identities work through certificate files, without an in-process Workload API client;
 - no protocol-level database proxy, no UDP or industrial protocols, no microVM isolation profile;
 - no desktop or mobile client (there is the CLI and client libraries for Go, Python, TypeScript, PHP, Java and .NET);
 - no offline bundle import, no data-retention settings, no rollout halt on a latency rise (rollouts halt on rejection, silence or a rise in refusals);
