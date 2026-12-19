@@ -192,7 +192,12 @@ func TestReferenceLoad(t *testing.T) {
 		// Room for the load: ceilings of the example are for a workshop,
 		// not for a benchmark. Everything else stays as it is.
 		src = strings.Replace(src, "budgets: {clientPerMinute: 600, servicePerMinute: 60000}", "budgets: {clientPerMinute: 100000000, servicePerMinute: 100000000}", 1)
-		src = strings.Replace(src, "  destination: "+echoAddr+"\n", "  destination: "+echoAddr+"\n  limits: {maxFlowsPerSession: "+strconv.Itoa(perSession)+", idleTimeoutSeconds: 900}\n", 1)
+		src = strings.Replace(src, "  destination: "+echoAddr+"\n", "  destination: "+echoAddr+"\n  limits: {maxFlowsPerSession: "+strconv.Itoa(perSession)+", idleTimeoutSeconds: "+strconv.Itoa(min(86400, max(900, seconds+600)))+"}\n", 1)
+		// Held flows live as long as their session; a soak longer than the
+		// example's 30 minutes needs a longer one (the policy allows 12 h).
+		if seconds > 1500 {
+			src = strings.Replace(src, "  service: orders-broker\n  principals: [\"group:ops\"]\n  purposes: [incident]\n  requireDevice: true\n  maxSessionSeconds: 1800", "  service: orders-broker\n  principals: [\"group:ops\"]\n  purposes: [incident]\n  requireDevice: true\n  maxSessionSeconds: 43200", 1)
+		}
 		return src + manyRules(rules)
 	}}
 	if os.Getenv("STIT_LOAD_LOG") != "" {
@@ -220,6 +225,9 @@ func TestReferenceLoad(t *testing.T) {
 	}
 	t.Cleanup(l.Close)
 	release := time.Since(releaseStart)
+	if seconds > 1500 && !strings.Contains(string(l.Source), "maxSessionSeconds: 43200") {
+		t.Fatal("the session length for the soak was not applied")
+	}
 	if !strings.Contains(string(l.Source), "generated-00000") {
 		t.Fatal("the generated rules are not in the released policy")
 	}
