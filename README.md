@@ -180,6 +180,11 @@ window and all 19,871 alive at the end, connector at 367 MiB and 0.5 cores, each
 connection attached once. Sessions reached only 21/s there (p50 1.1 s): the control
 plane shares four cores with the relays, the gateway and every load generator.
 
+**Two hours under load** (CI workflow *soak*, 4-core Linux runner): 500 HTTP requests/s
+(3.6 million in total), 5,063 private flows held open for the whole two hours, 20 new
+sessions/s (144,000) and 5,000 rules — 0 errors, all 5,063 flows alive at the end, each
+relay connection attached once, connector at 102 MiB.
+
 The reference load found defects that the functional tests did not, all fixed:
 
 - the gateway's default backend pool kept two idle connections and exhausted local ports under load;
@@ -269,7 +274,7 @@ account is in [docs/status.md](docs/status.md); the most important:
 - no protocol-level database proxy, no UDP or industrial protocols, no microVM isolation profile;
 - no client libraries beyond Go, no desktop or mobile client (there is the CLI);
 - no offline bundle import, no data-retention settings, no rollout halt on a latency rise (rollouts halt on rejection, silence or a rise in refusals);
-- no release signing, SBOM or provenance yet, and no multi-region database replication.
+- no release signing, SBOM or provenance yet, no multi-region database replication, and no 24-hour soak run (two hours were run).
 
 ## Documentation
 
