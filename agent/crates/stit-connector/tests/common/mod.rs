@@ -602,8 +602,14 @@ impl World {
         .await;
     }
 
+    /// Waits for the lease and for the first sync to complete: the lease
+    /// arrives with that sync, but the connector serves only after it.
     pub async fn wait_lease(&self) {
-        eventually("lease", || self.connector().node.lease().is_some()).await;
+        eventually("lease", || {
+            let node = &self.connector().node;
+            node.lease().is_some() && node.confirmed()
+        })
+        .await;
     }
 
     /// Valid claims for `service`, lifetime one hour.
