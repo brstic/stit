@@ -17,9 +17,9 @@
 package signer
 
 import (
-	"crypto"
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"

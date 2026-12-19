@@ -9,8 +9,8 @@
 package grant
 
 import (
-	"crypto"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"

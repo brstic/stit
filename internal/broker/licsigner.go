@@ -1,8 +1,8 @@
 package broker
 
 import (
-	"crypto"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"

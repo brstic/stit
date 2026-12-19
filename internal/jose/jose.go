@@ -6,8 +6,8 @@
 package jose
 
 import (
-	"crypto"
 	"bytes"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"

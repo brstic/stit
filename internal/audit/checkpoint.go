@@ -10,9 +10,9 @@
 package audit
 
 import (
-	"crypto"
 	"bufio"
 	"context"
+	"crypto"
 	"encoding/json"
 	"errors"
 	"fmt"

@@ -1,9 +1,9 @@
 package broker
 
 import (
-	"crypto"
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
