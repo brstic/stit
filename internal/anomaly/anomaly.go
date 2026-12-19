@@ -172,9 +172,11 @@ type Incident struct {
 	// Since is when learning stopped; Finding is what stopped it.
 	Since   time.Time `json:"since,omitempty"`
 	Finding string    `json:"finding,omitempty"`
-	// ResumedBy and ResumedAt describe the last confirmation.
+	// ResumedBy and ResumedAt describe the last confirmation; LastSince is
+	// when that incident began. Windows between the two are never learned.
 	ResumedBy string    `json:"resumedBy,omitempty"`
 	ResumedAt time.Time `json:"resumedAt,omitempty"`
+	LastSince time.Time `json:"lastSince,omitempty"`
 }
 
 type series struct {
@@ -197,8 +199,48 @@ type profile struct {
 	last    time.Time
 }
 
+// Series names what is counted: one metric of one key.
+type Series struct {
+	Scope  Scope
+	Key    string
+	Metric string
+}
+
+// Shared keeps counts, profiles and the state of learning where every
+// replica of the control plane sees them. Without it a detector counts only
+// what its own process saw, and an attempt spread over replicas stays under
+// every threshold.
+type Shared interface {
+	// Count adds n to the series' current window, first learning every
+	// window that closed since the profile was last updated (skipping
+	// windows marked by a finding and windows of an incident), and returns
+	// the current window's value and the profile.
+	Count(now time.Time, s Series, n int64, alpha float64) (value int64, mean float64, windows int, err error)
+	// Fire marks the rule as fired for the series in the current window and
+	// keeps the window out of the profile. It reports false when any
+	// replica already fired it.
+	Fire(now time.Time, s Series, rule string) (bool, error)
+	// LoadIncident and SaveIncident hold the state of learning.
+	LoadIncident() (Incident, error)
+	SaveIncident(Incident) error
+}
+
+// Learning reports whether a window that started at start may be learned
+// under the incident state inc: not while an incident is open, and not if
+// it overlapped the last incident.
+func (inc Incident) Learning(start time.Time) bool {
+	if inc.Open && !start.Add(Window).Before(inc.Since) {
+		return false
+	}
+	if !inc.ResumedAt.IsZero() && !inc.LastSince.IsZero() && start.Before(inc.ResumedAt) && start.Add(Window).After(inc.LastSince) {
+		return false
+	}
+	return true
+}
+
 // Detector holds the profiles of one organisation and environment.
 type Detector struct {
+	shared      Shared
 	mu          sync.Mutex
 	rules       []Rule
 	profiles    map[series]*profile
@@ -223,6 +265,13 @@ func New(rules []Rule, exempt func(Scope, string) bool) (*Detector, error) {
 	}
 	return &Detector{rules: append([]Rule(nil), rules...), profiles: map[series]*profile{}, restricted: map[string]*Restriction{},
 		proposals: map[string]*Proposal{}, exempt: exempt, alpha: 0.1, maxFindings: 500}, nil
+}
+
+// WithShared makes the detector count, learn and keep its incident state in
+// s. Rules, proposals and the latest findings stay with the detector.
+func (d *Detector) WithShared(s Shared) *Detector {
+	d.shared = s
+	return d
 }
 
 func (d *Detector) id(prefix string, now time.Time) string {
@@ -273,6 +322,9 @@ func (d *Detector) Observe(now time.Time, scope Scope, key, metric string, n int
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.shared != nil {
+		return d.observeShared(now, Series{scope, key, metric}, n)
+	}
 	s := series{scope, key, metric}
 	p := d.profiles[s]
 	if p == nil {
@@ -309,6 +361,56 @@ func (d *Detector) Observe(now time.Time, scope Scope, key, metric string, n int
 		}
 		if !d.incident.Open {
 			d.incident = Incident{Open: true, Since: now, Finding: f.ID}
+		}
+		if wide := d.wide(now, r); wide != "" {
+			f.Recommendation = wide
+		}
+		d.findings = append(d.findings, f)
+		if len(d.findings) > d.maxFindings {
+			d.findings = d.findings[len(d.findings)-d.maxFindings:]
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// observeShared is Observe with counts and profiles in the shared state.
+// The caller holds d.mu.
+func (d *Detector) observeShared(now time.Time, s Series, n int64) []Finding {
+	value, mean, windows, err := d.shared.Count(now, s, n, d.alpha)
+	if err != nil {
+		// No count, no finding: the detector never acts on what it could
+		// not record.
+		return nil
+	}
+	var out []Finding
+	for _, r := range d.rules {
+		if r.Scope != s.Scope || r.Metric != s.Metric {
+			continue
+		}
+		threshold := 0.0
+		switch {
+		case r.Absolute > 0 && value >= r.Absolute:
+			threshold = float64(r.Absolute)
+		case r.Factor > 0 && windows >= r.MinWindows && value >= r.Floor && float64(value) >= r.Factor*mean && mean > 0:
+			threshold = r.Factor * mean
+		default:
+			continue
+		}
+		first, err := d.shared.Fire(now, s, r.Name)
+		if err != nil || !first {
+			continue
+		}
+		f := Finding{ID: d.id("an", now), At: now, Rule: r.Name, Scope: s.Scope, Key: s.Key, Metric: s.Metric, Value: value, Baseline: mean, Threshold: threshold}
+		if d.exempt == nil || !d.exempt(s.Scope, s.Key) {
+			f.Restriction = d.restrict(now, r, s.Scope, s.Key, f.ID)
+		} else {
+			f.Recommendation = "the key is exempt from automatic reaction; its rights change only through named approvers"
+		}
+		if inc, err := d.shared.LoadIncident(); err == nil && !inc.Open {
+			last, at := inc.LastSince, inc.ResumedAt
+			inc = Incident{Open: true, Since: now, Finding: f.ID, LastSince: last, ResumedAt: at}
+			d.shared.SaveIncident(inc)
 		}
 		if wide := d.wide(now, r); wide != "" {
 			f.Recommendation = wide
@@ -417,6 +519,11 @@ var ErrSamePerson = errors.New("anomaly: a rule change is confirmed by a second 
 func (d *Detector) Incident() Incident {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.shared != nil {
+		if inc, err := d.shared.LoadIncident(); err == nil {
+			return inc
+		}
+	}
 	return d.incident
 }
 
@@ -424,6 +531,13 @@ func (d *Detector) Incident() Incident {
 func (d *Detector) Freeze(now time.Time, reason string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.shared != nil {
+		inc, err := d.shared.LoadIncident()
+		if err == nil && !inc.Open {
+			d.shared.SaveIncident(Incident{Open: true, Since: now, Finding: reason, LastSince: inc.LastSince, ResumedAt: inc.ResumedAt})
+		}
+		return
+	}
 	if !d.incident.Open {
 		d.incident = Incident{Open: true, Since: now, Finding: reason}
 	}
@@ -436,6 +550,14 @@ func (d *Detector) Resume(now time.Time, by string) error {
 	defer d.mu.Unlock()
 	if by == "" {
 		return errors.New("anomaly: resuming needs a name")
+	}
+	if d.shared != nil {
+		inc, err := d.shared.LoadIncident()
+		if err != nil {
+			return err
+		}
+		// Windows that overlapped the incident are skipped by Learning.
+		return d.shared.SaveIncident(Incident{ResumedBy: by, ResumedAt: now, LastSince: inc.Since})
 	}
 	for _, p := range d.profiles {
 		// What is in flight belongs to the incident.
@@ -457,6 +579,19 @@ func (d *Detector) Findings(limit int) []Finding {
 		out = append(out, d.findings[i])
 	}
 	return out
+}
+
+// SetRules replaces the rules in force (a rule set confirmed elsewhere).
+func (d *Detector) SetRules(rules []Rule) error {
+	for _, r := range rules {
+		if err := r.validate(); err != nil {
+			return err
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.rules = append([]Rule(nil), rules...)
+	return nil
 }
 
 // Rules returns the rules in force.

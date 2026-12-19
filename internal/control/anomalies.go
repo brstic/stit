@@ -23,14 +23,37 @@ const (
 // detectors holds the anomaly detector of each environment and a short-lived
 // copy of the restrictions in force.
 //
-// Restrictions and rules live in the database, so every replica of the
-// control plane applies the same ones. Profiles, findings and the state of
-// learning live in the memory of the replica that saw the events; the trail
-// has every finding.
+// Counts, profiles, restrictions, rules and the state of learning live in
+// the database, so every replica of the control plane counts the same
+// events and applies the same reactions. Only the list of latest findings
+// shown by GET /v1/anomalies is per replica; the trail has every finding.
 type detectors struct {
-	mu    sync.Mutex
-	m     map[string]*anomaly.Detector
-	cache map[string]restrictionCache
+	mu     sync.Mutex
+	m      map[string]*anomaly.Detector
+	cache  map[string]restrictionCache
+	loaded map[string]time.Time
+}
+
+const (
+	kindAnomalyProposal = "anomaly-proposal"
+	// rulesRefresh is how often a replica rereads the confirmed rules.
+	rulesRefresh = 5 * time.Second
+)
+
+// storedRules reads the confirmed rule set of an environment (nil: none
+// stored, the defaults apply).
+func (s *Server) storedRules(ctx context.Context, tenant, env string) []anomaly.Rule {
+	var rules []anomaly.Rule
+	_ = s.Store.Tx(ctx, tenant, func(tx store.Tx) error {
+		var saved struct {
+			Rules []anomaly.Rule `json:"rules"`
+		}
+		if _, err := tx.GetDoc(kindAnomalyRules, envID(env, "rules"), &saved); err == nil && len(saved.Rules) > 0 {
+			rules = saved.Rules
+		}
+		return nil
+	})
+	return rules
 }
 
 type restrictionCache struct {
@@ -45,25 +68,34 @@ func (s *Server) detector(ctx context.Context, tenant, env string) *anomaly.Dete
 	key := tenant + "/" + env
 	s.anomalies.mu.Lock()
 	d := s.anomalies.m[key]
+	stale := d != nil && time.Since(s.anomalies.loaded[key]) > rulesRefresh
+	if stale {
+		s.anomalies.loaded[key] = time.Now()
+	}
 	s.anomalies.mu.Unlock()
 	if d != nil {
+		if stale {
+			// A rule set confirmed through another replica.
+			if rules := s.storedRules(ctx, tenant, env); rules != nil {
+				if err := d.SetRules(rules); err != nil {
+					s.Log.Error("stored anomaly rules are invalid; keeping the current ones", "error", err)
+				}
+			}
+		}
 		return d
 	}
-	rules := anomaly.DefaultRules()
-	_ = s.Store.Tx(ctx, tenant, func(tx store.Tx) error {
-		var saved struct {
-			Rules []anomaly.Rule `json:"rules"`
-		}
-		if _, err := tx.GetDoc(kindAnomalyRules, envID(env, "rules"), &saved); err == nil && len(saved.Rules) > 0 {
-			rules = saved.Rules
-		}
-		return nil
-	})
+	rules := s.storedRules(ctx, tenant, env)
+	if rules == nil {
+		rules = anomaly.DefaultRules()
+	}
 	d, err := anomaly.New(rules, nil)
 	if err != nil {
 		s.Log.Error("stored anomaly rules are invalid; using the defaults", "error", err)
 		d, _ = anomaly.New(anomaly.DefaultRules(), nil)
 	}
+	// Counts, profiles and the state of learning live in the store, so
+	// that every replica sees what all of them saw.
+	d.WithShared(&sharedAnomaly{st: s.Store, tenant: tenant, env: env})
 	s.anomalies.mu.Lock()
 	defer s.anomalies.mu.Unlock()
 	if cur := s.anomalies.m[key]; cur != nil {
@@ -71,8 +103,10 @@ func (s *Server) detector(ctx context.Context, tenant, env string) *anomaly.Dete
 	}
 	if s.anomalies.m == nil {
 		s.anomalies.m = map[string]*anomaly.Detector{}
+		s.anomalies.loaded = map[string]time.Time{}
 	}
 	s.anomalies.m[key] = d
+	s.anomalies.loaded[key] = time.Now()
 	return d
 }
 
@@ -199,6 +233,14 @@ func (s *Server) getAnomalies(c *reqCtx) (*response, error) {
 	}
 	d := s.detector(c.r.Context(), c.p.Tenant, c.env)
 	now := s.now()
+	proposals := []anomaly.Proposal{}
+	if err := s.tx(c, func(tx store.Tx) error {
+		all, err := listEnv[anomaly.Proposal](tx, kindAnomalyProposal, c.env)
+		proposals = append(proposals, all...)
+		return err
+	}); err != nil {
+		return nil, err
+	}
 	active := []anomaly.Restriction{}
 	for _, r := range s.loadRestrictions(c.r.Context(), c.p.Tenant) {
 		if r.Active(now) {
@@ -206,7 +248,7 @@ func (s *Server) getAnomalies(c *reqCtx) (*response, error) {
 		}
 	}
 	return ok(map[string]any{
-		"incident": d.Incident(), "findings": d.Findings(100), "restrictions": active, "rules": d.Rules(), "proposals": d.Proposals(),
+		"incident": d.Incident(), "findings": d.Findings(100), "restrictions": active, "rules": d.Rules(), "proposals": proposals,
 		"limits": map[string]any{"maxRestrictionSeconds": int(anomaly.MaxRestriction / time.Second), "minPercent": anomaly.MinPercent, "automaticScopes": []anomaly.Scope{anomaly.Identity, anomaly.Process}},
 	})
 }
@@ -323,6 +365,10 @@ func (s *Server) proposeRules(c *reqCtx) (*response, error) {
 		return nil, fail(http.StatusUnprocessableEntity, "rules_invalid", "%v", err)
 	}
 	if err := s.tx(c, func(tx store.Tx) error {
+		// Stored, so that the second person can confirm on any replica.
+		if _, err := tx.PutDoc(kindAnomalyProposal, envID(c.env, p.ID), p, store.MustCreate); err != nil {
+			return err
+		}
 		return tx.AppendAudit(c.audit("anomaly.rules_proposed", "environment/"+c.env, "ok", b.Reason, map[string]any{"proposal": p.ID, "rules": p.Rules}))
 	}); err != nil {
 		return nil, err
@@ -340,11 +386,18 @@ func (s *Server) confirmRules(c *reqCtx) (*response, error) {
 	}
 	id := c.r.PathValue("id")
 	var pending *anomaly.Proposal
-	for _, p := range d.Proposals() {
-		if p.ID == id {
-			p := p
+	if err := s.tx(c, func(tx store.Tx) error {
+		var p anomaly.Proposal
+		_, err := tx.GetDoc(kindAnomalyProposal, envID(c.env, id), &p)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err == nil {
 			pending = &p
 		}
+		return err
+	}); err != nil {
+		return nil, err
 	}
 	if pending == nil {
 		return nil, errNotFound
@@ -367,12 +420,15 @@ func (s *Server) confirmRules(c *reqCtx) (*response, error) {
 		if _, err := tx.PutDoc(kindAnomalyRules, envID(c.env, "rules"), map[string]any{"rules": pending.Rules, "proposedBy": pending.ProposedBy, "confirmedBy": c.p.Subject}, ver); err != nil {
 			return err
 		}
+		if err := tx.DeleteDoc(kindAnomalyProposal, envID(c.env, id)); err != nil {
+			return err
+		}
 		return tx.AppendAudit(c.audit("anomaly.rules_confirmed", "environment/"+c.env, "ok", pending.Reason, map[string]any{"proposal": id, "proposedBy": pending.ProposedBy, "rules": pending.Rules}))
 	})
 	if err != nil {
 		return nil, err
 	}
-	if _, err := d.Confirm(id, c.p.Subject); err != nil {
+	if err := d.SetRules(pending.Rules); err != nil {
 		return nil, err
 	}
 	return ok(map[string]any{"rules": d.Rules()})

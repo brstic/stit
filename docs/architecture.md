@@ -535,8 +535,10 @@ budget reduction for one identity or one process: at most 60 minutes, never
 below 10 %. Broader measures have no path in the code. Learning stops while an
 incident is open. A rule change is a proposal until another person confirms
 it. The control plane currently feeds the detector one metric: the number of
-refusals. Profiles live in the memory of a single replica
-([ADR 0010](adr/0010-deterministic-anomaly-detection.md)).
+refusals. Counts, profiles, the state of learning, proposals, rules and
+restrictions are in the database, so replicas count together and learn each
+closed minute once ([ADR 0010](adr/0010-deterministic-anomaly-detection.md),
+`TestAnomalyCountsAreSharedBetweenReplicas`).
 
 ## 13. Deployment
 

@@ -1,11 +1,14 @@
 package control
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/brstic/stit/examples"
+	"github.com/brstic/stit/internal/anomaly"
 	"github.com/brstic/stit/internal/store"
 )
 
@@ -102,6 +105,21 @@ func TestAnomalyReactionIsNarrowBoundedAndRecorded(t *testing.T) {
 	if rules := h2.Do("ana", "GET", "/v1/anomalies", nil).Body["rules"].([]any); len(rules) != 1 {
 		t.Fatalf("a second replica does not see the confirmed rules: %v", rules)
 	}
+	// A proposal made on one replica is confirmed on the other, and the
+	// first replica takes the new rules.
+	stricter := map[string]any{"reason": "back to strict", "rules": []map[string]any{{"name": "refusals-absolute", "scope": "identity", "metric": "refused", "absolute": 40, "percent": 20, "minutes": 15}}}
+	prop2 := h.Do("oto", "POST", "/v1/anomalies/rules", stricter)
+	want(t, prop2, 201, "")
+	if ps := h2.Do("ana", "GET", "/v1/anomalies", nil).Body["proposals"].([]any); len(ps) != 1 {
+		t.Fatalf("the other replica does not see the proposal: %v", ps)
+	}
+	want(t, h2.Do("vera", "POST", "/v1/anomalies/rules/"+prop2.Body["id"].(string)+"/confirm", nil), 200, "")
+	h.Server.anomalies.mu.Lock()
+	h.Server.anomalies.loaded["workshop/production"] = time.Time{}
+	h.Server.anomalies.mu.Unlock()
+	if rules := h.Do("ana", "GET", "/v1/anomalies", nil).Body["rules"].([]any); len(rules) != 1 || rules[0].(map[string]any)["absolute"] != float64(40) {
+		t.Fatalf("the first replica did not take the rules confirmed on the other: %v", rules)
+	}
 	// Every step is on the record, including the refused self-confirmation.
 	ev := h.Do("ana", "GET", "/v1/audit?actionPrefix=anomaly.&limit=50", nil)
 	seen := map[string]int{}
@@ -113,5 +131,113 @@ func TestAnomalyReactionIsNarrowBoundedAndRecorded(t *testing.T) {
 		if seen[k] == 0 {
 			t.Errorf("no %s on the record: %v", k, seen)
 		}
+	}
+}
+
+// Two replicas of the control plane on one database count together: an
+// identity that spreads its probing over both is found as if it had used one,
+// and the state of learning is the same on both.
+func TestAnomalyCountsAreSharedBetweenReplicas(t *testing.T) {
+	t.Run("memory", func(t *testing.T) { sharedCounts(t, store.NewMemory()) })
+	t.Run("postgres", func(t *testing.T) {
+		url := os.Getenv("STIT_TEST_DATABASE_URL")
+		if url == "" {
+			t.Skip("STIT_TEST_DATABASE_URL is not set")
+		}
+		pg, drop, err := store.TempDatabase(context.Background(), url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer drop()
+		sharedCounts(t, pg)
+	})
+}
+
+func sharedCounts(t *testing.T, mem store.Store) {
+	a := NewHarness(mem, start)
+	conn := a.NewInstance(connector(1))
+	conn.Sync()
+	if n, r := a.Release(examples.Workshop("target"), conn); n == 0 {
+		t.Fatalf("release: %s", r.Raw)
+	}
+	b := NewHarness(mem, a.Now())
+	want(t, a.RegisterDevice("mila"), 201, "")
+	probe := func(h *Harness) {
+		r := h.Do("mila", "POST", "/v1/sessions", map[string]string{"service": "admin-ssh", "purpose": "maintenance"}, h.WithProof("mila"))
+		if r.Status != 403 {
+			t.Fatalf("probe: %d %s", r.Status, r.Raw)
+		}
+	}
+	// 59 refusals, alternating: neither replica alone is near the
+	// threshold of 60, together they are one short.
+	for i := 0; i < 59; i++ {
+		if i%2 == 0 {
+			probe(a)
+		} else {
+			probe(b)
+		}
+	}
+	for _, h := range []*Harness{a, b} {
+		if v := h.Do("ana", "GET", "/v1/anomalies", nil); len(v.Body["restrictions"].([]any)) != 0 {
+			t.Fatalf("a restriction before the threshold: %s", v.Raw)
+		}
+	}
+	// The sixtieth, on replica b.
+	probe(b)
+	vb := b.Do("ana", "GET", "/v1/anomalies", nil)
+	va := a.Do("ana", "GET", "/v1/anomalies", nil)
+	if len(vb.Body["findings"].([]any)) != 1 || len(va.Body["restrictions"].([]any)) != 1 {
+		t.Fatalf("the finding over both replicas: b=%s a=%s", vb.Raw, va.Raw)
+	}
+	// Further refusals in the same minute, on either replica, do not fire
+	// the rule again.
+	probe(a)
+	probe(b)
+	if ev := a.Do("ana", "GET", "/v1/audit?actionPrefix=anomaly.finding&limit=10", nil); len(ev.Body["events"].([]any)) != 1 {
+		t.Fatalf("the rule fired more than once in one window: %s", ev.Raw)
+	}
+	// Learning stopped for both, and resumes for both.
+	if va.Body["incident"].(map[string]any)["open"] != true {
+		t.Fatalf("replica a does not see the incident: %s", va.Raw)
+	}
+	want(t, a.RegisterDevice("oto"), 201, "")
+	want(t, a.Do("oto", "POST", "/v1/anomalies/learning/resume", map[string]string{"reason": "checked"}), 200, "")
+	if v := b.Do("ana", "GET", "/v1/anomalies", nil); v.Body["incident"].(map[string]any)["open"] == true {
+		t.Fatalf("replica b still sees the incident: %s", v.Raw)
+	}
+}
+
+// The profile is learned from what all replicas counted, and a deviation is
+// judged against it whichever replica sees it.
+func TestAnomalyProfileIsLearnedFromEveryReplica(t *testing.T) {
+	mem := store.NewMemory()
+	a := NewHarness(mem, start)
+	b := NewHarness(mem, a.Now())
+	ctx := context.Background()
+	da := a.Server.detector(ctx, "workshop", "production")
+	db := b.Server.detector(ctx, "workshop", "production")
+	// Seventy ordinary minutes (the rule needs sixty): 50 units on a and
+	// 50 on b every minute.
+	for i := 0; i < 70; i++ {
+		now := a.Now().Add(time.Duration(i) * time.Minute)
+		da.Observe(now, anomaly.Identity, "sava", "cost", 50)
+		db.Observe(now, anomaly.Identity, "sava", "cost", 50)
+	}
+	// A spike seen only by b: 1,500 in one minute, fifteen times the usual
+	// hundred. Neither replica's own share (50) would explain the baseline.
+	now := a.Now().Add(70 * time.Minute)
+	var got []anomaly.Finding
+	for i := 0; i < 10; i++ {
+		got = append(got, db.Observe(now.Add(time.Duration(i)*time.Second), anomaly.Identity, "sava", "cost", 150)...)
+	}
+	if len(got) != 1 || got[0].Rule != "cost-unusual" || got[0].Baseline < 95 || got[0].Baseline > 105 {
+		t.Fatalf("findings: %+v", got)
+	}
+	// Replica a sees the same profile; the spike's window is not learned
+	// (it is marked, and learning stopped with the incident).
+	da.Observe(now.Add(time.Minute), anomaly.Identity, "sava", "cost", 100)
+	f := da.Observe(now.Add(2*time.Minute), anomaly.Identity, "sava", "cost", 1500)
+	if len(f) != 1 || f[0].Baseline > 105 {
+		t.Fatalf("the spike was learned as normal on the other replica: %+v", f)
 	}
 }

@@ -407,10 +407,11 @@ KMS support.
 3. **Landlock network rules exist from ABI 4 and apply per port.**
    `LANDLOCK_ABI_NET` in [`plan.rs`](../agent/crates/stit-sandbox/src/plan.rs).
    On an older kernel a profile that requires them does not start.
-4. **Anomaly profiles, findings and learning state are in the memory of a
-   single replica.** The comment on `detectors` in
-   [`internal/control/anomalies.go`](../internal/control/anomalies.go).
-   Restrictions and rules are in the database.
+4. **Anomaly counts are kept per minute for about two hours.** A minute
+   that no replica learned within that time is lost to the profile
+   ([`internal/control/anomalyshared.go`](../internal/control/anomalyshared.go)).
+   The list of latest findings in `GET /v1/anomalies` is per replica; the
+   audit trail has all of them.
 5. **The in-memory grant use counter holds for one process.** `MemoryReplay`
    in `internal/grant/grant.go`: correct for one connector; components with
    several instances must share a consistent store. The connector keeps it in

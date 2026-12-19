@@ -263,7 +263,6 @@ account is in [docs/status.md](docs/status.md); the most important:
 
 - no Terraform provider and no Envoy/ext_authz adapter;
 - no independent network layer (eBPF/nftables) repeating critical denies;
-- anomaly profiles live in the memory of one control plane replica (restrictions and rules are in the database);
 - keys are kept in files, not in an HSM/KMS;
 - no OpenTelemetry traces (Prometheus metrics exist);
 - no two-hour or 24-hour soak run (the reference load runs for 60 s).

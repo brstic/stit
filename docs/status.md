@@ -129,7 +129,7 @@ given here.
 | Control API in Go | implemented | [internal/control](../internal/control/server.go) |
 | OpenAPI | implemented | [api/openapi.yaml](../api/openapi.yaml), written from the route table; the code neither generates nor checks it |
 | OIDC via an existing IdP | implemented | [internal/authn](../internal/authn/authn.go) (`go-oidc`, discovery, pinned issuer and audience); `TestOIDCVerification`. Tested only against the lab IdP ([internal/devidp](../internal/devidp/devidp.go)) |
-| Stateless API process | partial | Persistent state is in PostgreSQL. Anomaly profiles, the cache of compiled policies and the wake-up of long polls live in the memory of a single replica ([internal/control/anomalies.go](../internal/control/anomalies.go), `hub` in `server.go`) |
+| Stateless API process | partial | Persistent state is in PostgreSQL. Anomaly counts, profiles and learning state are shared through the database (`TestAnomalyCountsAreSharedBetweenReplicas`). The cache of compiled policies, the list of latest anomaly findings and the wake-up of long polls live in the memory of one replica (`hub` in `server.go`) |
 | Local OPA with signed bundles | partial | Signed bundles and local evaluation exist. OPA is not used; the engine is [internal/decision](../internal/decision/engine.go). See [ADR 0001](adr/0001-native-decision-engine.md) |
 | SPIFFE/SPIRE or an organisation CA | partial | Organisation CA and SPIFFE URI SAN ([internal/identity](../internal/identity/)); `TestMutualTLS`. SPIRE is mentioned only in a comment |
 | PostgreSQL for configuration | implemented | [internal/store/postgres.go](../internal/store/postgres.go); `TestRowLevelSecurity`, `TestAppendOnly` |

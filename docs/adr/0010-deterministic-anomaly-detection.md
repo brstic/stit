@@ -64,11 +64,12 @@ refused while an incident is open.
   administrative API and deny events from instances. The default rules for
   unusual cost and unusual object counts have no source of observations in the
   tree.
-- Profiles, findings, the incident state and pending proposals are in the
-  memory of one control-plane replica. They are lost on restart, and replicas
-  do not share them; a proposal can be confirmed only on the replica that
-  holds it. Restrictions and active rules are in the database and reach other
-  replicas within two seconds.
+- Counts (one ledger bucket per series and minute, kept about two hours),
+  profiles, the incident state, pending proposals, active rules and
+  restrictions are in the database. Replicas count into the same buckets and
+  the first one to see a closed minute learns it, so an attempt spread over
+  replicas is judged as one. Only the list of latest findings is per replica.
+  Rules confirmed on one replica reach the others within five seconds.
 - Restrictions are stored per organisation, not per environment.
 
 Tests: `TestAbsoluteThresholdRestrictsOneIdentityForAWhile`,
