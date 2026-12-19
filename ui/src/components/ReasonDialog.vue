@@ -22,7 +22,7 @@ const props = withDefaults(
     incidents?: Incident[]
     incident?: string
   }>(),
-  { reasonLabel: 'Razlog', minLength: 1 },
+  { reasonLabel: 'Reason', minLength: 1 },
 )
 const emit = defineEmits<{ close: []; submit: [payload: { reason: string; incident: string }] }>()
 
@@ -54,20 +54,20 @@ function submit() {
         <label class="field">
           <span class="label">{{ reasonLabel }}</span>
           <textarea v-model="reason" class="textarea" rows="3" required :placeholder="placeholder" autofocus />
-          <span v-if="minLength > 1" class="hint">Najmanje {{ minLength }} znakova. Razlog ostaje u revizionom tragu.</span>
-          <span v-else class="hint">Razlog ostaje u revizionom tragu.</span>
+          <span v-if="minLength > 1" class="hint">At least {{ minLength }} characters. The reason stays in the audit trail.</span>
+          <span v-else class="hint">The reason stays in the audit trail.</span>
         </label>
         <label v-if="incidents" class="field">
-          <span class="label">Incident <span class="optional">(opciono)</span></span>
+          <span class="label">Incident <span class="optional">(optional)</span></span>
           <select v-model="incident" class="select">
-            <option value="">Bez incidenta</option>
+            <option value="">No incident</option>
             <option v-for="i in incidents" :key="i.id" :value="i.id">{{ i.title }}</option>
           </select>
         </label>
         <ErrorNote :error="error ?? null" />
       </div>
       <footer class="dialog-foot">
-        <button type="button" class="btn" @click="emit('close')">Odustani</button>
+        <button type="button" class="btn" @click="emit('close')">Cancel</button>
         <button type="submit" class="btn" :class="danger ? 'btn-danger' : 'btn-primary'" :disabled="!valid || busy">
           <span v-if="busy" class="spinner" />{{ confirmLabel }}
         </button>

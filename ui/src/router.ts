@@ -10,36 +10,36 @@ declare module 'vue-router' {
 }
 
 const routes: RouteRecordRaw[] = [
-  { path: '/prijava', component: () => import('@/views/SignInView.vue'), meta: { auth: false, title: 'Prijava' } },
-  { path: '/prijava/povratak', component: () => import('@/views/SignInCallbackView.vue'), meta: { auth: false, title: 'Prijava' } },
+  { path: '/sign-in', component: () => import('@/views/SignInView.vue'), meta: { auth: false, title: 'Sign in' } },
+  { path: '/sign-in/callback', component: () => import('@/views/SignInCallbackView.vue'), meta: { auth: false, title: 'Sign in' } },
   {
     path: '/',
     component: () => import('@/components/AppShell.vue'),
     children: [
-      { path: '', component: () => import('@/views/HomeView.vue'), meta: { title: 'Početna' } },
-      { path: 'kompromitacija/:service?', component: () => import('@/views/ExposureView.vue'), meta: { title: 'Pregled kompromitacije' } },
-      { path: 'servisi', component: () => import('@/views/ServicesView.vue'), meta: { title: 'Servisi' } },
-      { path: 'politike', component: () => import('@/views/PoliciesView.vue'), meta: { title: 'Politike i objave' } },
-      { path: 'politike/nova', component: () => import('@/views/PolicyNewView.vue'), meta: { title: 'Nova revizija' } },
-      { path: 'politike/:number(\\d+)', component: () => import('@/views/PolicyDetailView.vue'), meta: { title: 'Revizija politike' } },
-      { path: 'objave/:id', component: () => import('@/views/ReleaseView.vue'), meta: { title: 'Objava' } },
+      { path: '', component: () => import('@/views/HomeView.vue'), meta: { title: 'Home' } },
+      { path: 'exposure/:service?', component: () => import('@/views/ExposureView.vue'), meta: { title: 'Compromise exposure' } },
+      { path: 'services', component: () => import('@/views/ServicesView.vue'), meta: { title: 'Services' } },
+      { path: 'policies', component: () => import('@/views/PoliciesView.vue'), meta: { title: 'Policies and releases' } },
+      { path: 'policies/new', component: () => import('@/views/PolicyNewView.vue'), meta: { title: 'New revision' } },
+      { path: 'policies/:number(\\d+)', component: () => import('@/views/PolicyDetailView.vue'), meta: { title: 'Policy revision' } },
+      { path: 'releases/:id', component: () => import('@/views/ReleaseView.vue'), meta: { title: 'Release' } },
       {
-        path: 'pristup',
+        path: 'access',
         component: () => import('@/views/AccessView.vue'),
-        redirect: '/pristup/sesije',
+        redirect: '/access/sessions',
         children: [
-          { path: 'sesije', component: () => import('@/views/access/SessionsTab.vue'), meta: { title: 'Sesije' } },
-          { path: 'hitni', component: () => import('@/views/access/BreakGlassTab.vue'), meta: { title: 'Hitni pristup' } },
-          { path: 'zadaci', component: () => import('@/views/access/DelegationsTab.vue'), meta: { title: 'AI zadaci' } },
-          { path: 'odobrenja', component: () => import('@/views/access/ApprovalsTab.vue'), meta: { title: 'Odobrenja operacija' } },
+          { path: 'sessions', component: () => import('@/views/access/SessionsTab.vue'), meta: { title: 'Sessions' } },
+          { path: 'break-glass', component: () => import('@/views/access/BreakGlassTab.vue'), meta: { title: 'Break-glass access' } },
+          { path: 'tasks', component: () => import('@/views/access/DelegationsTab.vue'), meta: { title: 'AI tasks' } },
+          { path: 'approvals', component: () => import('@/views/access/ApprovalsTab.vue'), meta: { title: 'Operation approvals' } },
         ],
       },
-      { path: 'incidenti', component: () => import('@/views/IncidentsView.vue'), meta: { title: 'Centar za incidente' } },
-      { path: 'incidenti/:id', component: () => import('@/views/IncidentDetailView.vue'), meta: { title: 'Incident' } },
-      { path: 'revizija', component: () => import('@/views/AuditView.vue'), meta: { title: 'Revizioni trag' } },
-      { path: 'instance', component: () => import('@/views/InstancesView.vue'), meta: { title: 'Instance' } },
-      { path: 'uvodjenje', component: () => import('@/views/OnboardingView.vue'), meta: { title: 'Čarobnjak za uvođenje' } },
-      { path: ':rest(.*)*', component: () => import('@/views/NotFoundView.vue'), meta: { title: 'Stranica ne postoji' } },
+      { path: 'incidents', component: () => import('@/views/IncidentsView.vue'), meta: { title: 'Incident center' } },
+      { path: 'incidents/:id', component: () => import('@/views/IncidentDetailView.vue'), meta: { title: 'Incident' } },
+      { path: 'audit', component: () => import('@/views/AuditView.vue'), meta: { title: 'Audit trail' } },
+      { path: 'instances', component: () => import('@/views/InstancesView.vue'), meta: { title: 'Instances' } },
+      { path: 'onboarding', component: () => import('@/views/OnboardingView.vue'), meta: { title: 'Onboarding wizard' } },
+      { path: ':rest(.*)*', component: () => import('@/views/NotFoundView.vue'), meta: { title: 'Page not found' } },
     ],
   },
 ]
@@ -57,13 +57,13 @@ router.beforeEach(async (to) => {
   await ready
   if (to.meta.auth === false) return true
   if (!session.isSignedIn.value) {
-    return { path: '/prijava', query: to.fullPath !== '/' ? { nazad: to.fullPath } : {} }
+    return { path: '/sign-in', query: to.fullPath !== '/' ? { back: to.fullPath } : {} }
   }
   // An account with no administrative role has one place to be.
-  if (to.path === '/' && !session.hasRole(...ADMIN_ROLES)) return '/pristup/hitni'
+  if (to.path === '/' && !session.hasRole(...ADMIN_ROLES)) return '/access/break-glass'
   return true
 })
 
 router.afterEach((to) => {
-  document.title = to.meta.title ? `${to.meta.title} · STIT` : 'STIT konzola'
+  document.title = to.meta.title ? `${to.meta.title} · STIT` : 'STIT console'
 })

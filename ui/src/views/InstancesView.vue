@@ -48,19 +48,19 @@ async function submitEvidence() {
   const r = await submitting.run(() => api.submitEvidence({ ...form, reference: form.reference.trim(), detail: form.detail.trim() }))
   if (r) {
     evidenceOpen.value = false
-    toast.ok('Dokaz je zabeležen', `${claimLabel(r.claim)} za ${r.subject}.`)
+    toast.ok('Evidence recorded', `${claimLabel(r.claim)} for ${r.subject}.`)
     await Promise.all([evidence.reload(), services.reload()])
   }
 }
-const sourceText = (s: string) => (s.startsWith('submitted:') ? `podneo ${s.slice(10)}` : s.startsWith('inventory:') ? `inventar ${s.slice(10)}` : s.startsWith('probe:') ? `proba ${s.slice(6)}` : s)
+const sourceText = (s: string) => (s.startsWith('submitted:') ? `submitted by ${s.slice(10)}` : s.startsWith('inventory:') ? `inventory ${s.slice(10)}` : s.startsWith('probe:') ? `probe ${s.slice(6)}` : s)
 </script>
 
 <template>
   <div class="page">
     <header class="page-head">
       <div>
-        <h1>Instance</h1>
-        <p class="lead">Konektori, agenti, gateway-i i posrednici koji sprovode politiku: da li se javljaju, šta primenjuju i šta su našli na svojim hostovima.</p>
+        <h1>Instances</h1>
+        <p class="lead">Connectors, agents, gateways and brokers that enforce the policy: whether they report in, what they apply and what they have found on their hosts.</p>
       </div>
       <div class="row row-tight">
         <StatusBadge v-for="[h, n] in byHealth" :key="h" :tone="healthTone(h)" :icon="h === 'healthy' ? 'check' : undefined">{{ n }} · {{ healthLabel(h).toLowerCase() }}</StatusBadge>
@@ -70,26 +70,26 @@ const sourceText = (s: string) => (s.startsWith('submitted:') ? `podneo ${s.slic
     <section class="card">
       <header class="card-head">
         <div>
-          <h2>Instance</h2>
-          <div class="sub">Tekuća epoha opoziva: {{ epoch }}</div>
+          <h2>Instances</h2>
+          <div class="sub">Current revocation epoch: {{ epoch }}</div>
         </div>
-        <div v-if="kinds.length > 1" class="seg" role="group" aria-label="Vrsta instance">
-          <button type="button" :aria-pressed="kind === ''" @click="kind = ''">Sve</button>
+        <div v-if="kinds.length > 1" class="seg" role="group" aria-label="Instance kind">
+          <button type="button" :aria-pressed="kind === ''" @click="kind = ''">All</button>
           <button v-for="k in kinds" :key="k" type="button" :aria-pressed="kind === k" @click="kind = k">{{ instanceKindLabel(k) }}</button>
         </div>
       </header>
-      <DataState :loading="instances.loading.value" :error="instances.error.value" :empty="shown.length === 0" icon="server" empty-title="Nijedna instanca se nije javila" empty-text="Instanca se pojavljuje ovde kada se prvi put sinhronizuje sa kontrolnom ravni." @retry="instances.reload()">
+      <DataState :loading="instances.loading.value" :error="instances.error.value" :empty="shown.length === 0" icon="server" empty-title="No instance has reported in" empty-text="An instance appears here when it first syncs with the control plane." @retry="instances.reload()">
         <div class="table-wrap">
           <table class="table">
             <thead>
               <tr>
-                <th>Instanca</th>
-                <th>Zdravlje</th>
-                <th>Primenjuje</th>
-                <th>Opozivi</th>
-                <th>Poslednje javljanje</th>
-                <th>Inventar</th>
-                <th><span class="sr-only">Detalji</span></th>
+                <th>Instance</th>
+                <th>Health</th>
+                <th>Applies</th>
+                <th>Revocations</th>
+                <th>Last seen</th>
+                <th>Inventory</th>
+                <th><span class="sr-only">Details</span></th>
               </tr>
             </thead>
             <tbody>
@@ -101,21 +101,21 @@ const sourceText = (s: string) => (s.startsWith('submitted:') ? `podneo ${s.slic
                   </td>
                   <td><StatusBadge :tone="healthTone(i.health)" :icon="i.health === 'healthy' ? 'check' : undefined">{{ healthLabel(i.health) }}</StatusBadge></td>
                   <td>
-                    <template v-if="i.active">revizija #{{ i.active.number }}</template>
-                    <span v-else class="muted">nije potvrdila paket</span>
-                    <div class="cell-sub">paket {{ i.revision }}</div>
+                    <template v-if="i.active">revision #{{ i.active.number }}</template>
+                    <span v-else class="muted">has not confirmed a bundle</span>
+                    <div class="cell-sub">bundle {{ i.revision }}</div>
                   </td>
                   <td>
-                    <span :class="{ behind: i.revocationEpoch < epoch }">epoha {{ i.revocationEpoch }}</span>
-                    <div v-if="i.revocationEpoch < epoch" class="cell-sub behind">kasni {{ epoch - i.revocationEpoch }}</div>
+                    <span :class="{ behind: i.revocationEpoch < epoch }">epoch {{ i.revocationEpoch }}</span>
+                    <div v-if="i.revocationEpoch < epoch" class="cell-sub behind">{{ epoch - i.revocationEpoch }} behind</div>
                   </td>
                   <td class="nowrap"><TimeText :at="i.lastSeen" /></td>
                   <td>
-                    <span v-if="i.hasInventory">Prijavljen</span>
-                    <span v-else class="muted">Nema</span>
+                    <span v-if="i.hasInventory">Reported</span>
+                    <span v-else class="muted">None</span>
                   </td>
                   <td class="actions">
-                    <button type="button" class="btn btn-ghost btn-icon btn-sm" :aria-expanded="open === i.name" :aria-label="`Detalji instance ${i.name}`" @click.stop="open = open === i.name ? null : i.name">
+                    <button type="button" class="btn btn-ghost btn-icon btn-sm" :aria-expanded="open === i.name" :aria-label="`Details of instance ${i.name}`" @click.stop="open = open === i.name ? null : i.name">
                       <Icon :name="open === i.name ? 'chevron-down' : 'chevron-right'" />
                     </button>
                   </td>
@@ -123,24 +123,24 @@ const sourceText = (s: string) => (s.startsWith('submitted:') ? `podneo ${s.slic
                 <tr v-if="open === i.name" class="expand">
                   <td colspan="7">
                     <dl class="kv">
-                      <dt>Identitet</dt>
+                      <dt>Identity</dt>
                       <dd class="mono">{{ i.identity }}</dd>
-                      <dt>Prvo javljanje</dt>
+                      <dt>First seen</dt>
                       <dd><TimeText :at="i.firstSeen" mode="datetime" /></dd>
                       <template v-if="i.issued">
-                        <dt>Izdat paket</dt>
+                        <dt>Issued bundle</dt>
                         <dd>
-                          {{ i.issued.revision }} · revizija politike #{{ i.issued.policy.number }} · obuhvat <code class="mono">{{ i.issued.target }}</code> · <HashText :value="i.issued.hash" />
+                          {{ i.issued.revision }} · policy revision #{{ i.issued.policy.number }} · target <code class="mono">{{ i.issued.target }}</code> · <HashText :value="i.issued.hash" />
                         </dd>
-                        <dt>Paket važi do</dt>
-                        <dd><TimeText :at="i.issued.notAfter" mode="datetime" /> <span class="muted">(izdat <TimeText :at="i.issued.at" />)</span></dd>
+                        <dt>Bundle valid until</dt>
+                        <dd><TimeText :at="i.issued.notAfter" mode="datetime" /> <span class="muted">(issued <TimeText :at="i.issued.at" />)</span></dd>
                       </template>
                       <template v-if="i.ack">
-                        <dt>Potvrda paketa</dt>
+                        <dt>Bundle acknowledgement</dt>
                         <dd>{{ ackLabel(i.ack.status) }}<template v-if="i.ack.reason"> — {{ i.ack.reason }}</template> · <TimeText :at="i.ack.at * 1000" /></dd>
                       </template>
-                      <dt>Događaji</dt>
-                      <dd>potvrđeno do rednog broja {{ i.eventsAcked }}<template v-if="i.eventGaps"> · <strong class="behind">{{ i.eventGaps }} prekida u nizu</strong></template></dd>
+                      <dt>Events</dt>
+                      <dd>acknowledged up to sequence number {{ i.eventsAcked }}<template v-if="i.eventGaps"> · <strong class="behind">{{ i.eventGaps }} gaps in the sequence</strong></template></dd>
                     </dl>
                   </td>
                 </tr>
@@ -155,11 +155,11 @@ const sourceText = (s: string) => (s.startsWith('submitted:') ? `podneo ${s.slic
       <section class="card">
         <header class="card-head">
           <div>
-            <h2>Nalazi</h2>
-            <div class="sub">Putevi mimo zaštite koje su instance našle u inventaru.</div>
+            <h2>Findings</h2>
+            <div class="sub">Paths around the protection that instances found in their inventory.</div>
           </div>
         </header>
-        <DataState :loading="findings.loading.value" :error="findings.error.value" :empty="!findings.data.value?.findings.length" compact empty-title="Nema otvorenih nalaza" empty-text="Prijavljeni inventari ne pokazuju put mimo zaštite." @retry="findings.reload()">
+        <DataState :loading="findings.loading.value" :error="findings.error.value" :empty="!findings.data.value?.findings.length" compact empty-title="No open findings" empty-text="The reported inventories show no path around the protection." @retry="findings.reload()">
           <ul class="findings">
             <li v-for="f in findings.data.value?.findings" :key="f.id">
               <div class="spread">
@@ -167,7 +167,7 @@ const sourceText = (s: string) => (s.startsWith('submitted:') ? `podneo ${s.slic
                 <StatusBadge :tone="severityTone(f.severity)">{{ severityLabel(f.severity) }}</StatusBadge>
               </div>
               <div class="small">{{ findingKindLabel(f.kind) }} — {{ f.detail }}</div>
-              <div class="muted small">viđeno <TimeText :at="f.seenAt" /></div>
+              <div class="muted small">seen <TimeText :at="f.seenAt" /></div>
             </li>
           </ul>
         </DataState>
@@ -176,23 +176,23 @@ const sourceText = (s: string) => (s.startsWith('submitted:') ? `podneo ${s.slic
       <section class="card">
         <header class="card-head">
           <div>
-            <h2>Dokazi</h2>
-            <div class="sub">Na čemu počivaju nivoi pokrivenosti.</div>
+            <h2>Evidence</h2>
+            <div class="sub">What the coverage levels rest on.</div>
           </div>
-          <button v-if="claims.length" type="button" class="btn btn-sm" @click="openEvidence"><Icon name="plus" />Podnesi dokaz</button>
+          <button v-if="claims.length" type="button" class="btn btn-sm" @click="openEvidence"><Icon name="plus" />Submit evidence</button>
         </header>
-        <DataState :loading="evidence.loading.value" :error="evidence.error.value" :empty="!evidence.data.value?.evidence.length" compact icon="doc" empty-title="Nema dokaza" empty-text="Dokaze prijavljuju agenti iz inventara i proba, a operater i revizor ih podnose ručno." @retry="evidence.reload()">
+        <DataState :loading="evidence.loading.value" :error="evidence.error.value" :empty="!evidence.data.value?.evidence.length" compact icon="doc" empty-title="No evidence" empty-text="Agents report evidence from inventories and probes; the operator and auditor submit it manually." @retry="evidence.reload()">
           <ul class="findings">
             <li v-for="e in evidence.data.value?.evidence" :key="e.id ?? e.subject + e.claim + e.source">
               <div class="spread">
                 <span><span class="cell-main">{{ e.subject }}</span> <span class="muted">· {{ claimLabel(e.claim) }}</span></span>
-                <StatusBadge v-if="e.passed && e.active" tone="ok" icon="check">Važi</StatusBadge>
-                <StatusBadge v-else-if="e.passed" tone="warn">Prošao, nije aktivan</StatusBadge>
-                <StatusBadge v-else tone="danger">Nije prošao</StatusBadge>
+                <StatusBadge v-if="e.passed && e.active" tone="ok" icon="check">Valid</StatusBadge>
+                <StatusBadge v-else-if="e.passed" tone="warn">Passed, not active</StatusBadge>
+                <StatusBadge v-else tone="danger">Failed</StatusBadge>
               </div>
               <div v-if="e.detail" class="small">{{ e.detail }}</div>
               <div class="muted small">
-                {{ sourceText(e.source) }} · <TimeText :at="e.collectedAt" /> · važi do <TimeText :at="e.expiresAt" mode="datetime" /> · politika <HashText :value="e.policyHash" :length="8" />
+                {{ sourceText(e.source) }} · <TimeText :at="e.collectedAt" /> · valid until <TimeText :at="e.expiresAt" mode="datetime" /> · policy <HashText :value="e.policyHash" :length="8" />
               </div>
             </li>
           </ul>
@@ -200,48 +200,48 @@ const sourceText = (s: string) => (s.startsWith('submitted:') ? `podneo ${s.slic
       </section>
     </div>
 
-    <AppDialog :open="evidenceOpen" title="Podnesi dokaz" @close="evidenceOpen = false">
+    <AppDialog :open="evidenceOpen" title="Submit evidence" @close="evidenceOpen = false">
       <form @submit.prevent="submitEvidence">
         <div class="dialog-body">
-          <p class="small">Dokaz se vezuje za aktivnu politiku i prestaje da važi kada se ona promeni ili kada istekne.</p>
+          <p class="small">Evidence is bound to the active policy and stops being valid when the policy changes or when the evidence expires.</p>
           <div class="form-grid">
             <label class="field">
-              <span class="label">Servis</span>
+              <span class="label">Service</span>
               <select v-model="form.subject" class="select" required>
                 <option v-for="s in services.data.value?.services" :key="s.name" :value="s.name">{{ s.name }}</option>
               </select>
             </label>
             <label class="field">
-              <span class="label">Šta dokazuje</span>
+              <span class="label">What it proves</span>
               <select v-model="form.claim" class="select" required>
                 <option v-for="c in claims" :key="c" :value="c">{{ claimLabel(c) }}</option>
               </select>
             </label>
             <div class="field full">
-              <span id="ev-result" class="label">Rezultat provere</span>
+              <span id="ev-result" class="label">Check result</span>
               <div class="seg" role="group" aria-labelledby="ev-result">
-                <button type="button" :aria-pressed="form.passed" @click="form.passed = true">Prošla</button>
-                <button type="button" :aria-pressed="!form.passed" @click="form.passed = false">Nije prošla</button>
+                <button type="button" :aria-pressed="form.passed" @click="form.passed = true">Passed</button>
+                <button type="button" :aria-pressed="!form.passed" @click="form.passed = false">Failed</button>
               </div>
             </div>
             <label class="field full">
-              <span class="label">Šta je provereno</span>
+              <span class="label">What was checked</span>
               <textarea v-model="form.detail" class="textarea" rows="2" required />
             </label>
             <label class="field">
-              <span class="label">Referenca <span class="optional">(opciono)</span></span>
-              <input v-model="form.reference" class="input" placeholder="broj zapisnika, tiket" />
+              <span class="label">Reference <span class="optional">(optional)</span></span>
+              <input v-model="form.reference" class="input" placeholder="report number, ticket" />
             </label>
             <label class="field">
-              <span class="label">Važi dana</span>
+              <span class="label">Valid for days</span>
               <input v-model.number="form.validDays" class="input" type="number" min="1" max="90" required />
             </label>
           </div>
           <ErrorNote :error="submitting.error.value" />
         </div>
         <footer class="dialog-foot">
-          <button type="button" class="btn" @click="evidenceOpen = false">Odustani</button>
-          <button type="submit" class="btn btn-primary" :disabled="submitting.busy.value"><span v-if="submitting.busy.value" class="spinner" />Podnesi dokaz</button>
+          <button type="button" class="btn" @click="evidenceOpen = false">Cancel</button>
+          <button type="submit" class="btn btn-primary" :disabled="submitting.busy.value"><span v-if="submitting.busy.value" class="spinner" />Submit evidence</button>
         </footer>
       </form>
     </AppDialog>

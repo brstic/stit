@@ -161,7 +161,7 @@ func (b *Business) seed() error {
 		for _, o := range []broker.Order{
 			{OrderID: "o-1001", Owner: "c-77", Status: "paid", Total: 1200000, Currency: "RSD", Day: "2026-12-15", Paid: true, RecipientConfirmed: true, Email: "c77@example.test", Address: "Bulevar 1, Beograd", CardLast4: "4242", InternalNote: "VIP, do not upsell", Margin: 310000},
 			{OrderID: "o-1002", Owner: "c-77", Status: "shipped", Total: 450000, Currency: "RSD", Day: "2026-12-16", Paid: true, RecipientConfirmed: true, Email: "c77@example.test", Address: "Bulevar 1, Beograd", CardLast4: "4242", InternalNote: "", Margin: 90000},
-			{OrderID: "o-1003", Owner: "c-77", Status: "paid", Total: 90000, Currency: "RSD", Day: "2026-12-16", Paid: true, RecipientConfirmed: false, Email: "c77@example.test", Address: "nepotvrđena", CardLast4: "4242", Margin: 20000},
+			{OrderID: "o-1003", Owner: "c-77", Status: "paid", Total: 90000, Currency: "RSD", Day: "2026-12-16", Paid: true, RecipientConfirmed: false, Email: "c77@example.test", Address: "unconfirmed", CardLast4: "4242", Margin: 20000},
 			{OrderID: "o-2001", Owner: "c-88", Status: "paid", Total: 990000, Currency: "RSD", Day: "2026-12-16", Paid: true, RecipientConfirmed: true, Email: "c88@example.test", Address: "Kej 8, Novi Sad", CardLast4: "1881", InternalNote: "chargeback history", Margin: 250000},
 			{OrderID: "o-2002", Owner: "c-88", Status: "new", Total: 150000, Currency: "RSD", Day: "2026-12-17", Paid: false, Email: "c88@example.test", Address: "Kej 8, Novi Sad", CardLast4: "1881", Margin: 30000},
 		} {

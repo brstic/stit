@@ -23,7 +23,7 @@ const service = computed(() => (typeof route.params.service === 'string' ? route
 const scenario = computed(() => (route.query.scenario === 'stolen-account' ? 'stolen-account' : 'process-takeover'))
 const principal = computed(() => (typeof route.query.principal === 'string' ? route.query.principal : ''))
 const revision = computed(() => {
-  const n = Number(route.query.revizija)
+  const n = Number(route.query.revision)
   return Number.isInteger(n) && n > 0 ? n : undefined
 })
 
@@ -34,7 +34,7 @@ watch(
   ([current, list]) => {
     if (current || !list?.services.length) return
     const first = list.services.find((s) => s.workload) ?? list.services[0]!
-    void router.replace({ path: `/kompromitacija/${encodeURIComponent(first.name)}`, query: route.query })
+    void router.replace({ path: `/exposure/${encodeURIComponent(first.name)}`, query: route.query })
   },
   { immediate: true },
 )
@@ -57,7 +57,7 @@ function setQuery(patch: Record<string, string | undefined>) {
   void router.replace({ path: route.path, query: q })
 }
 function setService(name: string) {
-  void router.replace({ path: `/kompromitacija/${encodeURIComponent(name)}`, query: route.query })
+  void router.replace({ path: `/exposure/${encodeURIComponent(name)}`, query: route.query })
 }
 const principalDraft = ref(principal.value)
 watch(principal, (p) => (principalDraft.value = p))
@@ -65,8 +65,8 @@ watch(principal, (p) => (principalDraft.value = p))
 const startLabel = computed(() => {
   const r = report.data.value
   if (!r) return ''
-  if (r.scenario === 'stolen-account') return r.principal || 'nalog nije izabran'
-  return r.workload || 'servis ne imenuje proces'
+  if (r.scenario === 'stolen-account') return r.principal || 'no account selected'
+  return r.workload || 'the service names no workload'
 })
 </script>
 
@@ -74,61 +74,61 @@ const startLabel = computed(() => {
   <div class="page">
     <header class="page-head">
       <div>
-        <h1>Pregled kompromitacije</h1>
-        <p class="lead">Šta napadač može da dosegne ako preuzme proces iza servisa ili ukrade nalog — prema politici i dokazima koje kontrolna ravan ima.</p>
+        <h1>Compromise exposure</h1>
+        <p class="lead">What an attacker can reach after taking over the workload behind a service or stealing an account — according to the policy and the evidence the control plane holds.</p>
       </div>
     </header>
 
     <section class="card controls">
       <label class="field">
-        <span class="label">Servis</span>
+        <span class="label">Service</span>
         <select class="select" :value="service" :disabled="!services.data.value" @change="setService(($event.target as HTMLSelectElement).value)">
-          <option v-if="!service" value="" disabled>Izaberite servis</option>
-          <option v-for="s in services.data.value?.services" :key="s.name" :value="s.name">{{ s.name }}{{ s.workload ? ` — proces ${s.workload}` : '' }}</option>
+          <option v-if="!service" value="" disabled>Select a service</option>
+          <option v-for="s in services.data.value?.services" :key="s.name" :value="s.name">{{ s.name }}{{ s.workload ? ` — workload ${s.workload}` : '' }}</option>
         </select>
       </label>
       <div class="field">
-        <span id="scenario-label" class="label">Pretpostavka</span>
+        <span id="scenario-label" class="label">Assumption</span>
         <div class="seg" role="group" aria-labelledby="scenario-label">
           <button type="button" :aria-pressed="scenario === 'process-takeover'" @click="setQuery({ scenario: undefined, principal: undefined })">{{ scenarioLabel('process-takeover') }}</button>
           <button type="button" :aria-pressed="scenario === 'stolen-account'" @click="setQuery({ scenario: 'stolen-account' })">{{ scenarioLabel('stolen-account') }}</button>
         </div>
       </div>
       <form v-if="scenario === 'stolen-account'" class="field principal" @submit.prevent="setQuery({ principal: principalDraft.trim() || undefined })">
-        <label class="label" for="principal">Nalog ili grupa</label>
+        <label class="label" for="principal">Account or group</label>
         <div class="row row-tight nowrap-row">
-          <input id="principal" v-model="principalDraft" class="input" placeholder="npr. group:dba" autocomplete="off" spellcheck="false" />
-          <button type="submit" class="btn">Prikaži</button>
+          <input id="principal" v-model="principalDraft" class="input" placeholder="e.g. group:dba" autocomplete="off" spellcheck="false" />
+          <button type="submit" class="btn">Show</button>
         </div>
       </form>
       <label class="field">
-        <span class="label">Politika</span>
-        <select class="select" :value="revision ?? ''" @change="setQuery({ revizija: ($event.target as HTMLSelectElement).value || undefined })">
-          <option value="">Aktivna revizija</option>
+        <span class="label">Policy</span>
+        <select class="select" :value="revision ?? ''" @change="setQuery({ revision: ($event.target as HTMLSelectElement).value || undefined })">
+          <option value="">Active revision</option>
           <option v-for="r in revisions.data.value?.revisions" :key="r.number" :value="r.number">#{{ r.number }} — {{ revisionStateLabel(r.state).toLowerCase() }}</option>
         </select>
       </label>
     </section>
 
-    <DataState :loading="report.loading.value || services.loading.value" :error="report.error.value ?? services.error.value" :empty="!report.data.value" :rows="6" icon="target" empty-title="Izaberite servis" empty-text="Pregled se računa za jedan servis." @retry="report.reload()">
+    <DataState :loading="report.loading.value || services.loading.value" :error="report.error.value ?? services.error.value" :empty="!report.data.value" :rows="6" icon="target" empty-title="Select a service" empty-text="Exposure is computed for one service." @retry="report.reload()">
       <template v-if="report.data.value">
         <section class="summary card">
           <div>
-            <div class="eyebrow">Polazna tačka</div>
+            <div class="eyebrow">Starting point</div>
             <div class="sum-main">{{ startLabel }}</div>
-            <div class="sum-sub">{{ scenarioLabel(report.data.value.scenario) }} · revizija #{{ report.data.value.revision }} <HashText :value="report.data.value.policyHash" :length="8" /></div>
+            <div class="sum-sub">{{ scenarioLabel(report.data.value.scenario) }} · revision #{{ report.data.value.revision }} <HashText :value="report.data.value.policyHash" :length="8" /></div>
           </div>
           <div>
-            <div class="eyebrow">Nivo pokrivenosti</div>
+            <div class="eyebrow">Coverage level</div>
             <div class="sum-main"><LevelBadge :level="report.data.value.coverage.level" :name="report.data.value.coverage.name" /></div>
-            <div class="sum-sub">Preostaje: {{ report.data.value.coverage.residual }}</div>
+            <div class="sum-sub">Residual: {{ report.data.value.coverage.residual }}</div>
           </div>
           <div>
-            <div class="eyebrow">Najgori potvrđen ishod</div>
+            <div class="eyebrow">Worst confirmed outcome</div>
             <div class="sum-text">{{ report.data.value.worst }}</div>
           </div>
           <div>
-            <div class="eyebrow">Prekid pristupa</div>
+            <div class="eyebrow">Access cut-off</div>
             <div class="sum-text">{{ report.data.value.cutOff }}</div>
           </div>
         </section>
@@ -136,10 +136,10 @@ const startLabel = computed(() => {
         <section class="card">
           <header class="card-head">
             <div>
-              <h2>Šta je dosegljivo</h2>
+              <h2>What is reachable</h2>
               <div class="sub">
-                {{ count(paths.length, 'put', 'puta', 'puteva') }}<template v-if="unconfirmed"> · {{ unconfirmed }} bez važećeg dokaza</template>
-                <template v-if="unknown.length"> · {{ count(unknown.length, 'nepoznata stavka', 'nepoznate stavke', 'nepoznatih stavki') }}</template>
+                {{ count(paths.length, 'path', 'paths') }}<template v-if="unconfirmed"> · {{ unconfirmed }} without valid evidence</template>
+                <template v-if="unknown.length"> · {{ count(unknown.length, 'unknown item', 'unknown items') }}</template>
               </div>
             </div>
           </header>
@@ -148,9 +148,9 @@ const startLabel = computed(() => {
           </div>
           <div v-else class="state compact">
             <span class="state-icon"><Icon name="target" /></span>
-            <h3>Nijedan put nije opisan</h3>
+            <h3>No path described</h3>
             <p>{{ report.data.value.worst }}</p>
-            <p v-if="unknown.length" class="state-meta">To nije potvrda da puta nema: pogledajte šta je ostalo nepoznato.</p>
+            <p v-if="unknown.length" class="state-meta">This does not confirm that no path exists: see what remains unknown.</p>
           </div>
         </section>
 
@@ -158,11 +158,11 @@ const startLabel = computed(() => {
           <section class="card">
             <header class="card-head">
               <div>
-                <h2>Putevi i granice</h2>
-                <div class="sub">Koliko daleko svaki put ide i koje ga pravilo otvara.</div>
+                <h2>Paths and bounds</h2>
+                <div class="sub">How far each path reaches and which rule opens it.</div>
               </div>
             </header>
-            <div v-if="!paths.length" class="state compact"><p>Nema puteva za prikaz.</p></div>
+            <div v-if="!paths.length" class="state compact"><p>No paths to show.</p></div>
             <ul v-else class="paths">
               <li v-for="(p, i) in paths" :key="i" :class="{ 'is-selected': selected === i, 'is-unconfirmed': !p.confirmed }">
                 <button type="button" class="path-head" :aria-expanded="selected === i" @click="selected = selected === i ? null : i">
@@ -170,7 +170,7 @@ const startLabel = computed(() => {
                     <span class="path-target">{{ p.target }}</span>
                     <span class="path-sub">{{ resourceKindLabel(p.kind) }} · {{ p.access.map(accessLabel).join(' + ') }} · {{ scopeLabel(p.scope) }}</span>
                   </span>
-                  <StatusBadge v-if="!p.confirmed" tone="unknown">Nepotvrđeno</StatusBadge>
+                  <StatusBadge v-if="!p.confirmed" tone="unknown">Unconfirmed</StatusBadge>
                   <StatusBadge :tone="severityTone(p.severity)">{{ severityLabel(p.severity) }}</StatusBadge>
                   <Icon :name="selected === i ? 'chevron-down' : 'chevron-right'" />
                 </button>
@@ -184,15 +184,15 @@ const startLabel = computed(() => {
                   </ol>
                   <dl class="kv">
                     <template v-if="p.condition">
-                      <dt>Uslov</dt>
+                      <dt>Condition</dt>
                       <dd>{{ p.condition }}</dd>
                     </template>
-                    <dt>Otvara ga</dt>
+                    <dt>Opened by</dt>
                     <dd>
                       <span v-for="g in p.grantedBy" :key="g" class="tag grant">{{ g }}</span>
                     </dd>
-                    <dt>Dokaz</dt>
-                    <dd>{{ p.confirmed ? 'Put je potvrđen politikom i dokazima.' : 'Put zavisi od nečega za šta nema važećeg dokaza.' }}</dd>
+                    <dt>Evidence</dt>
+                    <dd>{{ p.confirmed ? 'The path is confirmed by policy and evidence.' : 'The path depends on something with no valid evidence.' }}</dd>
                   </dl>
                 </div>
               </li>
@@ -203,8 +203,8 @@ const startLabel = computed(() => {
             <section class="card">
               <header class="card-head">
                 <div>
-                  <h2>Nepoznato</h2>
-                  <div class="sub">Ono što provera nije mogla da utvrdi.</div>
+                  <h2>Unknown</h2>
+                  <div class="sub">What the check could not determine.</div>
                 </div>
                 <StatusBadge v-if="unknown.length" tone="unknown">{{ unknown.length }}</StatusBadge>
               </header>
@@ -214,18 +214,18 @@ const startLabel = computed(() => {
                   <div class="stack stack-sm">
                     <strong>{{ u.what }}</strong>
                     <span>{{ u.why }}</span>
-                    <span class="resolve"><span class="eyebrow">Kako se zatvara</span> {{ u.resolve }}</span>
+                    <span class="resolve"><span class="eyebrow">How to resolve</span> {{ u.resolve }}</span>
                   </div>
                 </div>
               </div>
-              <div v-else class="state compact"><p>Za ovaj servis provera nije ostavila ništa nepoznato.</p></div>
+              <div v-else class="state compact"><p>The check left nothing unknown for this service.</p></div>
             </section>
 
             <section class="card">
               <header class="card-head">
                 <div>
-                  <h2>Provere pokrivenosti</h2>
-                  <div class="sub">Dokazi iza nivoa {{ report.data.value.coverage.level }}.</div>
+                  <h2>Coverage checks</h2>
+                  <div class="sub">Evidence behind level {{ report.data.value.coverage.level }}.</div>
                 </div>
               </header>
               <CoverageChecks :coverage="report.data.value.coverage" />

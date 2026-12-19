@@ -15,15 +15,15 @@ const summary = computed(() => Object.entries(props.result.summary ?? {}).filter
 <template>
   <div class="stack">
     <div class="row">
-      <StatusBadge v-if="result.valid" tone="ok" icon="check">Politika je ispravna</StatusBadge>
-      <StatusBadge v-else tone="danger" icon="alert">Politika ima greške ({{ errors }})</StatusBadge>
-      <StatusBadge v-if="others" tone="warn">{{ others }} upozorenja i napomena</StatusBadge>
+      <StatusBadge v-if="result.valid" tone="ok" icon="check">Policy is valid</StatusBadge>
+      <StatusBadge v-else tone="danger" icon="alert">Policy has errors ({{ errors }})</StatusBadge>
+      <StatusBadge v-if="others" tone="warn">{{ others }} warnings and notes</StatusBadge>
       <span v-if="result.hash" class="muted small">hash <HashText :value="result.hash" /></span>
     </div>
     <div v-if="summary.length" class="row row-tight">
       <span v-for="[k, n] in summary" :key="k" class="chip">{{ summaryKeyLabel(k) }} <strong>{{ n }}</strong></span>
     </div>
     <IssueList v-if="result.issues.length" :issues="result.issues" />
-    <p v-else class="muted small">Provera nije našla nijednu primedbu.</p>
+    <p v-else class="muted small">The check found no issues.</p>
   </div>
 </template>

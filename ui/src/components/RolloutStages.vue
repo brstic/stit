@@ -15,11 +15,11 @@ const stages = computed(() =>
     return { pct, state }
   }),
 )
-const label = (s: string) => (s === 'done' ? 'završena' : s === 'current' ? 'u toku' : s === 'halted' ? 'zaustavljena' : 'čeka')
+const label = (s: string) => (s === 'done' ? 'completed' : s === 'current' ? 'in progress' : s === 'halted' ? 'halted' : 'waiting')
 </script>
 
 <template>
-  <ol class="stages" aria-label="Faze objave">
+  <ol class="stages" aria-label="Release stages">
     <li v-for="(s, i) in stages" :key="i" class="stage" :class="`is-${s.state}`" :aria-current="s.state === 'current' ? 'step' : undefined">
       <span class="stage-bar" />
       <span class="stage-label">{{ s.pct }}% <span class="stage-state">· {{ label(s.state) }}</span></span>

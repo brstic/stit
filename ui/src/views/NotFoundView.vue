@@ -7,9 +7,9 @@ import Icon from '@/components/Icon.vue'
   <div class="page">
     <div class="state">
       <span class="state-icon"><Icon name="search" /></span>
-      <h3>Stranica ne postoji</h3>
-      <p>Adresa ne vodi ni do jednog dela konzole.</p>
-      <RouterLink to="/" class="btn btn-sm">Na početnu</RouterLink>
+      <h3>Page not found</h3>
+      <p>This address does not lead to any part of the console.</p>
+      <RouterLink to="/" class="btn btn-sm">Go to home</RouterLink>
     </div>
   </div>
 </template>

@@ -12,7 +12,7 @@ import { roleDuty, roleLabel } from '@/lib/labels'
 const route = useRoute()
 const router = useRouter()
 const returnTo = computed(() => {
-  const v = route.query.nazad
+  const v = route.query.back
   return typeof v === 'string' && v.startsWith('/') && !v.startsWith('//') ? v : '/'
 })
 
@@ -35,9 +35,9 @@ async function signIn(hint?: string) {
 }
 
 const ended: Record<string, string> = {
-  expired: 'Sesija je istekla. Prijavite se ponovo da nastavite.',
-  revoked: 'Pristup za ovaj nalog je opozvan. Ako je opoziv u međuvremenu povučen, prijavite se ponovo.',
-  rejected: 'Prijava više nije važeća. Prijavite se ponovo.',
+  expired: 'Your session has expired. Sign in again to continue.',
+  revoked: 'Access for this account has been revoked. If the revocation has since been withdrawn, sign in again.',
+  rejected: 'Your sign-in is no longer valid. Sign in again.',
 }
 </script>
 
@@ -46,8 +46,8 @@ const ended: Record<string, string> = {
     <main class="panel">
       <Logo :size="40" wordmark />
       <div class="stack stack-sm">
-        <h1>Prijava u konzolu</h1>
-        <p class="lead">Konzola pokazuje stanje zaštite, a svaku promenu vezuje za osobu, ulogu i uređaj.</p>
+        <h1>Sign in to the console</h1>
+        <p class="lead">The console shows the state of protection and ties every change to a person, a role and a device.</p>
       </div>
 
       <div v-if="session.state.ended" class="callout is-warn" role="status">
@@ -56,22 +56,22 @@ const ended: Record<string, string> = {
       </div>
       <div v-if="failed" class="callout is-danger" role="alert">
         <Icon name="alert" />
-        <div><strong>Provajder identiteta nije dostupan.</strong> Prijava nije započeta; pokušajte ponovo.</div>
+        <div><strong>The identity provider is unavailable.</strong> Sign-in was not started; try again.</div>
       </div>
 
       <div v-if="session.state.configError" class="callout is-danger" role="alert">
         <Icon name="alert" />
-        <div><strong>Konzola nije učitala podešavanja prijave.</strong> Proverite da li je kontrolna ravan dostupna, pa osvežite stranicu.</div>
+        <div><strong>The console could not load the sign-in settings.</strong> Check that the control plane is reachable, then refresh the page.</div>
       </div>
 
       <template v-else-if="demo">
         <div class="stack stack-sm">
-          <div class="eyebrow">Demo okruženje</div>
+          <div class="eyebrow">Demo environment</div>
           <p class="muted small">
-            Izaberite nalog. Prijava ide kroz razvojni provajder identiteta istim tokom (OIDC, PKCE) kao u produkciji; razlika je samo u tome što nema lozinke.
+            Choose an account. Sign-in goes through a development identity provider with the same flow (OIDC, PKCE) as in production; the only difference is that there is no password.
           </p>
         </div>
-        <DataState :loading="users.loading.value" :error="users.error.value" :empty="!users.data.value?.length" empty-title="Nema demo naloga" compact @retry="users.reload()">
+        <DataState :loading="users.loading.value" :error="users.error.value" :empty="!users.data.value?.length" empty-title="No demo accounts" compact @retry="users.reload()">
           <ul class="users">
             <li v-for="u in users.data.value" :key="u.subject">
               <button type="button" class="user" :disabled="starting !== null" @click="signIn(u.subject)">
@@ -79,7 +79,7 @@ const ended: Record<string, string> = {
                 <span class="grow user-text">
                   <span class="user-name">{{ u.name || u.subject }} <span class="muted">· {{ u.subject }}</span></span>
                   <span v-if="u.stitRoles.length" class="user-roles">{{ u.stitRoles.map(roleLabel).join(', ') }}</span>
-                  <span v-else class="user-roles">{{ [...u.groups.map((g) => `grupa ${g}`), ...u.roles.map((r) => `uloga ${r}`)].join(', ') || 'bez grupa' }}</span>
+                  <span v-else class="user-roles">{{ [...u.groups.map((g) => `group ${g}`), ...u.roles.map((r) => `role ${r}`)].join(', ') || 'no groups' }}</span>
                   <span v-if="u.stitRoles[0]" class="user-duty">{{ roleDuty[u.stitRoles[0]] }}</span>
                 </span>
                 <span v-if="starting === u.subject" class="spinner" />
@@ -92,7 +92,7 @@ const ended: Record<string, string> = {
 
       <template v-else>
         <button type="button" class="btn btn-primary big" :disabled="starting !== null" @click="signIn()">
-          <span v-if="starting !== null" class="spinner" /><Icon v-else name="lock" />Prijavite se preko provajdera identiteta
+          <span v-if="starting !== null" class="spinner" /><Icon v-else name="lock" />Sign in with the identity provider
         </button>
       </template>
     </main>

@@ -24,7 +24,7 @@ const paramsError = computed(() => {
     JSON.parse(form.params)
     return ''
   } catch {
-    return 'Parametri moraju biti ispravan JSON.'
+    return 'Parameters must be valid JSON.'
   }
 })
 const valid = computed(
@@ -59,85 +59,85 @@ function detailOf(e: { detail?: unknown }): Record<string, unknown> {
       <section class="card">
         <header class="card-head">
           <div>
-            <h2>Odobri operaciju</h2>
-            <div class="sub">Druga osoba potvrđuje jednu tačno određenu radnju: ko, šta, nad čim i koliko.</div>
+            <h2>Approve an operation</h2>
+            <div class="sub">A second person confirms one precisely defined action: who, what, on what and how much.</div>
           </div>
         </header>
         <form class="card-body stack" @submit.prevent="approve">
           <div class="callout">
             <Icon name="info" />
-            <div>Kontrolna ravan ne vodi listu zahteva koji čekaju odobrenje. Podatke unesite tačno kako stoje u zahtevu koji ste dobili: odobrenje važi samo za tu operaciju, taj resurs, taj iznos i tu nameru.</div>
+            <div>The control plane keeps no list of requests awaiting approval. Enter the details exactly as they appear in the request you received: the approval is valid only for that operation, that resource, that amount and that intent.</div>
           </div>
           <div class="form-grid">
             <label class="field">
-              <span class="label">Operacija</span>
-              <input v-model="form.operation" class="input" required placeholder="npr. order.refund" spellcheck="false" autocomplete="off" />
+              <span class="label">Operation</span>
+              <input v-model="form.operation" class="input" required placeholder="e.g. order.refund" spellcheck="false" autocomplete="off" />
             </label>
             <label class="field">
-              <span class="label">Proces koji je izvršava</span>
-              <input v-model="form.workload" class="input" required placeholder="npr. orders-api" spellcheck="false" autocomplete="off" />
+              <span class="label">Workload that performs it</span>
+              <input v-model="form.workload" class="input" required placeholder="e.g. orders-api" spellcheck="false" autocomplete="off" />
             </label>
             <label class="field">
-              <span class="label">Vrsta resursa</span>
-              <input v-model="form.resourceType" class="input" placeholder="npr. order" spellcheck="false" autocomplete="off" />
+              <span class="label">Resource type</span>
+              <input v-model="form.resourceType" class="input" placeholder="e.g. order" spellcheck="false" autocomplete="off" />
             </label>
             <label class="field">
-              <span class="label">Oznaka resursa</span>
-              <input v-model="form.resourceId" class="input" required placeholder="npr. o-1001" spellcheck="false" autocomplete="off" />
+              <span class="label">Resource ID</span>
+              <input v-model="form.resourceId" class="input" required placeholder="e.g. o-1001" spellcheck="false" autocomplete="off" />
             </label>
             <label class="field">
-              <span class="label">Iznos</span>
+              <span class="label">Amount</span>
               <input v-model.number="form.amount" class="input" type="number" min="1" step="1" required />
-              <span class="hint">U najmanjoj jedinici valute<template v-if="form.amount && form.amount > 0"> — {{ fmtMinorAmount(form.amount) }}</template>.</span>
+              <span class="hint">In the smallest currency unit<template v-if="form.amount && form.amount > 0"> — {{ fmtMinorAmount(form.amount) }}</template>.</span>
             </label>
             <label class="field">
-              <span class="label">Ko traži</span>
-              <input v-model="form.requester" class="input" required placeholder="nalog podnosioca" spellcheck="false" autocomplete="off" />
-              <span class="hint">Podnosilac ne može da odobri sopstveni zahtev.</span>
+              <span class="label">Requested by</span>
+              <input v-model="form.requester" class="input" required placeholder="requester's account" spellcheck="false" autocomplete="off" />
+              <span class="hint">The requester cannot approve their own request.</span>
             </label>
             <label class="field full">
-              <span class="label">Namera</span>
-              <input v-model="form.intent" class="input" required placeholder="jedinstvena oznaka namere iz zahteva" spellcheck="false" autocomplete="off" />
-              <span class="hint">Jedna namera se izvršava najviše jednom.</span>
+              <span class="label">Intent</span>
+              <input v-model="form.intent" class="input" required placeholder="unique intent ID from the request" spellcheck="false" autocomplete="off" />
+              <span class="hint">An intent is executed at most once.</span>
             </label>
             <label class="field full">
-              <span class="label">Parametri <span class="optional">(JSON, opciono)</span></span>
+              <span class="label">Parameters <span class="optional">(JSON, optional)</span></span>
               <textarea v-model="form.params" class="textarea code" rows="3" spellcheck="false" :aria-invalid="!!paramsError" placeholder='{"reason": "…"}' />
               <span v-if="paramsError" class="field-error">{{ paramsError }}</span>
             </label>
           </div>
           <ErrorNote :error="approving.error.value" />
           <div class="row">
-            <button type="submit" class="btn btn-primary" :disabled="!valid || approving.busy.value"><span v-if="approving.busy.value" class="spinner" /><Icon v-else name="check-circle" />Odobri operaciju</button>
-            <span class="muted small">Zahteva svežu prijavu passkey-em i dokaz ključa uređaja.</span>
+            <button type="submit" class="btn btn-primary" :disabled="!valid || approving.busy.value"><span v-if="approving.busy.value" class="spinner" /><Icon v-else name="check-circle" />Approve operation</button>
+            <span class="muted small">Requires a fresh passkey sign-in and a device key proof.</span>
           </div>
         </form>
       </section>
 
       <section v-if="result" class="card">
         <header class="card-head">
-          <h2>Odobrenje je izdato</h2>
-          <StatusBadge tone="ok" icon="check">važi do <TimeText :at="result.claims.exp * 1000" mode="time" /></StatusBadge>
+          <h2>Approval issued</h2>
+          <StatusBadge tone="ok" icon="check">valid until <TimeText :at="result.claims.exp * 1000" mode="time" /></StatusBadge>
         </header>
         <div class="card-body stack">
           <dl class="kv">
-            <dt>Operacija</dt>
-            <dd>{{ result.claims.op }} · proces {{ result.claims.svc }}</dd>
-            <dt>Resurs</dt>
+            <dt>Operation</dt>
+            <dd>{{ result.claims.op }} · workload {{ result.claims.svc }}</dd>
+            <dt>Resource</dt>
             <dd class="mono">{{ result.claims.res }}</dd>
-            <dt>Iznos</dt>
+            <dt>Amount</dt>
             <dd>{{ fmtNumber(result.claims.amt) }} ({{ fmtMinorAmount(result.claims.amt) }})</dd>
-            <dt>Namera</dt>
+            <dt>Intent</dt>
             <dd class="mono">{{ result.claims.intent }}</dd>
-            <dt>Podnosilac</dt>
+            <dt>Requester</dt>
             <dd>{{ result.claims.sub }}</dd>
-            <dt>Odobrio</dt>
+            <dt>Approved by</dt>
             <dd>{{ result.claims.apr }}</dd>
           </dl>
           <div class="stack stack-sm">
-            <span class="label">Potpisano odobrenje</span>
+            <span class="label">Signed approval</span>
             <pre class="code token" tabindex="0">{{ result.approval }}</pre>
-            <span class="hint">Predaje se sistemu koji izvršava operaciju. Vezano je za navedene podatke i ne može se upotrebiti za drugu radnju.</span>
+            <span class="hint">Hand it to the system that performs the operation. It is bound to the details above and cannot be used for any other action.</span>
           </div>
         </div>
       </section>
@@ -146,20 +146,20 @@ function detailOf(e: { detail?: unknown }): Record<string, unknown> {
     <section class="card">
       <header class="card-head">
         <div>
-          <h2>Nedavna odobrenja</h2>
-          <div class="sub">Iz revizionog traga.</div>
+          <h2>Recent approvals</h2>
+          <div class="sub">From the audit trail.</div>
         </div>
       </header>
       <div v-if="!canAudit" class="state compact">
         <span class="state-icon"><Icon name="lock" /></span>
-        <p>Revizioni trag čitaju revizor, bezbednosni pregled i operater.</p>
+        <p>The audit trail is readable by the auditor, security reviewer and operator roles.</p>
       </div>
-      <DataState v-else :loading="recent.loading.value" :error="recent.error.value" :empty="!recent.data.value?.events.length" compact icon="check-circle" empty-title="Nema zabeleženih odobrenja" @retry="recent.reload()">
+      <DataState v-else :loading="recent.loading.value" :error="recent.error.value" :empty="!recent.data.value?.events.length" compact icon="check-circle" empty-title="No approvals recorded" @retry="recent.reload()">
         <ul class="recent">
           <li v-for="e in recent.data.value?.events" :key="e.seq">
             <div class="spread">
               <Who :subject="e.actor" />
-              <StatusBadge :tone="e.outcome === 'ok' ? 'neutral' : 'danger'">{{ e.outcome === 'ok' ? 'Odobreno' : 'Odbijeno' }}</StatusBadge>
+              <StatusBadge :tone="e.outcome === 'ok' ? 'neutral' : 'danger'">{{ e.outcome === 'ok' ? 'Approved' : 'Denied' }}</StatusBadge>
             </div>
             <div class="small">
               <span class="mono">{{ (e.resource ?? '').replace(/^operation\//, '') }}</span>

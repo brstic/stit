@@ -42,8 +42,8 @@ function onEscape(e: KeyboardEvent) {
       @keydown.esc="onEscape"
     />
     <div class="editor-foot">
-      <span>YAML · {{ lines }} redova</span>
-      <span v-if="!readonly">Tab uvlači red; Esc pa Tab izlazi iz polja</span>
+      <span>YAML · {{ lines }} lines</span>
+      <span v-if="!readonly">Tab indents the line; Esc then Tab leaves the field</span>
     </div>
   </div>
 </template>

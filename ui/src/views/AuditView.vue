@@ -4,17 +4,17 @@ import AuditExplorer from '@/components/AuditExplorer.vue'
 import ChainStatus from '@/components/ChainStatus.vue'
 
 const route = useRoute()
-const outcome = route.query.ishod === 'deny' || route.query.ishod === 'ok' ? route.query.ishod : undefined
-const actor = typeof route.query.ko === 'string' ? route.query.ko : undefined
-const resource = typeof route.query.resurs === 'string' ? route.query.resurs : undefined
+const outcome = route.query.outcome === 'deny' || route.query.outcome === 'ok' ? route.query.outcome : undefined
+const actor = typeof route.query.actor === 'string' ? route.query.actor : undefined
+const resource = typeof route.query.resource === 'string' ? route.query.resource : undefined
 </script>
 
 <template>
   <div class="page">
     <header class="page-head">
       <div>
-        <h1>Revizioni trag</h1>
-        <p class="lead">Svaka odluka i svaka administrativna promena, u nizu u kojem svaki zapis nosi hash prethodnog.</p>
+        <h1>Audit trail</h1>
+        <p class="lead">Every decision and every administrative change, in a sequence where each record carries the hash of the one before it.</p>
       </div>
     </header>
 

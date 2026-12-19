@@ -9,15 +9,15 @@ describe('reasonLabel', () => {
 
 describe('haltReasonText', () => {
   it('renders an operator halt with the operator’s own words', () => {
-    expect(haltReasonText('halted by operator: agent-app-2 se ne javlja')).toBe('Zaustavio operater: agent-app-2 se ne javlja')
+    expect(haltReasonText('halted by operator: agent-app-2 is not reporting')).toBe('Halted by operator: agent-app-2 is not reporting')
   })
 
   it('names the instance that rejected the bundle', () => {
-    expect(haltReasonText('instance conn-bg-1 rejected the bundle: some_new_reason')).toBe('Instanca conn-bg-1 je odbila paket: some_new_reason')
+    expect(haltReasonText('instance conn-bg-1 rejected the bundle: some_new_reason')).toBe('Instance conn-bg-1 rejected the bundle: some_new_reason')
   })
 
   it('names the instance that went silent', () => {
-    expect(haltReasonText('instance agent-app-2 stopped reporting after receiving the candidate')).toBe('Instanca agent-app-2 je prestala da se javlja pošto je primila kandidata')
+    expect(haltReasonText('instance agent-app-2 stopped reporting after receiving the candidate')).toBe('Instance agent-app-2 stopped reporting after receiving the candidate')
   })
 
   it('shows anything else as received', () => {

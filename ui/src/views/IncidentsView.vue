@@ -42,7 +42,7 @@ async function openIncident() {
   if (r) {
     newOpen.value = false
     Object.assign(form, { title: '', service: '', severity: 'high' })
-    await router.push(`/incidenti/${r.id}`)
+    await router.push(`/incidents/${r.id}`)
   }
 }
 
@@ -58,7 +58,7 @@ async function revokeSubject(payload: { reason: string; incident: string }) {
     subjectOpen.value = false
     followed.value = { epoch: r.epoch, subject: who }
     subject.value = ''
-    toast.ok(`Pristup za ${who} je opozvan`, 'Sve sesije tog naloga se prekidaju; nove se ne izdaju dok se ponovo ne prijavi.')
+    toast.ok(`Access for ${who} revoked`, 'All sessions of this account are being ended; no new ones are issued until it signs in again.')
     await revocations.reload()
   }
 }
@@ -79,7 +79,7 @@ async function freezeService(payload: { reason: string }) {
   if (r) {
     freezeOpen.value = false
     followed.value = { epoch: r.epoch, subject: r.service }
-    toast.ok(`Servis ${r.service} je zamrznut`, `Prekinuto sesija: ${r.endedSessions?.length ?? 0}. Novi pristup se odbija dok se servis ne odmrzne.`)
+    toast.ok(`Service ${r.service} frozen`, `Sessions ended: ${r.endedSessions?.length ?? 0}. New access is denied until the service is unfrozen.`)
     await Promise.all([revocations.reload(), services.reload()])
   }
 }
@@ -91,8 +91,8 @@ async function reconcile(payload: { reason: string; incident: string }) {
   const r = await reconciling.run(() => api.reconcile(payload.reason, payload.incident))
   if (r) {
     reconcileOpen.value = false
-    followed.value = { epoch: r.epoch, subject: 'usklađivanje' }
-    toast.ok('Stanje je usklađeno', 'Sve ranije izdato više ne važi; korisnici se prijavljuju ponovo.')
+    followed.value = { epoch: r.epoch, subject: 'reconciliation' }
+    toast.ok('State reconciled', 'Everything issued earlier is no longer valid; users sign in again.')
     await Promise.all([recovery.reload(), revocations.reload()])
   }
 }
@@ -102,53 +102,53 @@ async function reconcile(payload: { reason: string; incident: string }) {
   <div class="page">
     <header class="page-head">
       <div>
-        <h1>Centar za incidente</h1>
-        <p class="lead">Prekid pristupa, izolacija servisa i trag onoga što se desilo — na jednom mestu, sa razlogom uz svaku meru.</p>
+        <h1>Incident center</h1>
+        <p class="lead">Cutting off access, isolating services and the trail of what happened — in one place, with a reason for every action.</p>
       </div>
-      <button v-if="canOpen" type="button" class="btn btn-primary" @click="newOpen = true"><Icon name="plus" />Otvori incident</button>
+      <button v-if="canOpen" type="button" class="btn btn-primary" @click="newOpen = true"><Icon name="plus" />Open incident</button>
     </header>
 
     <div v-if="recovery.data.value && !recovery.data.value.consistent && recovery.data.value.recovery" class="callout is-danger" role="alert">
       <Icon name="alert" />
       <div class="grow stack stack-sm">
         <div>
-          <strong>Kontrolna ravan drži starije stanje od onog koje je objavila.</strong>
-          Instanca {{ recovery.data.value.recovery.instance }} je prijavila epohu opoziva {{ recovery.data.value.recovery.reported }}, a baza zna za {{ recovery.data.value.recovery.held }} (otkriveno <TimeText :at="recovery.data.value.recovery.detectedAt" />). Dok se stanje ne uskladi, ne izdaju se novi pristup, zadaci ni objave.
+          <strong>The control plane holds an older state than the one it published.</strong>
+          Instance {{ recovery.data.value.recovery.instance }} reported revocation epoch {{ recovery.data.value.recovery.reported }}, but the database knows only {{ recovery.data.value.recovery.held }} (detected <TimeText :at="recovery.data.value.recovery.detectedAt" />). Until the state is reconciled, no new access, tasks or releases are issued.
         </div>
-        <div v-if="isOperator"><button type="button" class="btn btn-danger btn-sm" @click="reconcileOpen = true">Uskladi stanje</button></div>
+        <div v-if="isOperator"><button type="button" class="btn btn-danger btn-sm" @click="reconcileOpen = true">Reconcile state</button></div>
       </div>
     </div>
 
     <RevocationProgress v-if="followed" :epoch="followed.epoch" :subject="followed.subject" />
 
     <section aria-labelledby="measures">
-      <h2 id="measures" class="section-title">Hitne mere</h2>
+      <h2 id="measures" class="section-title">Emergency actions</h2>
       <div class="measures">
         <div class="measure">
           <span class="measure-icon"><Icon name="ban" /></span>
           <div class="grow">
-            <h3>Opozovi nalog</h3>
-            <p>Prekida sve sesije jednog naloga i sve što je u njegovo ime izdato.</p>
+            <h3>Revoke account</h3>
+            <p>Ends all sessions of one account and everything issued on its behalf.</p>
           </div>
-          <button v-if="isOperator" type="button" class="btn btn-danger-quiet btn-sm" @click="subjectOpen = true">Opozovi nalog</button>
-          <span v-else class="muted small">Radi operater</span>
+          <button v-if="isOperator" type="button" class="btn btn-danger-quiet btn-sm" @click="subjectOpen = true">Revoke account</button>
+          <span v-else class="muted small">Operator only</span>
         </div>
         <div class="measure">
           <span class="measure-icon"><Icon name="key" /></span>
           <div class="grow">
-            <h3>Opozovi sesiju</h3>
-            <p>Prekida jednu sesiju; ostale sesije istog naloga ostaju.</p>
+            <h3>Revoke session</h3>
+            <p>Ends one session; other sessions of the same account remain.</p>
           </div>
-          <RouterLink :to="{ path: '/pristup/sesije' }" class="btn btn-sm">Izaberi sesiju</RouterLink>
+          <RouterLink :to="{ path: '/access/sessions' }" class="btn btn-sm">Choose a session</RouterLink>
         </div>
         <div class="measure">
           <span class="measure-icon"><Icon name="snow" /></span>
           <div class="grow">
-            <h3>Zamrzni servis</h3>
-            <p>Prekida sve sesije servisa i odbija nove dok se ne odmrzne. Vodi se kroz incident.</p>
+            <h3>Freeze service</h3>
+            <p>Ends all sessions of the service and denies new ones until it is unfrozen. Done through an incident.</p>
           </div>
-          <button v-if="isOperator" type="button" class="btn btn-danger-quiet btn-sm" :disabled="open.length === 0" :title="open.length === 0 ? 'Prvo otvorite incident' : undefined" @click="startFreeze">Zamrzni servis</button>
-          <span v-else class="muted small">Radi operater</span>
+          <button v-if="isOperator" type="button" class="btn btn-danger-quiet btn-sm" :disabled="open.length === 0" :title="open.length === 0 ? 'Open an incident first' : undefined" @click="startFreeze">Freeze service</button>
+          <span v-else class="muted small">Operator only</span>
         </div>
       </div>
     </section>
@@ -157,24 +157,24 @@ async function reconcile(payload: { reason: string; incident: string }) {
       <section class="card">
         <header class="card-head">
           <div>
-            <h2>Incidenti</h2>
-            <div class="sub">{{ count(open.length, 'otvoren', 'otvorena', 'otvorenih') }} · {{ count(closed.length, 'zatvoren', 'zatvorena', 'zatvorenih') }}</div>
+            <h2>Incidents</h2>
+            <div class="sub">{{ count(open.length, 'open', 'open') }} · {{ count(closed.length, 'closed', 'closed') }}</div>
           </div>
         </header>
-        <DataState :loading="incidents.loading.value" :error="incidents.error.value" :empty="!incidents.data.value?.incidents.length" icon="incident" empty-title="Nema incidenata" empty-text="Incident otvara operater ili bezbednosni pregled; mere izolacije se zatim vezuju za njega." @retry="incidents.reload()">
+        <DataState :loading="incidents.loading.value" :error="incidents.error.value" :empty="!incidents.data.value?.incidents.length" icon="incident" empty-title="No incidents" empty-text="An incident is opened by an operator or security reviewer; containment actions are then tied to it." @retry="incidents.reload()">
           <ul class="incidents">
             <li v-for="i in [...open, ...closed]" :key="i.id">
-              <RouterLink :to="`/incidenti/${i.id}`" class="incident">
+              <RouterLink :to="`/incidents/${i.id}`" class="incident">
                 <span class="state-dot" :class="{ open: !i.closedAt }" aria-hidden="true" />
                 <span class="grow">
                   <span class="incident-title">{{ i.title }}</span>
                   <span class="incident-sub">
-                    <template v-if="i.service">{{ i.service }} · </template>otvorio {{ i.openedBy }} <TimeText :at="i.openedAt" />
-                    <template v-if="i.closedAt"> · zatvoren <TimeText :at="i.closedAt" /></template>
+                    <template v-if="i.service">{{ i.service }} · </template>opened by {{ i.openedBy }} <TimeText :at="i.openedAt" />
+                    <template v-if="i.closedAt"> · closed <TimeText :at="i.closedAt" /></template>
                   </span>
                 </span>
                 <StatusBadge :tone="severityTone(i.severity)">{{ severityLabel(i.severity) }}</StatusBadge>
-                <StatusBadge :tone="i.closedAt ? 'neutral' : 'warn'">{{ i.closedAt ? 'Zatvoren' : 'Otvoren' }}</StatusBadge>
+                <StatusBadge :tone="i.closedAt ? 'neutral' : 'warn'">{{ i.closedAt ? 'Closed' : 'Open' }}</StatusBadge>
                 <Icon name="chevron-right" />
               </RouterLink>
             </li>
@@ -185,24 +185,24 @@ async function reconcile(payload: { reason: string; incident: string }) {
       <section class="card">
         <header class="card-head">
           <div>
-            <h2>Širenje opoziva</h2>
-            <div class="sub">Opoziv važi tek kada ga instance potvrde.</div>
+            <h2>Revocation propagation</h2>
+            <div class="sub">A revocation takes effect only once the instances confirm it.</div>
           </div>
         </header>
         <DataState :loading="revocations.loading.value" :error="revocations.error.value" compact :rows="2" @retry="revocations.reload()">
           <div v-if="rv" class="card-body stack">
             <div class="row">
-              <StatusBadge v-if="rv.complete" tone="ok" icon="check">Epohu {{ rv.epoch }} potvrdile sve instance</StatusBadge>
-              <StatusBadge v-else tone="warn">Epoha {{ rv.epoch }}: {{ rv.confirmed.length }} / {{ rvTotal }}</StatusBadge>
+              <StatusBadge v-if="rv.complete" tone="ok" icon="check">Epoch {{ rv.epoch }} confirmed by all instances</StatusBadge>
+              <StatusBadge v-else tone="warn">Epoch {{ rv.epoch }}: {{ rv.confirmed.length }} / {{ rvTotal }}</StatusBadge>
             </div>
-            <span class="meter" :class="{ 'is-warn': !rv.complete }" role="img" :aria-label="`Potvrdilo ${rv.confirmed.length} od ${rvTotal} instanci`"><i :style="{ width: `${rvTotal ? (rv.confirmed.length / rvTotal) * 100 : 0}%` }" /></span>
-            <p v-if="rv.pending.length" class="small">Nisu potvrdile: <strong>{{ rv.pending.join(', ') }}</strong></p>
+            <span class="meter" :class="{ 'is-warn': !rv.complete }" role="img" :aria-label="`${rv.confirmed.length} of ${rvTotal} instances confirmed`"><i :style="{ width: `${rvTotal ? (rv.confirmed.length / rvTotal) * 100 : 0}%` }" /></span>
+            <p v-if="rv.pending.length" class="small">Not confirmed: <strong>{{ rv.pending.join(', ') }}</strong></p>
             <dl class="kv">
-              <dt>Opozvano sesija</dt>
+              <dt>Sessions revoked</dt>
               <dd>{{ rv.revoked.sessions }}</dd>
-              <dt>Opozvano naloga</dt>
+              <dt>Accounts revoked</dt>
               <dd>{{ rv.revoked.subjects }}</dd>
-              <dt>Dozvola i ključeva</dt>
+              <dt>Grants and keys</dt>
               <dd>{{ rv.revoked.grants }} · {{ rv.revoked.keys }}</dd>
             </dl>
           </div>
@@ -215,32 +215,32 @@ async function reconcile(payload: { reason: string; incident: string }) {
       <section class="card">
         <header class="card-head">
           <div>
-            <h2>Pretraga revizionog traga</h2>
-            <div class="sub">Polazi od odbijenih zahteva; promenite filtere da vidite sve.</div>
+            <h2>Audit trail search</h2>
+            <div class="sub">Starts with denied requests; change the filters to see everything.</div>
           </div>
-          <RouterLink to="/revizija" class="btn btn-ghost btn-sm">Ceo trag<Icon name="chevron-right" /></RouterLink>
+          <RouterLink to="/audit" class="btn btn-ghost btn-sm">Full trail<Icon name="chevron-right" /></RouterLink>
         </header>
         <AuditExplorer :initial="{ outcome: 'deny' }" :page-size="12" compact />
       </section>
     </div>
 
-    <AppDialog :open="newOpen" title="Otvori incident" @close="newOpen = false">
+    <AppDialog :open="newOpen" title="Open incident" @close="newOpen = false">
       <form @submit.prevent="openIncident">
         <div class="dialog-body">
           <label class="field">
-            <span class="label">Naslov</span>
-            <input v-model="form.title" class="input" required placeholder="Šta je primećeno" autofocus />
+            <span class="label">Title</span>
+            <input v-model="form.title" class="input" required placeholder="What was observed" autofocus />
           </label>
           <div class="form-grid">
             <label class="field">
-              <span class="label">Servis <span class="optional">(opciono)</span></span>
+              <span class="label">Service <span class="optional">(optional)</span></span>
               <select v-model="form.service" class="select">
-                <option value="">Nije vezan za servis</option>
+                <option value="">Not tied to a service</option>
                 <option v-for="s in services.data.value?.services" :key="s.name" :value="s.name">{{ s.name }}</option>
               </select>
             </label>
             <label class="field">
-              <span class="label">Ozbiljnost</span>
+              <span class="label">Severity</span>
               <select v-model="form.severity" class="select">
                 <option v-for="s in ['critical', 'high', 'medium', 'low']" :key="s" :value="s">{{ severityLabel(s) }}</option>
               </select>
@@ -249,24 +249,24 @@ async function reconcile(payload: { reason: string; incident: string }) {
           <ErrorNote :error="opening.error.value" />
         </div>
         <footer class="dialog-foot">
-          <button type="button" class="btn" @click="newOpen = false">Odustani</button>
-          <button type="submit" class="btn btn-primary" :disabled="opening.busy.value || !form.title.trim()"><span v-if="opening.busy.value" class="spinner" />Otvori incident</button>
+          <button type="button" class="btn" @click="newOpen = false">Cancel</button>
+          <button type="submit" class="btn btn-primary" :disabled="opening.busy.value || !form.title.trim()"><span v-if="opening.busy.value" class="spinner" />Open incident</button>
         </footer>
       </form>
     </AppDialog>
 
-    <ReasonDialog :open="subjectOpen" title="Opozovi nalog" confirm-label="Opozovi nalog" danger :busy="revoking.busy.value" :error="revoking.error.value" :incidents="open" placeholder="Zašto se nalogu ukida pristup" @close="subjectOpen = false" @submit="revokeSubject">
+    <ReasonDialog :open="subjectOpen" title="Revoke account" confirm-label="Revoke account" danger :busy="revoking.busy.value" :error="revoking.error.value" :incidents="open" placeholder="Why the account's access is being revoked" @close="subjectOpen = false" @submit="revokeSubject">
       <label class="field">
-        <span class="label">Nalog</span>
-        <input v-model="subject" class="input" required placeholder="oznaka naloga kod provajdera identiteta" spellcheck="false" autocomplete="off" />
-        <span class="hint">Kontrolna ravan ne nudi listu naloga; oznaku prepišite iz sesije ili iz traga.</span>
+        <span class="label">Account</span>
+        <input v-model="subject" class="input" required placeholder="account subject at the identity provider" spellcheck="false" autocomplete="off" />
+        <span class="hint">The control plane does not list accounts; copy the subject from a session or from the trail.</span>
       </label>
     </ReasonDialog>
 
-    <ReasonDialog :open="freezeOpen" title="Zamrzni servis" confirm-label="Zamrzni servis" danger :busy="freezing.busy.value" :error="freezing.error.value" placeholder="Zašto se servis izoluje" @close="freezeOpen = false" @submit="freezeService">
+    <ReasonDialog :open="freezeOpen" title="Freeze service" confirm-label="Freeze service" danger :busy="freezing.busy.value" :error="freezing.error.value" placeholder="Why the service is being isolated" @close="freezeOpen = false" @submit="freezeService">
       <div class="form-grid">
         <label class="field">
-          <span class="label">Servis</span>
+          <span class="label">Service</span>
           <select v-model="freeze.service" class="select" required>
             <option v-for="s in services.data.value?.services" :key="s.name" :value="s.name">{{ s.name }}</option>
           </select>
@@ -278,11 +278,11 @@ async function reconcile(payload: { reason: string; incident: string }) {
           </select>
         </label>
       </div>
-      <p class="small">Sve sesije servisa se prekidaju, a novi zahtevi se odbijaju dok operater ne odmrzne servis na stranici incidenta.</p>
+      <p class="small">All sessions of the service are ended, and new requests are denied until an operator unfreezes the service on the incident page.</p>
     </ReasonDialog>
 
-    <ReasonDialog :open="reconcileOpen" title="Uskladi stanje posle oporavka" confirm-label="Poništi sve izdato i uskladi" danger :busy="reconciling.busy.value" :error="reconciling.error.value" :incidents="open" @close="reconcileOpen = false" @submit="reconcile">
-      <p class="small">Baza više ne zna ko je bio opozvan. Usklađivanje zato poništava sve što je do sada izdato, za sve naloge organizacije: svi se prijavljuju ponovo, a ono što je ranije opozvano ostaje opozvano.</p>
+    <ReasonDialog :open="reconcileOpen" title="Reconcile state after recovery" confirm-label="Invalidate everything issued and reconcile" danger :busy="reconciling.busy.value" :error="reconciling.error.value" :incidents="open" @close="reconcileOpen = false" @submit="reconcile">
+      <p class="small">The database no longer knows who was revoked. Reconciliation therefore invalidates everything issued so far, for all accounts in the organization: everyone signs in again, and whatever was revoked earlier stays revoked.</p>
     </ReasonDialog>
   </div>
 </template>

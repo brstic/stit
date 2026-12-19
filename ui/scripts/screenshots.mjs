@@ -45,9 +45,9 @@ async function shot(page, name) {
 
 async function signIn(context, subject) {
   const page = await context.newPage()
-  await page.goto(`${base}/prijava`)
+  await page.goto(`${base}/sign-in`)
   await page.locator('button.user', { hasText: `· ${subject}` }).click()
-  await page.waitForURL((url) => !url.pathname.startsWith('/prijava'), { timeout: 15_000 })
+  await page.waitForURL((url) => !url.pathname.startsWith('/sign-in'), { timeout: 15_000 })
   await settle(page)
   return page
 }
@@ -71,7 +71,7 @@ async function main() {
 
   const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' })
   const newContext = (colorScheme) =>
-    browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 2, locale: 'sr-Latn-RS', timezoneId: 'Europe/Belgrade', colorScheme, reducedMotion: 'reduce' })
+    browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 2, locale: 'en-GB', timezoneId: 'Europe/Belgrade', colorScheme, reducedMotion: 'reduce' })
 
   try {
     console.log(`Screenshots of ${base} → ${out}`)
@@ -86,7 +86,7 @@ async function main() {
     }
 
     if (wanted('exposure')) {
-      await page.goto(`${base}/kompromitacija/shop-public`)
+      await page.goto(`${base}/exposure/shop-public`)
       await settle(page)
       // Select the most severe path, as someone reading the graph would.
       await page.locator('.node.is-target.sev-high').first().click()
@@ -97,17 +97,17 @@ async function main() {
       const { releases } = await api(page, '/v1/releases')
       const release = releases.find((r) => r.state === 'rolling') ?? releases[0]
       if (!release) throw new Error('the demo has no release to show')
-      await page.goto(`${base}/objave/${release.id}`)
+      await page.goto(`${base}/releases/${release.id}`)
       await shot(page, 'policy-rollout')
     }
 
     if (wanted('incident')) {
-      await page.goto(`${base}/incidenti`)
+      await page.goto(`${base}/incidents`)
       await shot(page, 'incident')
     }
 
     if (wanted('sessions')) {
-      await page.goto(`${base}/pristup/sesije`)
+      await page.goto(`${base}/access/sessions`)
       await shot(page, 'sessions')
     }
     await light.close()
@@ -125,7 +125,7 @@ async function main() {
     if (wanted('wizard')) {
       const owner = await newContext('light')
       const wizard = await signIn(owner, 'olga')
-      await wizard.goto(`${base}/uvodjenje?korak=politika`)
+      await wizard.goto(`${base}/onboarding?step=policy`)
       await settle(wizard)
       // A real edit: shorter administrative sessions that need a fresh sign-in.
       const editor = wizard.locator('textarea.code')
@@ -133,11 +133,11 @@ async function main() {
       const edited = source.replace('  requireDevice: true\n  maxSessionSeconds: 3600', '  requireDevice: true\n  requireFreshAuthSeconds: 900\n  maxSessionSeconds: 1800')
       if (edited === source) throw new Error('the example policy no longer contains the lines this script edits')
       await editor.fill(edited)
-      await wizard.getByRole('button', { name: /^Dalje/ }).click()
-      await wizard.getByRole('button', { name: 'Proveri politiku' }).click()
-      await wizard.locator('.badge', { hasText: 'Politika je ispravna' }).waitFor()
-      await wizard.getByRole('button', { name: /^Dalje/ }).click()
-      await wizard.getByRole('button', { name: 'Pokreni simulaciju' }).click()
+      await wizard.getByRole('button', { name: /^Next/ }).click()
+      await wizard.getByRole('button', { name: 'Check policy' }).click()
+      await wizard.locator('.badge', { hasText: 'Policy is valid' }).waitFor()
+      await wizard.getByRole('button', { name: /^Next/ }).click()
+      await wizard.getByRole('button', { name: 'Run simulation' }).click()
       await wizard.locator('.sim-stats').waitFor()
       await shot(wizard, 'wizard')
       await owner.close()

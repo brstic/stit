@@ -32,7 +32,7 @@ function onBackdrop(e: MouseEvent) {
           <h2>{{ title }}</h2>
           <slot name="lead" />
         </div>
-        <button type="button" class="btn btn-ghost btn-icon btn-sm" aria-label="Zatvori" @click="emit('close')"><Icon name="x" /></button>
+        <button type="button" class="btn btn-ghost btn-icon btn-sm" aria-label="Close" @click="emit('close')"><Icon name="x" /></button>
       </header>
       <slot />
     </template>

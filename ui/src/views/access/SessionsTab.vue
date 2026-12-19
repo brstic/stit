@@ -30,7 +30,7 @@ function remaining(s: Session): string {
   const end = toDate(s.expiresAt)
   if (!end) return '—'
   const left = (end.getTime() - now.value) / 1000
-  return left > 0 ? `još ${fmtSpan(left)}` : 'isteklo'
+  return left > 0 ? `${fmtSpan(left)} left` : 'expired'
 }
 function length(s: Session): number {
   const a = toDate(s.startedAt)
@@ -56,7 +56,7 @@ async function revoke(payload: { reason: string; incident: string }) {
   if (r) {
     target.value = null
     lastEpoch.value = { epoch: r.epoch, subject: `${s.subject} → ${s.service}` }
-    toast.ok('Sesija je opozvana', 'Opoziv se širi do instanci; potvrde pratite na ovoj stranici.')
+    toast.ok('Session revoked', 'The revocation is propagating to instances; follow the confirmations on this page.')
     await sessions.reload()
   }
 }
@@ -69,30 +69,30 @@ async function revoke(payload: { reason: string; incident: string }) {
     <section class="card">
       <header class="card-head">
         <div>
-          <h2>Sesije</h2>
+          <h2>Sessions</h2>
           <div class="sub">
-            {{ count(list.length, 'sesija', 'sesije', 'sesija') }}<template v-if="!seesAll"> · prikazane su samo vaše sesije</template>
+            {{ count(list.length, 'session', 'sessions') }}<template v-if="!seesAll"> · only your sessions are shown</template>
           </div>
         </div>
-        <div class="seg" role="group" aria-label="Stanje sesije">
-          <button type="button" :aria-pressed="filter === ''" @click="filter = ''">Sve</button>
-          <button type="button" :aria-pressed="filter === 'active'" @click="filter = 'active'">Aktivne</button>
-          <button type="button" :aria-pressed="filter === 'expired'" @click="filter = 'expired'">Istekle</button>
-          <button type="button" :aria-pressed="filter === 'revoked'" @click="filter = 'revoked'">Opozvane</button>
+        <div class="seg" role="group" aria-label="Session state">
+          <button type="button" :aria-pressed="filter === ''" @click="filter = ''">All</button>
+          <button type="button" :aria-pressed="filter === 'active'" @click="filter = 'active'">Active</button>
+          <button type="button" :aria-pressed="filter === 'expired'" @click="filter = 'expired'">Expired</button>
+          <button type="button" :aria-pressed="filter === 'revoked'" @click="filter = 'revoked'">Revoked</button>
         </div>
       </header>
-      <DataState :loading="sessions.loading.value" :error="sessions.error.value" :empty="list.length === 0" :rows="5" icon="key" empty-title="Nema sesija" :empty-text="filter ? 'Nijedna sesija nije u izabranom stanju.' : 'U ovom okruženju još nije otvorena nijedna sesija.'" @retry="sessions.reload()">
+      <DataState :loading="sessions.loading.value" :error="sessions.error.value" :empty="list.length === 0" :rows="5" icon="key" empty-title="No sessions" :empty-text="filter ? 'No session is in the selected state.' : 'No session has been opened in this environment yet.'" @retry="sessions.reload()">
         <div class="table-wrap">
           <table class="table">
             <thead>
               <tr>
-                <th>Ko</th>
-                <th>Servis</th>
-                <th>Svrha i pravilo</th>
-                <th>Početak</th>
-                <th>Trajanje</th>
-                <th>Stanje</th>
-                <th><span class="sr-only">Radnje</span></th>
+                <th>Who</th>
+                <th>Service</th>
+                <th>Purpose and rule</th>
+                <th>Started</th>
+                <th>Duration</th>
+                <th>State</th>
+                <th><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -104,11 +104,11 @@ async function revoke(payload: { reason: string; incident: string }) {
                 </td>
                 <td class="purpose">
                   <div class="row row-tight">
-                    <span v-if="s.breakGlass" class="tag is-danger"><Icon name="zap" />Hitni pristup</span>
-                    <span v-if="s.critical" class="tag">Kritičan servis</span>
+                    <span v-if="s.breakGlass" class="tag is-danger"><Icon name="zap" />Break-glass access</span>
+                    <span v-if="s.critical" class="tag">Critical service</span>
                   </div>
                   <div>{{ purposeOf(s) || '—' }}</div>
-                  <div class="cell-sub">pravilo <span class="mono">{{ s.policy }}</span><template v-if="s.incident"> · <RouterLink :to="`/incidenti/${s.incident}`">incident</RouterLink></template></div>
+                  <div class="cell-sub">rule <span class="mono">{{ s.policy }}</span><template v-if="s.incident"> · <RouterLink :to="`/incidents/${s.incident}`">incident</RouterLink></template></div>
                 </td>
                 <td class="nowrap"><TimeText :at="s.startedAt" mode="datetime" /></td>
                 <td class="life">
@@ -128,7 +128,7 @@ async function revoke(payload: { reason: string; incident: string }) {
                   </div>
                 </td>
                 <td class="actions">
-                  <button v-if="canRevoke(s)" type="button" class="btn btn-danger-quiet btn-sm" @click="target = s"><Icon name="ban" />Opozovi</button>
+                  <button v-if="canRevoke(s)" type="button" class="btn btn-danger-quiet btn-sm" @click="target = s"><Icon name="ban" />Revoke</button>
                 </td>
               </tr>
             </tbody>
@@ -139,25 +139,25 @@ async function revoke(payload: { reason: string; incident: string }) {
 
     <ReasonDialog
       :open="!!target"
-      title="Opozovi sesiju"
-      confirm-label="Opozovi sesiju"
+      title="Revoke session"
+      confirm-label="Revoke session"
       danger
       :busy="revoking.busy.value"
       :error="revoking.error.value"
       :incidents="isAdmin ? openIncidents : undefined"
-      placeholder="Zašto se pristup prekida"
+      placeholder="Why access is being ended"
       @close="target = null"
       @submit="revoke"
     >
       <dl v-if="target" class="kv">
-        <dt>Ko</dt>
+        <dt>Who</dt>
         <dd>{{ target.subject }}</dd>
-        <dt>Servis</dt>
+        <dt>Service</dt>
         <dd>{{ target.service }}</dd>
-        <dt>Ističe</dt>
+        <dt>Expires</dt>
         <dd>{{ remaining(target) }}</dd>
       </dl>
-      <p class="small">Otvorene veze se prekidaju kada instance potvrde opoziv. Korisnik može da zatraži novu sesiju ako ga politika i dalje dozvoljava.</p>
+      <p class="small">Open connections are closed once the instances confirm the revocation. The user can request a new session if the policy still allows it.</p>
     </ReasonDialog>
   </div>
 </template>

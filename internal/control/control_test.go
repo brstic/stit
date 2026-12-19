@@ -828,7 +828,7 @@ func TestInventoryFindingsAndCoverage(t *testing.T) {
 	if len(f.Body["findings"].([]any)) != 1 || !strings.Contains(string(f.Raw), "direct-listener") {
 		t.Fatalf("findings: %s", f.Raw)
 	}
-	if l, raw := level(t, h, "orders-db"); l != 0 || !strings.Contains(raw, "direktan mrežni put mimo konektora") {
+	if l, raw := level(t, h, "orders-db"); l != 0 || !strings.Contains(raw, "direct network path around the connector") {
 		t.Fatalf("level %v with an open listener: %s", l, raw)
 	}
 	// It is rebound to loopback: the finding goes away, IPv4 and IPv6 are
@@ -839,7 +839,7 @@ func TestInventoryFindingsAndCoverage(t *testing.T) {
 	if f := h.Do("ana", "GET", "/v1/findings", nil); len(f.Body["findings"].([]any)) != 0 {
 		t.Fatalf("finding not cleared: %s", f.Raw)
 	}
-	if l, raw := level(t, h, "orders-db"); l != 0 || !strings.Contains(raw, "privatni segment") {
+	if l, raw := level(t, h, "orders-db"); l != 0 || !strings.Contains(raw, "private segment") {
 		t.Fatalf("level %v without a segment probe: %s", l, raw)
 	}
 	want(t, h.Do("ana", "POST", "/v1/evidence", map[string]any{"subject": "orders-db", "claim": exposure.ClaimPathSegment, "passed": true}), 403, "forbidden")

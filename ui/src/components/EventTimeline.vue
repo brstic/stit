@@ -33,7 +33,7 @@ function known(code: string | undefined): boolean {
           <span v-if="resourceOf(e)" class="t-res">{{ resourceOf(e) }}</span>
         </div>
         <div v-if="e.reason" class="t-body">{{ known(e.reason) ? reasonLabel(e.reason) : e.reason }}</div>
-        <div class="t-meta"><Who :subject="e.actor" /> <span class="muted">· događaj #{{ e.seq }}</span></div>
+        <div class="t-meta"><Who :subject="e.actor" /> <span class="muted">· event #{{ e.seq }}</span></div>
       </div>
     </li>
   </ol>

@@ -26,21 +26,21 @@ const forbidden = computed(() => props.error?.status === 403 && props.error.code
 </script>
 
 <template>
-  <div v-if="loading" class="skeletons" :class="{ compact }" role="status" aria-label="Učitavanje">
+  <div v-if="loading" class="skeletons" :class="{ compact }" role="status" aria-label="Loading">
     <span v-for="i in rows" :key="i" class="skeleton" :style="{ width: `${92 - ((i * 17) % 40)}%` }" />
   </div>
   <div v-else-if="error && forbidden" class="state" :class="{ compact }">
     <span class="state-icon"><Icon name="lock" /></span>
-    <h3>Nije dostupno vašoj ulozi</h3>
-    <p>Kontrolna ravan je odbila ovaj uvid za nalog kojim ste prijavljeni.</p>
-    <span class="state-meta"><code>{{ error.code }}</code><template v-if="error.requestId"> · zahtev {{ error.requestId }}</template></span>
+    <h3>Not available to your role</h3>
+    <p>The control plane refused this view for the account you are signed in with.</p>
+    <span class="state-meta"><code>{{ error.code }}</code><template v-if="error.requestId"> · request {{ error.requestId }}</template></span>
   </div>
   <div v-else-if="error" class="state is-error" :class="{ compact }" role="alert">
     <span class="state-icon"><Icon name="alert" /></span>
-    <h3>Podaci nisu učitani</h3>
+    <h3>Data not loaded</h3>
     <p>{{ errorText(error.code, error.message) }}</p>
-    <span class="state-meta"><code>{{ error.code }}</code><template v-if="error.requestId"> · zahtev {{ error.requestId }}</template></span>
-    <button type="button" class="btn btn-sm" @click="$emit('retry')"><Icon name="refresh" />Pokušaj ponovo</button>
+    <span class="state-meta"><code>{{ error.code }}</code><template v-if="error.requestId"> · request {{ error.requestId }}</template></span>
+    <button type="button" class="btn btn-sm" @click="$emit('retry')"><Icon name="refresh" />Try again</button>
   </div>
   <div v-else-if="empty" class="state" :class="{ compact }">
     <span class="state-icon"><Icon :name="icon" /></span>

@@ -41,16 +41,16 @@ const original = computed(() => (props.error && text.value !== props.error.messa
       <div v-if="original" class="detail">{{ original }}</div>
       <div class="row row-tight meta">
         <code>{{ error.code }}</code>
-        <span v-if="error.requestId">zahtev <code>{{ error.requestId }}</code></span>
-        <span v-if="error.retryAfter !== undefined">pokušajte ponovo za {{ error.retryAfter }} s</span>
+        <span v-if="error.requestId">request <code>{{ error.requestId }}</code></span>
+        <span v-if="error.retryAfter !== undefined">try again in {{ error.retryAfter }} s</span>
       </div>
       <div v-if="needsPasskey" class="row row-tight">
-        <button type="button" class="btn btn-sm" :disabled="passkey === 'busy' || passkey === 'done'" @click="confirmWithPasskey">Potvrdite passkey-em</button>
-        <span v-if="passkey === 'done'" class="meta">Potvrđeno. Ponovite radnju.</span>
-        <span v-if="passkey === 'failed'" class="meta">Potvrda nije uspela.</span>
+        <button type="button" class="btn btn-sm" :disabled="passkey === 'busy' || passkey === 'done'" @click="confirmWithPasskey">Confirm with a passkey</button>
+        <span v-if="passkey === 'done'" class="meta">Confirmed. Repeat the action.</span>
+        <span v-if="passkey === 'failed'" class="meta">Confirmation failed.</span>
       </div>
       <div v-if="needsSignIn">
-        <button type="button" class="btn btn-sm" @click="session.reauthenticate(route.fullPath)">Prijavite se ponovo</button>
+        <button type="button" class="btn btn-sm" @click="session.reauthenticate(route.fullPath)">Sign in again</button>
       </div>
     </div>
   </div>

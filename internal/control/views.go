@@ -270,22 +270,22 @@ func (s *Server) overview(c *reqCtx) (*response, error) {
 			}
 		}
 		// The next step is the cheapest action that raises the lowest level.
-		next := "Sve evidentirane usluge imaju potvrđen nivo; zakažite sledeću proveru oporavka."
+		next := "Every inventoried service has a proven level; schedule the next recovery check."
 		switch {
 		case rev == nil:
-			next = "Predložite prvu politiku: opišite servise, vlasnike i zavisnosti, pa pokrenite simulaciju."
+			next = "Propose the first policy: describe the services, owners and dependencies, then run a simulation."
 		case len(insts) == 0:
-			next = "Pokrenite agenta u režimu čitanja na prvoj lokaciji da bi inventar i mrežne putanje bili provereni."
+			next = "Run an agent in read-only mode at the first site so the inventory and network paths get verified."
 		case findings > 0:
-			next = "Zatvorite direktne mrežne puteve iz nalaza: servis treba da sluša samo tamo gde ga konektor dostiže."
+			next = "Close the direct network paths in the findings: a service should listen only where the connector reaches it."
 		case levels[0] > 0:
-			next = "Podignite servise sa nivoa 0: potvrdite zatvoren direktan put (IPv4, IPv6 i privatni segment) i dodelite pristup po identitetu."
+			next = "Raise the services at level 0: prove the direct path is closed (IPv4, IPv6 and private segment) and grant access by identity."
 		case levels[1] > 0:
-			next = "Uključite ograničeno izvršavanje za procese iza servisa nivoa 1 i pokrenite probe izolacije."
+			next = "Turn on contained execution for the processes behind level 1 services and run the isolation probes."
 		case levels[2] > 0:
-			next = "Premestite trajne tajne i direktan pristup bazi iz aplikacije u posrednika operacija."
+			next = "Move long-lived secrets and direct database access out of the application into the operations broker."
 		case levels[3] > 0:
-			next = "Zakažite test oporavka i nezavisnu reviziju za servise nivoa 3."
+			next = "Schedule a recovery test and an independent review for level 3 services."
 		}
 		body["levels"] = levels
 		body["services"] = len(views)

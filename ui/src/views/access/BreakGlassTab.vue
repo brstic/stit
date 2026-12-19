@@ -45,85 +45,85 @@ async function open() {
       <section class="card">
         <header class="card-head">
           <div>
-            <h2>Otvori hitni pristup</h2>
-            <div class="sub">Najviše 30 minuta, jedan servis, uz razlog i nezavisan trag.</div>
+            <h2>Open break-glass access</h2>
+            <div class="sub">At most 30 minutes, one service, with a reason and an independent trail.</div>
           </div>
         </header>
         <div v-if="!canOpen" class="card-body">
           <div class="callout">
             <Icon name="lock" />
-            <div>Hitni pristup otvara samo nalog sa ulogom <strong>Hitni pristup</strong>, prijavljen passkey-em u poslednjih pet minuta, sa registrovanog uređaja. Vaš nalog nema tu ulogu.</div>
+            <div>Break-glass access can only be opened by an account with the <strong>Break-glass</strong> role, signed in with a passkey within the last five minutes, from a registered device. Your account does not have that role.</div>
           </div>
         </div>
         <form v-else class="card-body stack" @submit.prevent="open">
           <div class="callout is-warn">
             <Icon name="zap" />
-            <div>Hitni pristup zaobilazi redovna pravila za izabrani servis. Obavezne zabrane i dalje važe, a svaka ovakva sesija je vidljiva operaterima i revizoru.</div>
+            <div>Break-glass access bypasses the regular rules for the selected service. Mandatory denies still apply, and every such session is visible to operators and the auditor.</div>
           </div>
           <div class="form-grid">
             <label class="field">
-              <span class="label">Servis</span>
+              <span class="label">Service</span>
               <select v-if="services.data.value" v-model="form.service" class="select" required>
-                <option value="" disabled>Izaberite servis</option>
+                <option value="" disabled>Select a service</option>
                 <option v-for="s in services.data.value.services" :key="s.name" :value="s.name">{{ s.name }}</option>
               </select>
-              <input v-else v-model="form.service" class="input" required placeholder="npr. admin-ssh" spellcheck="false" autocomplete="off" />
+              <input v-else v-model="form.service" class="input" required placeholder="e.g. admin-ssh" spellcheck="false" autocomplete="off" />
             </label>
             <label class="field">
-              <span class="label">Trajanje (minuta)</span>
+              <span class="label">Duration (minutes)</span>
               <input v-model.number="form.minutes" class="input" type="number" min="1" max="30" required />
             </label>
             <label class="field full">
-              <span class="label">Razlog</span>
-              <textarea v-model="form.reason" class="textarea" rows="3" required :minlength="MIN_REASON" placeholder="Šta se dešava i zašto redovan pristup nije dovoljan" />
-              <span class="hint">Najmanje {{ MIN_REASON }} znakova. Razlog se beleži uz sesiju.</span>
+              <span class="label">Reason</span>
+              <textarea v-model="form.reason" class="textarea" rows="3" required :minlength="MIN_REASON" placeholder="What is happening and why regular access is not enough" />
+              <span class="hint">At least {{ MIN_REASON }} characters. The reason is recorded with the session.</span>
             </label>
             <label class="field full">
-              <span class="label">Incident <span class="optional">(opciono)</span></span>
+              <span class="label">Incident <span class="optional">(optional)</span></span>
               <select v-if="incidents.data.value" v-model="form.incident" class="select">
-                <option value="">Bez incidenta</option>
+                <option value="">No incident</option>
                 <option v-for="i in openIncidents" :key="i.id" :value="i.id">{{ i.title }}</option>
               </select>
-              <input v-else v-model="form.incident" class="input" placeholder="oznaka incidenta, npr. inc-…" spellcheck="false" autocomplete="off" />
+              <input v-else v-model="form.incident" class="input" placeholder="incident ID, e.g. inc-…" spellcheck="false" autocomplete="off" />
             </label>
           </div>
           <ErrorNote :error="opening.error.value" />
           <div class="row">
-            <button type="submit" class="btn btn-danger" :disabled="!valid || opening.busy.value"><span v-if="opening.busy.value" class="spinner" /><Icon v-else name="zap" />Otvori hitni pristup</button>
-            <span class="muted small">Konzola uz zahtev šalje dokaz ključa vašeg uređaja.</span>
+            <button type="submit" class="btn btn-danger" :disabled="!valid || opening.busy.value"><span v-if="opening.busy.value" class="spinner" /><Icon v-else name="zap" />Open break-glass access</button>
+            <span class="muted small">The console sends a proof of your device key with the request.</span>
           </div>
         </form>
       </section>
 
       <section v-if="result" class="card">
         <header class="card-head">
-          <h2>Hitni pristup je otvoren</h2>
-          <StatusBadge tone="info">važi do <TimeText :at="result.expiresAt" mode="time" /></StatusBadge>
+          <h2>Break-glass access opened</h2>
+          <StatusBadge tone="info">valid until <TimeText :at="result.expiresAt" mode="time" /></StatusBadge>
         </header>
         <div class="card-body">
           <dl class="kv">
-            <dt>Servis</dt>
+            <dt>Service</dt>
             <dd>{{ result.session.service }}</dd>
-            <dt>Sesija</dt>
+            <dt>Session</dt>
             <dd class="mono">{{ result.session.id }}</dd>
-            <dt>Odredište dozvole</dt>
+            <dt>Permit audience</dt>
             <dd class="mono">{{ result.audience }}</dd>
-            <dt>Relej</dt>
+            <dt>Relay</dt>
             <dd class="mono">{{ result.relays?.join(', ') || '—' }}</dd>
           </dl>
         </div>
-        <div class="card-foot">Dozvolu za povezivanje konzola ne prikazuje: nju preuzima STIT klijent na registrovanom uređaju.</div>
+        <div class="card-foot">The console does not show the connection permit: the STIT client on the registered device picks it up.</div>
       </section>
     </div>
 
     <section class="card">
       <header class="card-head">
         <div>
-          <h2>Hitne sesije</h2>
-          <div class="sub">{{ isAdmin ? 'Sve hitne sesije u okruženju.' : 'Vaše hitne sesije.' }}</div>
+          <h2>Break-glass sessions</h2>
+          <div class="sub">{{ isAdmin ? 'All break-glass sessions in this environment.' : 'Your break-glass sessions.' }}</div>
         </div>
       </header>
-      <DataState :loading="sessions.loading.value" :error="sessions.error.value" :empty="emergency.length === 0" compact icon="zap" empty-title="Nema hitnih sesija" empty-text="Hitni pristup nije korišćen." @retry="sessions.reload()">
+      <DataState :loading="sessions.loading.value" :error="sessions.error.value" :empty="emergency.length === 0" compact icon="zap" empty-title="No break-glass sessions" empty-text="Break-glass access has not been used." @retry="sessions.reload()">
         <ul class="emergency">
           <li v-for="s in emergency" :key="s.id">
             <div class="spread">

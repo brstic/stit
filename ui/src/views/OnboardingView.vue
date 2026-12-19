@@ -24,29 +24,29 @@ const route = useRoute()
 const router = useRouter()
 
 const steps = [
-  { key: 'inventar', title: 'Inventar', who: '', lead: 'Šta instance vide na svojim hostovima' },
-  { key: 'politika', title: 'Politika', who: ROLE.owner, lead: 'Opis servisa, procesa i pravila' },
-  { key: 'provera', title: 'Provera', who: ROLE.owner, lead: 'Da li je politika ispravna' },
-  { key: 'simulacija', title: 'Simulacija', who: ROLE.owner, lead: 'Šta bi promenila' },
-  { key: 'predlog', title: 'Predlog', who: ROLE.owner, lead: 'Revizija sa sažetkom' },
-  { key: 'odobrenje', title: 'Odobrenje', who: ROLE.reviewer, lead: 'Druga osoba potvrđuje' },
-  { key: 'objava', title: 'Objava', who: ROLE.operator, lead: 'Postepeno, uz potvrde instanci' },
+  { key: 'inventory', title: 'Inventory', who: '', lead: 'What instances see on their hosts' },
+  { key: 'policy', title: 'Policy', who: ROLE.owner, lead: 'Services, workloads and rules' },
+  { key: 'check', title: 'Check', who: ROLE.owner, lead: 'Whether the policy is valid' },
+  { key: 'simulation', title: 'Simulation', who: ROLE.owner, lead: 'What it would change' },
+  { key: 'proposal', title: 'Proposal', who: ROLE.owner, lead: 'A revision with a summary' },
+  { key: 'approval', title: 'Approval', who: ROLE.reviewer, lead: 'A second person confirms' },
+  { key: 'release', title: 'Release', who: ROLE.operator, lead: 'Gradually, with instance confirmations' },
 ] as const
 type StepKey = (typeof steps)[number]['key']
 
 const step = computed<number>(() => {
-  const i = steps.findIndex((s) => s.key === route.query.korak)
+  const i = steps.findIndex((s) => s.key === route.query.step)
   return i >= 0 ? i : 0
 })
 const current = computed(() => steps[step.value]!)
 const revisionNumber = computed(() => {
-  const n = Number(route.query.revizija)
+  const n = Number(route.query.revision)
   return Number.isInteger(n) && n > 0 ? n : undefined
 })
 function go(i: number, extra: Record<string, string> = {}) {
-  const q: Record<string, string> = { korak: steps[Math.max(0, Math.min(steps.length - 1, i))]!.key }
-  if (revisionNumber.value) q.revizija = String(revisionNumber.value)
-  void router.push({ path: '/uvodjenje', query: { ...q, ...extra } })
+  const q: Record<string, string> = { step: steps[Math.max(0, Math.min(steps.length - 1, i))]!.key }
+  if (revisionNumber.value) q.revision = String(revisionNumber.value)
+  void router.push({ path: '/onboarding', query: { ...q, ...extra } })
 }
 
 // ---- 1: inventory -----------------------------------------------------------------
@@ -61,13 +61,13 @@ const d = usePolicyDraft()
 void d.load()
 const canPropose = session.hasRole(ROLE.owner)
 async function save() {
-  if (await d.save()) toast.ok('Nacrt je sačuvan')
+  if (await d.save()) toast.ok('Draft saved')
 }
 async function propose() {
   const r = await d.propose()
   if (!r) return
-  toast.ok(r.existed ? `Revizija #${r.number} već postoji sa istim sadržajem` : `Revizija #${r.number} je predložena`)
-  go(5, { revizija: String(r.number) })
+  toast.ok(r.existed ? `Revision #${r.number} already exists with the same content` : `Revision #${r.number} proposed`)
+  go(5, { revision: String(r.number) })
 }
 
 // ---- 6–7: the proposed revision -------------------------------------------------------
@@ -85,7 +85,7 @@ async function approve() {
   const done = await approving.run(async () => api.approve(r.number, { hash: r.hash, comment: comment.value.trim(), signature: await session.approvalSignature(r.hash) }))
   if (done) {
     comment.value = ''
-    toast.ok(`Revizija #${r.number} je odobrena`)
+    toast.ok(`Revision #${r.number} approved`)
     await revision.reload()
   }
 }
@@ -100,33 +100,33 @@ async function startRelease() {
   if (!r) return
   const started = await releasing.run(() => api.startRelease({ revision: r.number, hash: r.hash, expectedStable: stable.value?.number, stages: [5, 25, 100] }))
   if (started) {
-    toast.ok(`Objava revizije #${r.number} je pokrenuta`)
+    toast.ok(`Release of revision #${r.number} started`)
     await Promise.all([releases.reload(), revision.reload()])
   }
 }
 
 // ---- what each step needs before the next one -------------------------------------------
 const done = computed<Record<StepKey, boolean>>(() => ({
-  inventar: !!instances.data.value && !!findings.data.value,
-  politika: d.source.value.trim() !== '',
-  provera: d.validationCurrent.value && !!d.validation.value?.valid,
-  simulacija: d.simulationCurrent.value,
-  predlog: !!revisionNumber.value,
-  odobrenje: approved.value,
-  objava: release.value?.state === 'completed',
+  inventory: !!instances.data.value && !!findings.data.value,
+  policy: d.source.value.trim() !== '',
+  check: d.validationCurrent.value && !!d.validation.value?.valid,
+  simulation: d.simulationCurrent.value,
+  proposal: !!revisionNumber.value,
+  approval: approved.value,
+  release: release.value?.state === 'completed',
 }))
 const blocked = computed(() => {
   switch (current.value.key) {
-    case 'politika':
-      return done.value.politika ? '' : 'Politika je prazna.'
-    case 'provera':
-      return done.value.provera ? '' : 'Pokrenite proveru; nastavlja se samo sa ispravnom politikom.'
-    case 'simulacija':
-      return done.value.simulacija ? '' : 'Pokrenite simulaciju nad ovim izvorom.'
-    case 'predlog':
-      return done.value.predlog ? '' : 'Predložite reviziju da biste nastavili.'
-    case 'odobrenje':
-      return done.value.odobrenje ? '' : 'Revizija čeka odobrenje.'
+    case 'policy':
+      return done.value.policy ? '' : 'The policy is empty.'
+    case 'check':
+      return done.value.check ? '' : 'Run the check; you can continue only with a valid policy.'
+    case 'simulation':
+      return done.value.simulation ? '' : 'Run the simulation on this source.'
+    case 'proposal':
+      return done.value.proposal ? '' : 'Propose a revision to continue.'
+    case 'approval':
+      return done.value.approval ? '' : 'The revision is awaiting approval.'
     default:
       return ''
   }
@@ -137,13 +137,13 @@ const blocked = computed(() => {
   <div class="page">
     <header class="page-head">
       <div>
-        <h1>Čarobnjak za uvođenje</h1>
-        <p class="lead">Od onoga što instance vide do prve objavljene politike. Svaki korak poziva kontrolnu ravan; ništa se ne preskače i ništa se ne podrazumeva.</p>
+        <h1>Onboarding wizard</h1>
+        <p class="lead">From what the instances see to the first published policy. Every step calls the control plane; nothing is skipped and nothing is assumed.</p>
       </div>
     </header>
 
     <div class="wizard">
-      <nav class="steps" aria-label="Koraci uvođenja">
+      <nav class="steps" aria-label="Onboarding steps">
         <ol>
           <li v-for="(s, i) in steps" :key="s.key">
             <button type="button" class="step" :class="{ 'is-current': i === step, 'is-done': done[s.key] }" :aria-current="i === step ? 'step' : undefined" @click="go(i)">
@@ -160,50 +160,50 @@ const blocked = computed(() => {
       <section class="card panel">
         <header class="card-head">
           <div>
-            <div class="eyebrow">Korak {{ step + 1 }} od {{ steps.length }}</div>
+            <div class="eyebrow">Step {{ step + 1 }} of {{ steps.length }}</div>
             <h2 class="panel-title">{{ current.title }}</h2>
           </div>
-          <span v-if="current.who" class="tag" :class="{ 'is-info': session.hasRole(current.who) }">Radi: {{ roleLabel(current.who).toLowerCase() }}</span>
+          <span v-if="current.who" class="tag" :class="{ 'is-info': session.hasRole(current.who) }">Done by: {{ roleLabel(current.who).toLowerCase() }}</span>
         </header>
 
         <!-- 1 ------------------------------------------------------------------- -->
-        <div v-if="current.key === 'inventar'" class="card-body stack stack-lg">
-          <p class="small intro">Agenti prijavljuju šta na hostu sluša i koji procesi rade. Iz toga kontrolna ravan izvodi nalaze: puteve koji zaobilaze zaštitu. Politika se piše prema onome što zaista postoji.</p>
+        <div v-if="current.key === 'inventory'" class="card-body stack stack-lg">
+          <p class="small intro">Agents report what listens on the host and which workloads run. From this the control plane derives findings: paths that bypass protection. The policy is written for what actually exists.</p>
           <DataState :loading="instances.loading.value || findings.loading.value" :error="instances.error.value ?? findings.error.value" :rows="4" @retry="(instances.reload(), findings.reload())">
             <div class="facts">
               <div>
                 <span class="n">{{ instances.data.value?.instances.length ?? 0 }}</span>
-                <span class="l">instanci se javilo</span>
+                <span class="l">instances reporting</span>
               </div>
               <div>
                 <span class="n">{{ withInventory.length }}</span>
-                <span class="l">prijavilo inventar</span>
+                <span class="l">reported an inventory</span>
               </div>
               <div>
                 <span class="n">{{ services.data.value?.services.length ?? '—' }}</span>
-                <span class="l">servisa u aktivnoj politici</span>
+                <span class="l">services in the active policy</span>
               </div>
               <div :class="{ danger: (findings.data.value?.findings.length ?? 0) > 0 }">
                 <span class="n">{{ findings.data.value?.findings.length ?? 0 }}</span>
-                <span class="l">nalaza</span>
+                <span class="l">findings</span>
               </div>
             </div>
 
             <div v-if="!instances.data.value?.instances.length" class="callout is-warn">
               <Icon name="server" />
-              <div><strong>Nijedna instanca se još nije javila.</strong> Instalirajte agenta na host servisa i konektor u njegov segment; kada se sinhronizuju, pojaviće se ovde.</div>
+              <div><strong>No instance has reported yet.</strong> Install an agent on the service host and a connector in its segment; once they sync, they appear here.</div>
             </div>
             <template v-else>
               <div class="stack stack-sm">
-                <h3>Instance sa inventarom</h3>
+                <h3>Instances with an inventory</h3>
                 <div v-if="withInventory.length" class="row row-tight">
                   <span v-for="i in withInventory" :key="i.name" class="chip">{{ i.name }} <span class="muted">· {{ instanceKindLabel(i.kind).toLowerCase() }}</span></span>
                 </div>
-                <p v-else class="muted small">Nijedna instanca nije prijavila inventar.</p>
-                <p v-if="withoutInventory.length" class="small">Agenti bez inventara: {{ withoutInventory.map((i) => i.name).join(', ') }}.</p>
+                <p v-else class="muted small">No instance has reported an inventory.</p>
+                <p v-if="withoutInventory.length" class="small">Agents without an inventory: {{ withoutInventory.map((i) => i.name).join(', ') }}.</p>
               </div>
               <div class="stack stack-sm">
-                <h3>Nalazi iz inventara</h3>
+                <h3>Findings from the inventory</h3>
                 <ul v-if="findings.data.value?.findings.length" class="finding-list">
                   <li v-for="f in findings.data.value.findings" :key="f.id">
                     <StatusBadge :tone="severityTone(f.severity)">{{ severityLabel(f.severity) }}</StatusBadge>
@@ -213,142 +213,142 @@ const blocked = computed(() => {
                     </div>
                   </li>
                 </ul>
-                <p v-else class="muted small">Prijavljeni inventari ne pokazuju put mimo zaštite.</p>
+                <p v-else class="muted small">The reported inventories show no path that bypasses protection.</p>
               </div>
             </template>
             <div class="callout">
               <Icon name="info" />
-              <div>Kontrolna ravan ne izlaže sirov inventar (slušaoce i procese po hostu), pa ga konzola ne prikazuje: ovde su samo instance koje su ga prijavile i nalazi izvedeni iz njega.</div>
+              <div>The control plane does not expose the raw inventory (listeners and workloads per host), so the console does not show it: only the instances that reported one and the findings derived from it are shown here.</div>
             </div>
           </DataState>
         </div>
 
         <!-- 2 ------------------------------------------------------------------- -->
-        <div v-else-if="current.key === 'politika'" class="card-body stack">
+        <div v-else-if="current.key === 'policy'" class="card-body stack">
           <DataState :loading="d.loading.value" :error="d.loadError.value" :rows="8" @retry="d.load()">
             <div class="spread">
               <p class="small intro grow">
-                <template v-if="d.draftVersion.value !== 'create'">Nastavljate nacrt (verzija {{ d.draftVersion.value }}<template v-if="d.draftBy.value">, poslednji menjao {{ d.draftBy.value }}</template>).</template>
-                <template v-else-if="d.stable.value">Polazna tačka je aktivna revizija #{{ d.stable.value.number }}. Izmenite je prema inventaru.</template>
-                <template v-else>Još nema objavljene politike. Opišite servise, procese i pravila pristupa.</template>
+                <template v-if="d.draftVersion.value !== 'create'">You are continuing a draft (version {{ d.draftVersion.value }}<template v-if="d.draftBy.value">, last changed by {{ d.draftBy.value }}</template>).</template>
+                <template v-else-if="d.stable.value">The starting point is the active revision #{{ d.stable.value.number }}. Change it to match the inventory.</template>
+                <template v-else>No policy has been published yet. Describe the services, workloads and access rules.</template>
               </p>
               <div class="row row-tight">
-                <button v-if="d.stable.value && d.changedFromStable.value" type="button" class="btn btn-ghost btn-sm" @click="d.resetToStable()">Vrati na aktivnu</button>
-                <button type="button" class="btn btn-sm" :disabled="d.saving.busy.value || !d.unsaved.value" @click="save"><span v-if="d.saving.busy.value" class="spinner" />Sačuvaj nacrt</button>
+                <button v-if="d.stable.value && d.changedFromStable.value" type="button" class="btn btn-ghost btn-sm" @click="d.resetToStable()">Reset to active</button>
+                <button type="button" class="btn btn-sm" :disabled="d.saving.busy.value || !d.unsaved.value" @click="save"><span v-if="d.saving.busy.value" class="spinner" />Save draft</button>
               </div>
             </div>
             <ErrorNote :error="d.saving.error.value" />
             <PolicyEditor v-model="d.source.value" :rows="22" />
             <details v-if="d.stable.value && d.changedFromStable.value" class="disclosure" open>
-              <summary>Izmene u odnosu na aktivnu reviziju #{{ d.stable.value.number }}</summary>
+              <summary>Changes from the active revision #{{ d.stable.value.number }}</summary>
               <div class="disclosed"><DiffView :before="d.stable.value.source ?? ''" :after="d.source.value" /></div>
             </details>
           </DataState>
         </div>
 
         <!-- 3 ------------------------------------------------------------------- -->
-        <div v-else-if="current.key === 'provera'" class="card-body stack">
+        <div v-else-if="current.key === 'check'" class="card-body stack">
           <div class="spread">
-            <p class="small intro grow">Kontrolna ravan prevodi izvor i proverava ga: nepoznata polja, servise bez vlasnika, pravila koja ništa ne pokrivaju. Ništa se ne čuva.</p>
+            <p class="small intro grow">The control plane compiles the source and checks it: unknown fields, services without an owner, rules that cover nothing. Nothing is saved.</p>
             <button type="button" class="btn btn-primary" :disabled="d.validating.busy.value || !d.source.value" @click="d.validate()">
-              <span v-if="d.validating.busy.value" class="spinner" /><Icon v-else name="check-circle" />{{ d.validation.value ? 'Proveri ponovo' : 'Proveri politiku' }}
+              <span v-if="d.validating.busy.value" class="spinner" /><Icon v-else name="check-circle" />{{ d.validation.value ? 'Check again' : 'Check policy' }}
             </button>
           </div>
           <ErrorNote :error="d.validating.error.value" />
           <template v-if="d.validation.value">
-            <div v-if="!d.validationCurrent.value" class="callout is-warn"><Icon name="clock" /><div>Izvor je menjan posle ove provere. Pokrenite je ponovo.</div></div>
+            <div v-if="!d.validationCurrent.value" class="callout is-warn"><Icon name="clock" /><div>The source has changed since this check. Run it again.</div></div>
             <ValidationResult :result="d.validation.value" />
           </template>
           <div v-else-if="!d.validating.busy.value && !d.validating.error.value" class="state compact">
             <span class="state-icon"><Icon name="check-circle" /></span>
-            <p>Provera još nije pokrenuta.</p>
+            <p>The check has not been run yet.</p>
           </div>
         </div>
 
         <!-- 4 ------------------------------------------------------------------- -->
-        <div v-else-if="current.key === 'simulacija'" class="card-body stack">
+        <div v-else-if="current.key === 'simulation'" class="card-body stack">
           <div class="spread">
-            <p class="small intro grow">Zabeležene odluke se ponavljaju nad ovim izvorom. Vidi se ko bi izgubio pristup, ko bi ga dobio i koja pravila nemaju nijednu zabeleženu odluku.</p>
+            <p class="small intro grow">Recorded decisions are replayed against this source. It shows who would lose access, who would gain it and which rules have no recorded decision.</p>
             <button type="button" class="btn btn-primary" :disabled="d.simulating.busy.value || !d.source.value" @click="d.simulate()">
-              <span v-if="d.simulating.busy.value" class="spinner" /><Icon v-else name="play" />{{ d.simulation.value ? 'Ponovi simulaciju' : 'Pokreni simulaciju' }}
+              <span v-if="d.simulating.busy.value" class="spinner" /><Icon v-else name="play" />{{ d.simulation.value ? 'Run simulation again' : 'Run simulation' }}
             </button>
           </div>
           <ErrorNote :error="d.simulating.error.value" />
           <template v-if="d.simulation.value">
-            <div v-if="!d.simulationCurrent.value" class="callout is-warn"><Icon name="clock" /><div>Izvor je menjan posle ove simulacije. Pokrenite je ponovo.</div></div>
+            <div v-if="!d.simulationCurrent.value" class="callout is-warn"><Icon name="clock" /><div>The source has changed since this simulation. Run it again.</div></div>
             <SimulationReport :report="d.simulation.value.report" />
           </template>
           <div v-else-if="!d.simulating.busy.value && !d.simulating.error.value" class="state compact">
             <span class="state-icon"><Icon name="play" /></span>
-            <p>Simulacija još nije pokrenuta.</p>
+            <p>The simulation has not been run yet.</p>
           </div>
         </div>
 
         <!-- 5 ------------------------------------------------------------------- -->
-        <div v-else-if="current.key === 'predlog'" class="card-body stack">
-          <p class="small intro">Predlog pravi reviziju: nepromenljiv sadržaj sa hash-om. Ništa se još ne primenjuje — revizija čeka odobrenje druge osobe.</p>
+        <div v-else-if="current.key === 'proposal'" class="card-body stack">
+          <p class="small intro">A proposal creates a revision: immutable content with a hash. Nothing is applied yet — the revision waits for approval by a second person.</p>
           <div v-if="revisionNumber && d.proposalCurrent.value" class="callout is-ok">
             <Icon name="check-circle" />
-            <div><strong>Revizija #{{ revisionNumber }} je predložena.</strong> <RouterLink :to="`/politike/${revisionNumber}`">Otvori reviziju</RouterLink></div>
+            <div><strong>Revision #{{ revisionNumber }} has been proposed.</strong> <RouterLink :to="`/policies/${revisionNumber}`">Open revision</RouterLink></div>
           </div>
           <div v-else-if="revisionNumber" class="callout">
             <Icon name="info" />
-            <div>Čarobnjak prati reviziju #{{ revisionNumber }}. Novi predlog pravi novu reviziju.</div>
+            <div>The wizard is following revision #{{ revisionNumber }}. A new proposal creates a new revision.</div>
           </div>
           <form class="stack" @submit.prevent="propose">
             <label class="field">
-              <span class="label">Sažetak promene</span>
-              <textarea v-model="d.summary.value" class="textarea" rows="3" required placeholder="Šta se uvodi i zašto — ovo čita osoba koja odobrava" />
+              <span class="label">Change summary</span>
+              <textarea v-model="d.summary.value" class="textarea" rows="3" required placeholder="What is introduced and why — the approver reads this" />
             </label>
             <ErrorNote :error="d.proposing.error.value" />
             <IssueList v-if="d.proposalIssues.value.length" :issues="d.proposalIssues.value" />
             <div class="row">
-              <button type="submit" class="btn btn-primary" :disabled="!canPropose || d.proposing.busy.value || !d.source.value || !d.summary.value.trim()"><span v-if="d.proposing.busy.value" class="spinner" />Predloži reviziju</button>
-              <span v-if="!canPropose" class="muted small">Reviziju predlaže vlasnik servisa; vaš nalog nema tu ulogu.</span>
+              <button type="submit" class="btn btn-primary" :disabled="!canPropose || d.proposing.busy.value || !d.source.value || !d.summary.value.trim()"><span v-if="d.proposing.busy.value" class="spinner" />Propose revision</button>
+              <span v-if="!canPropose" class="muted small">Revisions are proposed by a service owner; your account does not have that role.</span>
             </div>
           </form>
         </div>
 
         <!-- 6 ------------------------------------------------------------------- -->
-        <div v-else-if="current.key === 'odobrenje'" class="card-body stack">
-          <p class="small intro">Reviziju odobrava bezbednosni pregled — osoba koja nije njen autor. Odobrenje se odnosi na tačan sadržaj i potpisuje se ključem odobravaoca.</p>
+        <div v-else-if="current.key === 'approval'" class="card-body stack">
+          <p class="small intro">A security reviewer approves the revision — someone who is not its author. The approval applies to the exact content and is signed with the approver's key.</p>
           <div v-if="!revisionNumber" class="state compact">
             <span class="state-icon"><Icon name="doc" /></span>
-            <p>Još nema predložene revizije. Vratite se na korak „Predlog”.</p>
+            <p>No revision has been proposed yet. Go back to the “Proposal” step.</p>
           </div>
           <DataState v-else :loading="revision.loading.value" :error="revision.error.value" :rows="3" @retry="revision.reload()">
             <template v-if="rev">
               <dl class="kv">
-                <dt>Revizija</dt>
-                <dd><RouterLink :to="`/politike/${rev.number}`">#{{ rev.number }}</RouterLink> <StatusBadge :tone="revisionStateTone(rev.state)">{{ revisionStateLabel(rev.state) }}</StatusBadge></dd>
-                <dt>Sažetak</dt>
+                <dt>Revision</dt>
+                <dd><RouterLink :to="`/policies/${rev.number}`">#{{ rev.number }}</RouterLink> <StatusBadge :tone="revisionStateTone(rev.state)">{{ revisionStateLabel(rev.state) }}</StatusBadge></dd>
+                <dt>Summary</dt>
                 <dd>{{ rev.summary || '—' }}</dd>
-                <dt>Autor</dt>
+                <dt>Author</dt>
                 <dd><Who :subject="rev.author" /></dd>
-                <dt>Hash sadržaja</dt>
+                <dt>Content hash</dt>
                 <dd><HashText :value="rev.hash" :length="16" /></dd>
               </dl>
               <div v-if="rev.approvals.length" class="callout is-ok">
                 <Icon name="check-circle" />
                 <div>
-                  <div v-for="a in rev.approvals" :key="a.approver + a.at"><strong>Odobrio {{ a.approver }}</strong> ({{ roleLabel(a.role).toLowerCase() }}), <TimeText :at="a.at" mode="datetime" /><template v-if="a.comment"> — „{{ a.comment }}”</template></div>
+                  <div v-for="a in rev.approvals" :key="a.approver + a.at"><strong>Approved by {{ a.approver }}</strong> ({{ roleLabel(a.role).toLowerCase() }}), <TimeText :at="a.at" mode="datetime" /><template v-if="a.comment"> — “{{ a.comment }}”</template></div>
                 </div>
               </div>
               <form v-else-if="canApprove" class="stack" @submit.prevent="approve">
                 <label class="field">
-                  <span class="label">Komentar uz odobrenje</span>
-                  <textarea v-model="comment" class="textarea" rows="2" required placeholder="Šta ste proverili" />
+                  <span class="label">Approval comment</span>
+                  <textarea v-model="comment" class="textarea" rows="2" required placeholder="What you checked" />
                 </label>
                 <ErrorNote :error="approving.error.value" />
-                <div><button type="submit" class="btn btn-primary" :disabled="approving.busy.value || !comment.trim()"><span v-if="approving.busy.value" class="spinner" />Odobri reviziju #{{ rev.number }}</button></div>
+                <div><button type="submit" class="btn btn-primary" :disabled="approving.busy.value || !comment.trim()"><span v-if="approving.busy.value" class="spinner" />Approve revision #{{ rev.number }}</button></div>
               </form>
               <div v-else class="callout is-warn">
                 <Icon name="users" />
                 <div>
-                  <strong>Čeka odobrenje druge osobe.</strong>
-                  <template v-if="rev.author === me"> Vi ste autor, pa je ne možete odobriti.</template>
-                  <template v-else-if="!session.hasRole(ROLE.reviewer)"> Vaš nalog nema ulogu bezbednosnog pregleda.</template>
-                  Ovaj korak se sam osvežava kada odobrenje stigne.
+                  <strong>Awaiting approval by a second person.</strong>
+                  <template v-if="rev.author === me"> You are the author, so you cannot approve it.</template>
+                  <template v-else-if="!session.hasRole(ROLE.reviewer)"> Your account does not have the security reviewer role.</template>
+                  This step refreshes itself when the approval arrives.
                 </div>
               </div>
             </template>
@@ -357,43 +357,43 @@ const blocked = computed(() => {
 
         <!-- 7 ------------------------------------------------------------------- -->
         <div v-else class="card-body stack">
-          <p class="small intro">Operater pokreće objavu u fazama: 5%, 25%, pa sve instance. Sledeća faza počinje kada instance iz tekuće potvrde paket; objava se sama zaustavlja ako neka odbije paket ili utihne.</p>
+          <p class="small intro">An operator starts the release in stages: 5%, 25%, then all instances. The next stage begins when the instances in the current one confirm the bundle; the release halts by itself if one rejects the bundle or goes silent.</p>
           <div v-if="!revisionNumber" class="state compact">
             <span class="state-icon"><Icon name="doc" /></span>
-            <p>Još nema predložene revizije. Vratite se na korak „Predlog”.</p>
+            <p>No revision has been proposed yet. Go back to the “Proposal” step.</p>
           </div>
           <DataState v-else :loading="releases.loading.value || revision.loading.value" :error="releases.error.value ?? revision.error.value" :rows="3" @retry="(releases.reload(), revision.reload())">
             <template v-if="release">
               <div class="spread">
-                <span><strong>Objava revizije #{{ release.policy.number }}</strong> <span class="muted small">· pokrenuo {{ release.createdBy }}, <TimeText :at="release.createdAt" /></span></span>
+                <span><strong>Release of revision #{{ release.policy.number }}</strong> <span class="muted small">· started by {{ release.createdBy }}, <TimeText :at="release.createdAt" /></span></span>
                 <StatusBadge :tone="releaseStateTone(release.state)" :icon="release.state === 'completed' ? 'check' : undefined">{{ releaseStateLabel(release.state) }}</StatusBadge>
               </div>
               <RolloutStages :release="release" />
-              <div v-if="release.state === 'completed'" class="callout is-ok"><Icon name="check-circle" /><div><strong>Politika je objavljena.</strong> Sve instance su potvrdile reviziju #{{ release.policy.number }}; ona je sada aktivna.</div></div>
-              <div><RouterLink :to="`/objave/${release.id}`" class="btn btn-sm">Otvori objavu i instance</RouterLink></div>
+              <div v-if="release.state === 'completed'" class="callout is-ok"><Icon name="check-circle" /><div><strong>The policy is published.</strong> All instances have confirmed revision #{{ release.policy.number }}; it is now active.</div></div>
+              <div><RouterLink :to="`/releases/${release.id}`" class="btn btn-sm">Open release and instances</RouterLink></div>
             </template>
             <template v-else-if="rev">
-              <div v-if="!approved" class="callout is-warn"><Icon name="users" /><div>Revizija #{{ rev.number }} još nije odobrena, pa ne može da se objavi.</div></div>
+              <div v-if="!approved" class="callout is-warn"><Icon name="users" /><div>Revision #{{ rev.number }} is not approved yet, so it cannot be released.</div></div>
               <div v-else-if="otherRolling" class="callout is-warn">
                 <Icon name="clock" />
-                <div>Objava revizije #{{ otherRolling.policy.number }} je u toku. Nova može da počne kada se ona završi ili zaustavi. <RouterLink :to="`/objave/${otherRolling.id}`">Otvori objavu</RouterLink></div>
+                <div>The release of revision #{{ otherRolling.policy.number }} is in progress. A new one can start when it completes or is halted. <RouterLink :to="`/releases/${otherRolling.id}`">Open release</RouterLink></div>
               </div>
               <ErrorNote :error="releasing.error.value" />
               <div class="row">
                 <button type="button" class="btn btn-primary" :disabled="!canRelease || !approved || !!otherRolling || releasing.busy.value" @click="startRelease">
-                  <span v-if="releasing.busy.value" class="spinner" /><Icon v-else name="play" />Pokreni objavu revizije #{{ rev.number }}
+                  <span v-if="releasing.busy.value" class="spinner" /><Icon v-else name="play" />Start release of revision #{{ rev.number }}
                 </button>
-                <span v-if="!canRelease" class="muted small">Objavu pokreće operater; vaš nalog nema tu ulogu.</span>
+                <span v-if="!canRelease" class="muted small">Releases are started by an operator; your account does not have that role.</span>
               </div>
             </template>
           </DataState>
         </div>
 
         <footer class="panel-foot">
-          <button type="button" class="btn" :disabled="step === 0" @click="go(step - 1)">Nazad</button>
+          <button type="button" class="btn" :disabled="step === 0" @click="go(step - 1)">Back</button>
           <span class="grow hint-next">{{ blocked }}</span>
-          <button v-if="step < steps.length - 1" type="button" class="btn btn-primary" :disabled="!!blocked" @click="go(step + 1)">Dalje: {{ steps[step + 1]!.title.toLowerCase() }}<Icon name="arrow-right" /></button>
-          <RouterLink v-else to="/" class="btn">Na početnu</RouterLink>
+          <button v-if="step < steps.length - 1" type="button" class="btn btn-primary" :disabled="!!blocked" @click="go(step + 1)">Next: {{ steps[step + 1]!.title.toLowerCase() }}<Icon name="arrow-right" /></button>
+          <RouterLink v-else to="/" class="btn">Go to home</RouterLink>
         </footer>
       </section>
     </div>

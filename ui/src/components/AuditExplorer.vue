@@ -18,22 +18,22 @@ import Who from './Who.vue'
 const props = withDefaults(defineProps<{ initial?: AuditFilter; pageSize?: number; compact?: boolean }>(), { pageSize: 50 })
 
 const categories: { value: string; label: string }[] = [
-  { value: '', label: 'Sve radnje' },
-  { value: 'decision.', label: 'Odluke o pristupu i operacijama' },
-  { value: 'session.', label: 'Sesije' },
-  { value: 'subject.', label: 'Opozivi subjekata' },
-  { value: 'breakglass.', label: 'Hitni pristup' },
-  { value: 'delegation.', label: 'AI zadaci' },
-  { value: 'operation.', label: 'Odobrenja operacija' },
-  { value: 'policy.', label: 'Politike' },
-  { value: 'release.', label: 'Objave' },
-  { value: 'incident.', label: 'Incidenti' },
-  { value: 'flow.', label: 'Tokovi kroz konektore' },
-  { value: 'evidence.', label: 'Dokazi' },
-  { value: 'bundle.', label: 'Paketi politike' },
-  { value: 'instance.', label: 'Instance' },
-  { value: 'device.', label: 'Uređaji' },
-  { value: 'management.', label: 'Upravljački pristup' },
+  { value: '', label: 'All actions' },
+  { value: 'decision.', label: 'Access and operation decisions' },
+  { value: 'session.', label: 'Sessions' },
+  { value: 'subject.', label: 'Subject revocations' },
+  { value: 'breakglass.', label: 'Break-glass access' },
+  { value: 'delegation.', label: 'AI tasks' },
+  { value: 'operation.', label: 'Operation approvals' },
+  { value: 'policy.', label: 'Policies' },
+  { value: 'release.', label: 'Releases' },
+  { value: 'incident.', label: 'Incidents' },
+  { value: 'flow.', label: 'Flows through connectors' },
+  { value: 'evidence.', label: 'Evidence' },
+  { value: 'bundle.', label: 'Policy bundles' },
+  { value: 'instance.', label: 'Instances' },
+  { value: 'device.', label: 'Devices' },
+  { value: 'management.', label: 'Management access' },
 ]
 
 const f = reactive({
@@ -123,44 +123,44 @@ const pretty = (v: unknown) => JSON.stringify(v, null, 2)
 
 <template>
   <div class="audit">
-    <form class="filters" role="search" aria-label="Pretraga revizionog traga" @submit.prevent="load()">
+    <form class="filters" role="search" aria-label="Search the audit trail" @submit.prevent="load()">
       <label class="field f-cat">
-        <span class="label">Radnja</span>
+        <span class="label">Action</span>
         <select v-model="f.actionPrefix" class="select select-sm">
           <option v-for="c in categories" :key="c.value" :value="c.value">{{ c.label }}</option>
         </select>
       </label>
       <div class="field">
-        <span class="label" id="audit-outcome">Ishod</span>
+        <span class="label" id="audit-outcome">Outcome</span>
         <div class="seg" role="group" aria-labelledby="audit-outcome">
-          <button type="button" :aria-pressed="f.outcome === ''" @click="f.outcome = ''">Svi</button>
-          <button type="button" :aria-pressed="f.outcome === 'ok'" @click="f.outcome = 'ok'">Uspeh</button>
-          <button type="button" :aria-pressed="f.outcome === 'deny'" @click="f.outcome = 'deny'">Odbijeno</button>
+          <button type="button" :aria-pressed="f.outcome === ''" @click="f.outcome = ''">All</button>
+          <button type="button" :aria-pressed="f.outcome === 'ok'" @click="f.outcome = 'ok'">Success</button>
+          <button type="button" :aria-pressed="f.outcome === 'deny'" @click="f.outcome = 'deny'">Denied</button>
         </div>
       </div>
       <label class="field">
-        <span class="label">Ko</span>
-        <input v-model="f.actor" class="input input-sm" type="search" placeholder="npr. oto" autocomplete="off" />
+        <span class="label">Who</span>
+        <input v-model="f.actor" class="input input-sm" type="search" placeholder="e.g. oto" autocomplete="off" />
       </label>
       <label class="field">
-        <span class="label">Resurs</span>
-        <input v-model="f.resource" class="input input-sm" type="search" placeholder="npr. service/orders-db" autocomplete="off" />
+        <span class="label">Resource</span>
+        <input v-model="f.resource" class="input input-sm" type="search" placeholder="e.g. service/orders-db" autocomplete="off" />
       </label>
       <template v-if="!compact">
         <label class="field">
-          <span class="label">Izvor</span>
+          <span class="label">Source</span>
           <input v-model="f.source" class="input input-sm" type="search" placeholder="control, conn-bg-1…" autocomplete="off" />
         </label>
         <label class="field">
-          <span class="label">Od</span>
+          <span class="label">From</span>
           <input v-model="f.from" class="input input-sm" type="datetime-local" />
         </label>
         <label class="field">
-          <span class="label">Do</span>
+          <span class="label">To</span>
           <input v-model="f.to" class="input input-sm" type="datetime-local" />
         </label>
       </template>
-      <button v-if="filtered" type="button" class="btn btn-ghost btn-sm clear" @click="clear"><Icon name="x" />Poništi filtere</button>
+      <button v-if="filtered" type="button" class="btn btn-ghost btn-sm clear" @click="clear"><Icon name="x" />Clear filters</button>
     </form>
 
     <DataState
@@ -169,8 +169,8 @@ const pretty = (v: unknown) => JSON.stringify(v, null, 2)
       :empty="events.length === 0"
       :rows="6"
       icon="search"
-      empty-title="Nema događaja za ove filtere"
-      empty-text="Kontrolna ravan nije vratila nijedan zapis koji odgovara pretrazi."
+      empty-title="No events for these filters"
+      empty-text="The control plane returned no record matching the search."
       @retry="load()"
     >
       <div class="table-wrap">
@@ -178,12 +178,12 @@ const pretty = (v: unknown) => JSON.stringify(v, null, 2)
           <thead>
             <tr>
               <th class="right">#</th>
-              <th>Vreme</th>
-              <th>Radnja</th>
-              <th>Ko</th>
-              <th>Resurs</th>
-              <th>Ishod</th>
-              <th><span class="sr-only">Detalji</span></th>
+              <th>Time</th>
+              <th>Action</th>
+              <th>Who</th>
+              <th>Resource</th>
+              <th>Outcome</th>
+              <th><span class="sr-only">Details</span></th>
             </tr>
           </thead>
           <tbody>
@@ -202,7 +202,7 @@ const pretty = (v: unknown) => JSON.stringify(v, null, 2)
                   <div v-if="e.reason && e.outcome !== 'ok'" class="cell-sub">{{ reasonText(e.reason) }}</div>
                 </td>
                 <td class="actions">
-                  <button type="button" class="btn btn-ghost btn-icon btn-sm" :aria-expanded="open === e.seq" :aria-label="`Detalji događaja ${e.seq}`" @click.stop="open = open === e.seq ? null : e.seq">
+                  <button type="button" class="btn btn-ghost btn-icon btn-sm" :aria-expanded="open === e.seq" :aria-label="`Details of event ${e.seq}`" @click.stop="open = open === e.seq ? null : e.seq">
                     <Icon :name="open === e.seq ? 'chevron-down' : 'chevron-right'" />
                   </button>
                 </td>
@@ -211,27 +211,27 @@ const pretty = (v: unknown) => JSON.stringify(v, null, 2)
                 <td colspan="7">
                   <div class="grid cols-2">
                     <dl class="kv">
-                      <dt>Izvor</dt>
-                      <dd>{{ e.source }}<template v-if="e.sourceSeq"> · redni broj izvora {{ e.sourceSeq }}</template></dd>
-                      <dt>Ko</dt>
+                      <dt>Source</dt>
+                      <dd>{{ e.source }}<template v-if="e.sourceSeq"> · source sequence number {{ e.sourceSeq }}</template></dd>
+                      <dt>Who</dt>
                       <dd class="mono">{{ e.actor || '—' }}</dd>
                       <template v-if="e.reason">
-                        <dt>Razlog</dt>
+                        <dt>Reason</dt>
                         <dd>{{ reasonText(e.reason) }}<span v-if="reasonText(e.reason) !== e.reason" class="muted mono"> · {{ e.reason }}</span></dd>
                       </template>
                       <template v-if="e.traceId">
-                        <dt>Trag zahteva</dt>
+                        <dt>Request trace</dt>
                         <dd class="mono">{{ e.traceId }}</dd>
                       </template>
-                      <dt>Hash zapisa</dt>
+                      <dt>Record hash</dt>
                       <dd class="mono">{{ e.hash }}</dd>
-                      <dt>Prethodni hash</dt>
+                      <dt>Previous hash</dt>
                       <dd class="mono">{{ e.prevHash }}</dd>
                     </dl>
                     <div class="stack stack-sm">
-                      <span class="label">Zabeleženi detalji</span>
+                      <span class="label">Recorded details</span>
                       <pre v-if="e.detail !== undefined && e.detail !== null" class="code">{{ pretty(e.detail) }}</pre>
-                      <span v-else class="muted small">Događaj nema dodatnih detalja.</span>
+                      <span v-else class="muted small">The event has no further details.</span>
                     </div>
                   </div>
                 </td>
@@ -241,11 +241,11 @@ const pretty = (v: unknown) => JSON.stringify(v, null, 2)
         </table>
       </div>
       <div class="more">
-        <span class="muted small">Prikazano {{ count(events.length, 'događaj', 'događaja', 'događaja') }}</span>
+        <span class="muted small">Showing {{ count(events.length, 'event', 'events') }}</span>
         <button v-if="next" type="button" class="btn btn-sm" :disabled="loadingMore" @click="load(true)">
-          <span v-if="loadingMore" class="spinner" />Učitaj starije
+          <span v-if="loadingMore" class="spinner" />Load older
         </button>
-        <span v-else class="muted small">Kraj traga za ove filtere.</span>
+        <span v-else class="muted small">End of the trail for these filters.</span>
       </div>
     </DataState>
   </div>

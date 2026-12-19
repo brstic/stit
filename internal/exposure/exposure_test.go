@@ -58,7 +58,7 @@ func TestBeforeTakeover(t *testing.T) {
 	if r.Coverage.Level != 0 && r.Coverage.Level != 1 {
 		t.Fatalf("before state reached level %d", r.Coverage.Level)
 	}
-	if !strings.Contains(r.Worst, "bez ograničenja") {
+	if !strings.Contains(r.Worst, "no limit on scope") {
 		t.Fatalf("worst: %s", r.Worst)
 	}
 }
@@ -77,7 +77,7 @@ func TestTargetTakeover(t *testing.T) {
 		}
 	}
 	lic := find(r, "purchase via license-broker")
-	if lic == nil || lic.Scope != "object" || lic.Bound.PerPrincipal != 5 || lic.Bound.PerTenant != 300 || !strings.Contains(lic.Bound.Summary, "jedna obaveza po nameri") {
+	if lic == nil || lic.Scope != "object" || lic.Bound.PerPrincipal != 5 || lic.Bound.PerTenant != 300 || !strings.Contains(lic.Bound.Summary, "one commitment per intent") {
 		t.Fatalf("licence path: %+v", lic)
 	}
 	if lic.GrantedBy[0] != "OperationPolicy/issue-license" {
@@ -100,7 +100,7 @@ func TestTargetTakeover(t *testing.T) {
 	// Nothing proves the sandbox yet, so that is listed as unknown.
 	unknownSandbox := false
 	for _, u := range r.Unknown {
-		unknownSandbox = unknownSandbox || strings.Contains(u.What, "izolacija procesa shop-web")
+		unknownSandbox = unknownSandbox || strings.Contains(u.What, "isolation of process shop-web")
 	}
 	if !unknownSandbox {
 		t.Fatalf("missing sandbox evidence is not reported as unknown: %+v", r.Unknown)
@@ -116,7 +116,7 @@ func TestStolenAccount(t *testing.T) {
 	in := input(t, "target")
 	r, _ := Compute(in, "orders-db", ScenarioStolenAccount, "group:dba")
 	p := find(r, "service:orders-db")
-	if p == nil || p.Confirmed || !strings.Contains(p.Condition, "uređaj") || p.Bound.SessionSecs != 1800 {
+	if p == nil || p.Confirmed || !strings.Contains(p.Condition, "registered device") || p.Bound.SessionSecs != 1800 {
 		t.Fatalf("dba path: %+v", p)
 	}
 	// Contractors are stopped by a mandatory deny even if a rule named them.
@@ -155,7 +155,7 @@ func TestCoverageLevels(t *testing.T) {
 	}
 	in.Evidence = append(in.Evidence, ev("shop-public", ClaimRecoveryTest, in.PolicyHash, "", true, now.Add(-2*time.Hour)), ev("shop-public", ClaimIndependentReview, in.PolicyHash, img, true, now.Add(-3*time.Hour)))
 	c := CoverageOf(in, "shop-public")
-	if c.Level != 4 || c.Name != "Potvrđena otpornost" || c.EvidenceAge != "3h0m0s" {
+	if c.Level != 4 || c.Name != "Proven resilience" || c.EvidenceAge != "3h0m0s" {
 		t.Fatalf("full evidence: %+v", c)
 	}
 
@@ -210,13 +210,13 @@ func TestCoverageLevels(t *testing.T) {
 	}
 	unknownSegment := false
 	for _, ch := range c.Checks {
-		unknownSegment = unknownSegment || (strings.Contains(ch.Name, "privatni segment") && ch.Status == "unknown")
+		unknownSegment = unknownSegment || (strings.Contains(ch.Name, "private segment") && ch.Status == "unknown")
 	}
 	if !unknownSegment {
 		t.Fatalf("the untested segment is not shown as unknown: %+v", c.Checks)
 	}
 	in.Evidence = append(in.Evidence, path(ClaimPathSegment))
-	if c := CoverageOf(in, "orders-db"); c.Level != 1 || c.Residual != "Zloupotreba legitimne sesije" {
+	if c := CoverageOf(in, "orders-db"); c.Level != 1 || c.Residual != "Abuse of a legitimate session" {
 		t.Fatalf("private service with proof: %+v", c)
 	}
 	// The service moves to another address: the old proof says nothing.
@@ -238,7 +238,7 @@ func TestFindingsAndUnverifiedSites(t *testing.T) {
 	in := input(t, "target")
 	in.InventoriedSites = map[string]bool{}
 	in.Findings = []Finding{
-		{ID: "f-1", Kind: "direct-listener", Subject: "orders-db", Detail: "postgres sluša na 0.0.0.0:5432"},
+		{ID: "f-1", Kind: "direct-listener", Subject: "orders-db", Detail: "postgres listens on 0.0.0.0:5432"},
 		{ID: "f-2", Kind: "unapproved-dependency", Subject: "orders-db", Detail: "orders-db → 10.0.9.9:6379"},
 	}
 	r, _ := Compute(in, "orders-db", ScenarioStolenAccount, "group:dba")
@@ -253,7 +253,7 @@ func TestFindingsAndUnverifiedSites(t *testing.T) {
 	var sawDep, sawSite bool
 	for _, u := range r.Unknown {
 		sawDep = sawDep || strings.Contains(u.What, "10.0.9.9")
-		sawSite = sawSite || strings.Contains(u.What, "lokacije belgrade-dc")
+		sawSite = sawSite || strings.Contains(u.What, "site belgrade-dc")
 	}
 	if !sawDep || !sawSite {
 		t.Fatalf("unknowns: %+v", r.Unknown)

@@ -38,7 +38,7 @@ async function halt(payload: { reason: string }) {
   const r = await halting.run(() => api.haltRelease(id.value, payload.reason))
   if (r) {
     haltOpen.value = false
-    toast.ok('Objava je zaustavljena', 'Instance se vraćaju na prethodnu aktivnu reviziju.')
+    toast.ok('Release halted', 'Instances are returning to the previous active revision.')
     await view.reload()
   }
 }
@@ -46,34 +46,34 @@ async function halt(payload: { reason: string }) {
 
 <template>
   <div class="page">
-    <RouterLink to="/politike" class="back-link"><Icon name="arrow-right" />Politike i objave</RouterLink>
+    <RouterLink to="/policies" class="back-link"><Icon name="arrow-right" />Policies and releases</RouterLink>
 
     <DataState :loading="view.loading.value" :error="view.error.value" :rows="6" @retry="view.reload()">
       <template v-if="rel && view.data.value">
         <header class="page-head">
           <div>
             <div class="page-title-row">
-              <h1>Objava revizije #{{ rel.policy.number }}</h1>
+              <h1>Release of revision #{{ rel.policy.number }}</h1>
               <StatusBadge :tone="releaseStateTone(rel.state)" :icon="rel.state === 'completed' ? 'check' : undefined">{{ releaseStateLabel(rel.state) }}</StatusBadge>
             </div>
             <p class="lead">
-              <template v-if="rel.previous">Zamenjuje reviziju #{{ rel.previous.number }}. </template>
-              Pokrenuo {{ rel.createdBy }}, <TimeText :at="rel.createdAt" mode="datetime" />.
+              <template v-if="rel.previous">Replaces revision #{{ rel.previous.number }}. </template>
+              Started by {{ rel.createdBy }}, <TimeText :at="rel.createdAt" mode="datetime" />.
             </p>
           </div>
           <div class="row">
-            <span v-if="rel.state === 'rolling'" class="muted small row row-tight"><span class="live" aria-hidden="true" />Osvežava se uživo</span>
-            <button v-if="canHalt" type="button" class="btn btn-danger-quiet" @click="haltOpen = true"><Icon name="pause" />Zaustavi objavu</button>
+            <span v-if="rel.state === 'rolling'" class="muted small row row-tight"><span class="live" aria-hidden="true" />Updating live</span>
+            <button v-if="canHalt" type="button" class="btn btn-danger-quiet" @click="haltOpen = true"><Icon name="pause" />Halt release</button>
           </div>
         </header>
 
         <div v-if="rel.state === 'halted'" class="callout is-danger" role="status">
           <Icon name="pause" />
           <div>
-            <strong>Objava je zaustavljena.</strong>
+            <strong>The release is halted.</strong>
             {{ haltReasonText(rel.reason) }}
             <template v-if="rel.finishedAt"> · <TimeText :at="rel.finishedAt" mode="datetime" /></template>
-            <div class="muted small">Zaustavljena objava se ne nastavlja: instance ostaju na prethodnoj aktivnoj reviziji, a nova objava se pokreće iz revizije.</div>
+            <div class="muted small">A halted release does not resume: instances stay on the previous active revision, and a new release is started from a revision.</div>
           </div>
         </div>
 
@@ -81,24 +81,24 @@ async function halt(payload: { reason: string }) {
           <div class="card-body stack stack-lg">
             <div class="progress-head">
               <div>
-                <div class="eyebrow">Napredak</div>
-                <div class="big">{{ view.data.value.percent }}%<small> instanci u obuhvatu</small></div>
+                <div class="eyebrow">Progress</div>
+                <div class="big">{{ view.data.value.percent }}%<small> of instances in scope</small></div>
               </div>
               <div>
-                <div class="eyebrow">Potvrdile</div>
+                <div class="eyebrow">Confirmed</div>
                 <div class="big">{{ confirmed }}<small> / {{ targeted.length }}</small></div>
               </div>
               <div>
-                <div class="eyebrow">{{ rel.state === 'rolling' ? 'Tekuća faza traje' : rel.state === 'halted' ? 'Zaustavljena' : 'Završena' }}</div>
+                <div class="eyebrow">{{ rel.state === 'rolling' ? 'Current stage running for' : rel.state === 'halted' ? 'Halted' : 'Completed' }}</div>
                 <div class="big small-big">
                   <template v-if="rel.state === 'rolling'">{{ stageFor }}</template>
                   <TimeText v-else :at="rel.finishedAt" mode="datetime" />
                 </div>
               </div>
               <div class="hashes">
-                <div class="eyebrow">Sadržaj</div>
-                <div class="small">revizija #{{ rel.policy.number }} <HashText :value="rel.policy.hash" /></div>
-                <div v-if="rel.previous" class="small muted">prethodna #{{ rel.previous.number }} <HashText :value="rel.previous.hash" /></div>
+                <div class="eyebrow">Content</div>
+                <div class="small">revision #{{ rel.policy.number }} <HashText :value="rel.policy.hash" /></div>
+                <div v-if="rel.previous" class="small muted">previous #{{ rel.previous.number }} <HashText :value="rel.previous.hash" /></div>
               </div>
             </div>
             <RolloutStages :release="rel" />
@@ -108,31 +108,31 @@ async function halt(payload: { reason: string }) {
             <div v-if="rel.state === 'rolling' && waiting.length" class="callout is-warn">
               <Icon name="clock" />
               <div>
-                <strong>Faza čeka {{ count(waiting.length, 'instancu', 'instance', 'instanci') }}:</strong>
-                {{ waiting.map((i) => i.name).join(', ') }}. Sledeća faza ne počinje dok sve ciljane instance ne potvrde paket.
+                <strong>Stage waiting for {{ count(waiting.length, 'instance', 'instances') }}:</strong>
+                {{ waiting.map((i) => i.name).join(', ') }}. The next stage does not begin until all targeted instances confirm the bundle.
               </div>
             </div>
-            <p v-if="rel.note" class="note"><span class="eyebrow">Napomena operatera</span>{{ rel.note }}</p>
+            <p v-if="rel.note" class="note"><span class="eyebrow">Operator note</span>{{ rel.note }}</p>
           </div>
         </section>
 
         <section class="card">
           <header class="card-head">
             <div>
-              <h2>Instance</h2>
-              <div class="sub">Šta svaka instanca trenutno primenjuje i da li je potvrdila kandidata.</div>
+              <h2>Instances</h2>
+              <div class="sub">What each instance currently enforces and whether it has confirmed the candidate.</div>
             </div>
           </header>
           <div class="table-wrap">
             <table class="table">
               <thead>
                 <tr>
-                  <th>Instanca</th>
-                  <th>Lokacija</th>
-                  <th>U ovoj fazi</th>
-                  <th>Stanje</th>
-                  <th>Primenjuje</th>
-                  <th>Poslednje javljanje</th>
+                  <th>Instance</th>
+                  <th>Site</th>
+                  <th>In this stage</th>
+                  <th>State</th>
+                  <th>Enforcing</th>
+                  <th>Last seen</th>
                 </tr>
               </thead>
               <tbody>
@@ -142,13 +142,13 @@ async function halt(payload: { reason: string }) {
                     <div class="cell-sub">{{ instanceKindLabel(i.kind) }}</div>
                   </td>
                   <td>{{ i.site || '—' }}</td>
-                  <td>{{ i.targeted ? 'Da' : 'Ne' }}</td>
+                  <td>{{ i.targeted ? 'Yes' : 'No' }}</td>
                   <td>
                     <StatusBadge :tone="instanceStatusTone(i.status)" :icon="i.status === 'confirmed' ? 'check' : undefined">{{ instanceStatusLabel(i.status) }}</StatusBadge>
                     <div v-if="i.reason" class="cell-sub">{{ i.reason }}</div>
                   </td>
                   <td>
-                    <template v-if="i.policy">revizija #{{ i.policy.number }} <HashText :value="i.policy.hash" :length="8" /></template>
+                    <template v-if="i.policy">revision #{{ i.policy.number }} <HashText :value="i.policy.hash" :length="8" /></template>
                     <span v-else class="muted">—</span>
                   </td>
                   <td class="nowrap"><TimeText :at="i.lastSeen" /></td>
@@ -158,8 +158,8 @@ async function halt(payload: { reason: string }) {
           </div>
         </section>
 
-        <ReasonDialog :open="haltOpen" title="Zaustavi objavu" confirm-label="Zaustavi objavu" danger :busy="halting.busy.value" :error="halting.error.value" placeholder="Šta ste primetili" @close="haltOpen = false" @submit="halt">
-          <p class="small">Instance koje su već primile kandidata vraćaju se na prethodnu aktivnu reviziju. Zaustavljena objava se ne nastavlja — posle ispravke pokreće se nova.</p>
+        <ReasonDialog :open="haltOpen" title="Halt release" confirm-label="Halt release" danger :busy="halting.busy.value" :error="halting.error.value" placeholder="What you noticed" @close="haltOpen = false" @submit="halt">
+          <p class="small">Instances that already received the candidate return to the previous active revision. A halted release does not resume — after a fix, a new one is started.</p>
         </ReasonDialog>
       </template>
     </DataState>

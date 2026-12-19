@@ -17,7 +17,7 @@ const canCheckpoint = () => session.hasRole(ROLE.operator, ROLE.auditor)
 async function makeCheckpoint() {
   const r = await checkpoint.run(() => api.checkpointAudit())
   if (r) {
-    toast.ok('Kontrolna tačka je zapisana', `Do događaja #${r.checkpoint.seq}.`)
+    toast.ok('Checkpoint recorded', `Up to event #${r.checkpoint.seq}.`)
     await verification.reload()
   }
 }
@@ -29,35 +29,35 @@ defineExpose({ reload: verification.reload })
 <template>
   <section class="card chain" :class="{ 'is-wide': wide }">
     <header class="card-head">
-      <h2>Celovitost traga</h2>
+      <h2>Trail integrity</h2>
       <button type="button" class="btn btn-ghost btn-sm" :disabled="verification.refreshing.value" @click="verification.reload()">
-        <span v-if="verification.refreshing.value" class="spinner" /><Icon v-else name="refresh" />Proveri
+        <span v-if="verification.refreshing.value" class="spinner" /><Icon v-else name="refresh" />Verify
       </button>
     </header>
     <DataState :loading="verification.loading.value" :error="verification.error.value" compact @retry="verification.reload()">
       <div v-if="verification.data.value" class="card-body stack facts">
         <div class="row">
-          <StatusBadge v-if="verification.data.value.result.ok" tone="ok" icon="check">Lanac je ceo</StatusBadge>
-          <StatusBadge v-else tone="danger" icon="alert">Lanac je prekinut</StatusBadge>
-          <StatusBadge v-if="verification.data.value.anchored" tone="ok" icon="lock">Usidren van baze</StatusBadge>
-          <StatusBadge v-else tone="unknown">Nije usidren van baze</StatusBadge>
+          <StatusBadge v-if="verification.data.value.result.ok" tone="ok" icon="check">Chain is intact</StatusBadge>
+          <StatusBadge v-else tone="danger" icon="alert">Chain is broken</StatusBadge>
+          <StatusBadge v-if="verification.data.value.anchored" tone="ok" icon="lock">Anchored outside the database</StatusBadge>
+          <StatusBadge v-else tone="unknown">Not anchored outside the database</StatusBadge>
         </div>
         <div v-if="!verification.data.value.result.ok" class="callout is-danger" role="alert">
           <Icon name="alert" />
-          <div><strong>Provera nije prošla.</strong> {{ verification.data.value.result.problem }}</div>
+          <div><strong>Verification failed.</strong> {{ verification.data.value.result.problem }}</div>
         </div>
         <dl class="kv">
-          <dt>Provereno događaja</dt>
+          <dt>Events verified</dt>
           <dd>{{ fmtNumber(verification.data.value.result.events) }}</dd>
-          <dt>Poslednji događaj</dt>
+          <dt>Last event</dt>
           <dd>#{{ verification.data.value.result.lastSeq }}</dd>
-          <dt>Kontrolne tačke</dt>
+          <dt>Checkpoints</dt>
           <dd>{{ fmtNumber(verification.data.value.result.checkpoints) }}</dd>
         </dl>
         <ErrorNote :error="checkpoint.error.value" />
         <div v-if="canCheckpoint()">
           <button type="button" class="btn btn-sm" :disabled="checkpoint.busy.value" @click="makeCheckpoint">
-            <span v-if="checkpoint.busy.value" class="spinner" />Zapiši kontrolnu tačku
+            <span v-if="checkpoint.busy.value" class="spinner" />Record checkpoint
           </button>
         </div>
       </div>

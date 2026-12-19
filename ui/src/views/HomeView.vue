@@ -64,13 +64,13 @@ function resourceOf(r: string | undefined) {
     <header class="page-head">
       <div>
         <div class="eyebrow">{{ session.state.me?.tenant }} · {{ session.state.environment }}</div>
-        <h1>Stanje zaštite</h1>
-        <p class="lead">Šta je potvrđeno, šta je izloženo i šta još nije poznato — po resursu, bez zbirne ocene.</p>
+        <h1>Protection status</h1>
+        <p class="lead">What is confirmed, what is exposed and what is not yet known — per resource, with no aggregate score.</p>
       </div>
       <div class="row row-tight">
-        <span v-if="overview.loadedAt.value" class="muted small">Osveženo <TimeText :at="overview.loadedAt.value" /></span>
+        <span v-if="overview.loadedAt.value" class="muted small">Refreshed <TimeText :at="overview.loadedAt.value" /></span>
         <button type="button" class="btn btn-sm" :disabled="overview.refreshing.value" @click="refresh">
-          <span v-if="overview.refreshing.value" class="spinner" /><Icon v-else name="refresh" />Osveži
+          <span v-if="overview.refreshing.value" class="spinner" /><Icon v-else name="refresh" />Refresh
         </button>
       </div>
     </header>
@@ -80,45 +80,45 @@ function resourceOf(r: string | undefined) {
         <div v-if="ov.nextStep" class="callout is-info next">
           <Icon name="arrow-right" />
           <div class="grow">
-            <div class="eyebrow">Sledeći korak</div>
+            <div class="eyebrow">Next step</div>
             <div class="next-text">{{ ov.nextStep }}</div>
           </div>
-          <RouterLink v-if="ov.findings > 0" to="/instance" class="btn btn-sm">Otvori nalaze</RouterLink>
+          <RouterLink v-if="ov.findings > 0" to="/instances" class="btn btn-sm">Open findings</RouterLink>
         </div>
 
         <div class="stats">
-          <RouterLink to="/servisi" class="stat">
-            <span class="stat-label"><Icon name="layers" />Servisi</span>
+          <RouterLink to="/services" class="stat">
+            <span class="stat-label"><Icon name="layers" />Services</span>
             <span class="stat-value">{{ ov.services }}</span>
-            <span class="stat-note">{{ ov.revision ? `u aktivnoj reviziji #${ov.revision}` : 'u aktivnoj politici' }}</span>
+            <span class="stat-note">{{ ov.revision ? `in active revision #${ov.revision}` : 'in the active policy' }}</span>
           </RouterLink>
-          <RouterLink to="/servisi" class="stat is-unknown">
-            <span class="stat-label"><Icon name="help" />Nepoznato</span>
+          <RouterLink to="/services" class="stat is-unknown">
+            <span class="stat-label"><Icon name="help" />Unknown</span>
             <span class="stat-value">{{ ov.unknown }}</span>
-            <span class="stat-note">{{ plural(ov.unknown, 'stavka', 'stavke', 'stavki') }} bez dokaza</span>
+            <span class="stat-note">{{ plural(ov.unknown, 'item', 'items') }} without evidence</span>
           </RouterLink>
-          <RouterLink to="/instance" class="stat" :class="{ 'is-danger': ov.findings > 0 }">
-            <span class="stat-label"><Icon name="alert" />Nalazi</span>
+          <RouterLink to="/instances" class="stat" :class="{ 'is-danger': ov.findings > 0 }">
+            <span class="stat-label"><Icon name="alert" />Findings</span>
             <span class="stat-value">{{ ov.findings }}</span>
-            <span class="stat-note">{{ ov.findings ? 'putevi mimo zaštite' : 'nema otvorenih nalaza' }}</span>
+            <span class="stat-note">{{ ov.findings ? 'paths that bypass protection' : 'no open findings' }}</span>
           </RouterLink>
-          <RouterLink to="/pristup/sesije" class="stat">
-            <span class="stat-label"><Icon name="key" />Aktivne sesije</span>
+          <RouterLink to="/access/sessions" class="stat">
+            <span class="stat-label"><Icon name="key" />Active sessions</span>
             <span class="stat-value">{{ ov.activeSessions }}</span>
-            <span class="stat-note">epoha opoziva {{ ov.revocationEpoch }}</span>
+            <span class="stat-note">revocation epoch {{ ov.revocationEpoch }}</span>
           </RouterLink>
-          <RouterLink to="/incidenti" class="stat" :class="{ 'is-danger': ov.openIncidents > 0 }">
-            <span class="stat-label"><Icon name="incident" />Otvoreni incidenti</span>
+          <RouterLink to="/incidents" class="stat" :class="{ 'is-danger': ov.openIncidents > 0 }">
+            <span class="stat-label"><Icon name="incident" />Open incidents</span>
             <span class="stat-value">{{ ov.openIncidents }}</span>
-            <span class="stat-note">{{ ov.openIncidents ? 'čekaju zatvaranje' : 'nijedan nije otvoren' }}</span>
+            <span class="stat-note">{{ ov.openIncidents ? 'awaiting closure' : 'none open' }}</span>
           </RouterLink>
-          <RouterLink to="/instance" class="stat" :class="{ 'is-warn': ov.instances.silent + ov.instances.revocationsBehind > 0 }">
-            <span class="stat-label"><Icon name="server" />Instance</span>
+          <RouterLink to="/instances" class="stat" :class="{ 'is-warn': ov.instances.silent + ov.instances.revocationsBehind > 0 }">
+            <span class="stat-label"><Icon name="server" />Instances</span>
             <span class="stat-value">{{ ov.instances.total - ov.instances.silent }}<small> / {{ ov.instances.total }}</small></span>
             <span class="stat-note">
-              <template v-if="ov.instances.silent">{{ count(ov.instances.silent, 'ne odgovara', 'ne odgovaraju', 'ne odgovara') }}</template>
-              <template v-else>sve se javljaju</template>
-              <template v-if="ov.instances.revocationsBehind"> · {{ ov.instances.revocationsBehind }} kasni sa opozivima</template>
+              <template v-if="ov.instances.silent">{{ count(ov.instances.silent, 'not responding', 'not responding') }}</template>
+              <template v-else>all reporting</template>
+              <template v-if="ov.instances.revocationsBehind"> · {{ ov.instances.revocationsBehind }} behind on revocations</template>
             </span>
           </RouterLink>
         </div>
@@ -128,44 +128,44 @@ function resourceOf(r: string | undefined) {
             <section class="card">
               <header class="card-head">
                 <div>
-                  <h2>Zaštita po resursu</h2>
-                  <div class="sub">Nivo koji dokazi podržavaju i najgori potvrđen ishod preuzetog procesa.</div>
+                  <h2>Protection by resource</h2>
+                  <div class="sub">The level the evidence supports and the worst confirmed outcome of a compromised workload.</div>
                 </div>
-                <RouterLink to="/servisi" class="btn btn-ghost btn-sm">Svi servisi<Icon name="chevron-right" /></RouterLink>
+                <RouterLink to="/services" class="btn btn-ghost btn-sm">All services<Icon name="chevron-right" /></RouterLink>
               </header>
-              <DataState :loading="services.loading.value" :error="services.error.value" :empty="list.length === 0" icon="layers" empty-title="Nijedan servis nije opisan" empty-text="Aktivna politika ne sadrži nijedan servis." @retry="services.reload()">
+              <DataState :loading="services.loading.value" :error="services.error.value" :empty="list.length === 0" icon="layers" empty-title="No services described" empty-text="The active policy contains no services." @retry="services.reload()">
                 <div class="table-wrap">
                   <table class="table">
                     <thead>
                       <tr>
-                        <th>Resurs</th>
-                        <th>Nivo pokrivenosti</th>
-                        <th>Šta je izloženo</th>
-                        <th class="right" title="Stavke bez dokaza i putevi mimo zaštite">Otvoreno</th>
+                        <th>Resource</th>
+                        <th>Coverage level</th>
+                        <th>What is exposed</th>
+                        <th class="right" title="Items without evidence and paths that bypass protection">Open</th>
                       </tr>
                     </thead>
                     <tbody>
-                      <tr v-for="s in list" :key="s.name" class="is-clickable" @click="router.push(`/kompromitacija/${encodeURIComponent(s.name)}`)">
+                      <tr v-for="s in list" :key="s.name" class="is-clickable" @click="router.push(`/exposure/${encodeURIComponent(s.name)}`)">
                         <td class="res">
                           <div class="row row-tight">
-                            <RouterLink :to="`/kompromitacija/${encodeURIComponent(s.name)}`" class="cell-main svc-link" @click.stop>{{ s.name }}</RouterLink>
+                            <RouterLink :to="`/exposure/${encodeURIComponent(s.name)}`" class="cell-main svc-link" @click.stop>{{ s.name }}</RouterLink>
                             <span v-if="s.exposure === 'public'" class="tag is-info">{{ exposureLabel(s.exposure) }}</span>
-                            <span v-if="s.critical" class="tag">Kritičan</span>
-                            <span v-if="s.frozen" class="tag is-danger">Zamrznut</span>
+                            <span v-if="s.critical" class="tag">Critical</span>
+                            <span v-if="s.frozen" class="tag is-danger">Frozen</span>
                           </div>
                           <div class="cell-sub">{{ s.owner }} · {{ s.site }}</div>
                         </td>
                         <td>
                           <LevelBadge :level="s.coverage.level" :name="s.coverage.name" />
-                          <div class="cell-sub">Preostaje: {{ s.coverage.residual }}</div>
+                          <div class="cell-sub">Residual: {{ s.coverage.residual }}</div>
                         </td>
                         <td class="worst">
                           <StatusBadge v-if="s.worstSeverity" :tone="severityTone(s.worstSeverity)">{{ severityLabel(s.worstSeverity) }}</StatusBadge>
                           <div :class="{ muted: !s.worstSeverity }">{{ s.worst }}</div>
                         </td>
                         <td class="right open">
-                          <StatusBadge v-if="s.unknown" tone="unknown" :title="`Nepoznato: ${s.unknown}`"><span class="sr-only">Nepoznato: </span>{{ s.unknown }}</StatusBadge>
-                          <StatusBadge v-if="s.findings" tone="danger" icon="alert" :title="`Nalazi: ${s.findings}`"><span class="sr-only">Nalazi: </span>{{ s.findings }}</StatusBadge>
+                          <StatusBadge v-if="s.unknown" tone="unknown" :title="`Unknown: ${s.unknown}`"><span class="sr-only">Unknown: </span>{{ s.unknown }}</StatusBadge>
+                          <StatusBadge v-if="s.findings" tone="danger" icon="alert" :title="`Findings: ${s.findings}`"><span class="sr-only">Findings: </span>{{ s.findings }}</StatusBadge>
                           <span v-if="!s.unknown && !s.findings" class="muted">—</span>
                         </td>
                       </tr>
@@ -178,24 +178,24 @@ function resourceOf(r: string | undefined) {
             <section class="card">
               <header class="card-head">
                 <div>
-                  <h2>Nedavna odbijanja</h2>
-                  <div class="sub">Poslednji zahtevi koje je politika odbila, iz revizionog traga.</div>
+                  <h2>Recent denials</h2>
+                  <div class="sub">The latest requests the policy denied, from the audit trail.</div>
                 </div>
-                <RouterLink v-if="canAudit" :to="{ path: '/revizija', query: { ishod: 'deny' } }" class="btn btn-ghost btn-sm">Ceo trag<Icon name="chevron-right" /></RouterLink>
+                <RouterLink v-if="canAudit" :to="{ path: '/audit', query: { outcome: 'deny' } }" class="btn btn-ghost btn-sm">Full trail<Icon name="chevron-right" /></RouterLink>
               </header>
               <div v-if="!canAudit" class="state compact">
                 <span class="state-icon"><Icon name="lock" /></span>
-                <p>Revizioni trag čitaju revizor, bezbednosni pregled i operater.</p>
+                <p>The audit trail is read by the auditor, security reviewer and operator roles.</p>
               </div>
-              <DataState v-else :loading="denials.loading.value" :error="denials.error.value" :empty="!denials.data.value?.events.length" compact empty-title="Nema odbijenih zahteva" empty-text="Trag ne sadrži nijedno odbijanje." @retry="denials.reload()">
+              <DataState v-else :loading="denials.loading.value" :error="denials.error.value" :empty="!denials.data.value?.events.length" compact empty-title="No denied requests" empty-text="The trail contains no denials." @retry="denials.reload()">
                 <div class="table-wrap">
                   <table class="table">
                     <thead>
                       <tr>
-                        <th>Vreme</th>
-                        <th>Ko</th>
-                        <th>Šta</th>
-                        <th>Razlog odbijanja</th>
+                        <th>Time</th>
+                        <th>Who</th>
+                        <th>What</th>
+                        <th>Denial reason</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -218,21 +218,21 @@ function resourceOf(r: string | undefined) {
           <div class="stack stack-lg">
             <section class="card">
               <header class="card-head">
-                <h2>Politika i objava</h2>
-                <RouterLink to="/politike" class="btn btn-ghost btn-sm">Politike<Icon name="chevron-right" /></RouterLink>
+                <h2>Policy and release</h2>
+                <RouterLink to="/policies" class="btn btn-ghost btn-sm">Policies<Icon name="chevron-right" /></RouterLink>
               </header>
               <div class="card-body stack">
                 <dl class="kv">
-                  <dt>Aktivna revizija</dt>
+                  <dt>Active revision</dt>
                   <dd v-if="ov.rollout.stable">
-                    <RouterLink :to="`/politike/${ov.rollout.stable.number}`"><strong>#{{ ov.rollout.stable.number }}</strong></RouterLink>
+                    <RouterLink :to="`/policies/${ov.rollout.stable.number}`"><strong>#{{ ov.rollout.stable.number }}</strong></RouterLink>
                     <HashText :value="ov.rollout.stable.hash" class="hash-gap" />
                   </dd>
-                  <dd v-else class="muted">Nijedna politika nije objavljena</dd>
+                  <dd v-else class="muted">No policy has been published</dd>
                   <template v-if="ov.rollout.candidate">
-                    <dt>Kandidat</dt>
+                    <dt>Candidate</dt>
                     <dd>
-                      <RouterLink :to="`/politike/${ov.rollout.candidate.number}`"><strong>#{{ ov.rollout.candidate.number }}</strong></RouterLink>
+                      <RouterLink :to="`/policies/${ov.rollout.candidate.number}`"><strong>#{{ ov.rollout.candidate.number }}</strong></RouterLink>
                       <HashText :value="ov.rollout.candidate.hash" class="hash-gap" />
                     </dd>
                   </template>
@@ -242,27 +242,27 @@ function resourceOf(r: string | undefined) {
                   <DataState :loading="release.loading.value" :error="release.error.value" compact :rows="2" @retry="release.reload()">
                     <div v-if="release.data.value" class="stack">
                       <div class="spread">
-                        <span class="label">Postepena objava</span>
+                        <span class="label">Staged release</span>
                         <StatusBadge :tone="releaseStateTone(release.data.value.release.state)">{{ releaseStateLabel(release.data.value.release.state) }}</StatusBadge>
                       </div>
                       <RolloutStages :release="release.data.value.release" />
                       <div class="row row-tight">
                         <span v-for="[status, n] in releaseCounts" :key="status" class="chip count-chip">{{ n }} · {{ instanceStatusLabel(status).toLowerCase() }}</span>
                       </div>
-                      <RouterLink :to="`/objave/${releaseId}`" class="btn btn-sm">Otvori objavu</RouterLink>
+                      <RouterLink :to="`/releases/${releaseId}`" class="btn btn-sm">Open release</RouterLink>
                     </div>
                   </DataState>
                 </template>
-                <p v-else class="muted small">Nema objave u toku.</p>
+                <p v-else class="muted small">No release in progress.</p>
               </div>
             </section>
 
             <section class="card">
               <header class="card-head">
-                <h2>Instance i zdravlje</h2>
-                <RouterLink to="/instance" class="btn btn-ghost btn-sm">Sve instance<Icon name="chevron-right" /></RouterLink>
+                <h2>Instances and health</h2>
+                <RouterLink to="/instances" class="btn btn-ghost btn-sm">All instances<Icon name="chevron-right" /></RouterLink>
               </header>
-              <DataState :loading="instances.loading.value" :error="instances.error.value" :empty="!instances.data.value?.instances.length" compact icon="server" empty-title="Nijedna instanca se nije javila" @retry="instances.reload()">
+              <DataState :loading="instances.loading.value" :error="instances.error.value" :empty="!instances.data.value?.instances.length" compact icon="server" empty-title="No instance has reported" @retry="instances.reload()">
                 <div class="card-body stack">
                   <div class="row row-tight">
                     <StatusBadge v-for="[h, n] in health" :key="h" :tone="healthTone(h)" :icon="h === 'healthy' ? 'check' : undefined">{{ n }} · {{ healthLabel(h).toLowerCase() }}</StatusBadge>
@@ -271,18 +271,18 @@ function resourceOf(r: string | undefined) {
                     <li v-for="i in unhealthy" :key="i.name">
                       <div class="spread">
                         <span class="cell-main">{{ i.name }}</span>
-                        <span class="muted small">javila se <TimeText :at="i.lastSeen" /></span>
+                        <span class="muted small">last seen <TimeText :at="i.lastSeen" /></span>
                       </div>
-                      <div class="muted small">{{ healthLabel(i.health) }}<template v-if="i.active"> · radi sa revizijom #{{ i.active.number }}</template></div>
+                      <div class="muted small">{{ healthLabel(i.health) }}<template v-if="i.active"> · running revision #{{ i.active.number }}</template></div>
                     </li>
                   </ul>
-                  <p v-else class="muted small">Sve instance su potvrdile poslednji paket i poslednju epohu opoziva.</p>
+                  <p v-else class="muted small">All instances have confirmed the latest bundle and the latest revocation epoch.</p>
                 </div>
               </DataState>
             </section>
 
             <section class="card">
-              <header class="card-head"><h2>Raspodela nivoa</h2></header>
+              <header class="card-head"><h2>Level distribution</h2></header>
               <div class="card-body">
                 <ul class="levels">
                   <li v-for="l in levels" :key="l.level">

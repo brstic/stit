@@ -18,14 +18,14 @@ const total = computed(() => (s.value ? s.value.confirmed.length + s.value.pendi
     <Icon :name="s.complete ? 'check-circle' : 'clock'" />
     <div class="grow stack stack-sm">
       <div>
-        <strong>{{ subject ? `${subject}: ` : '' }}opoziv (epoha {{ s.epoch }}) — {{ s.complete ? 'potvrdile su sve instance' : `potvrdilo ${s.confirmed.length} od ${total} instanci` }}</strong>
+        <strong>{{ subject ? `${subject}: ` : '' }}revocation (epoch {{ s.epoch }}) — {{ s.complete ? 'confirmed by all instances' : `confirmed by ${s.confirmed.length} of ${total} instances` }}</strong>
       </div>
       <span class="meter" :class="{ 'is-warn': !s.complete }" aria-hidden="true"><i :style="{ width: `${total ? (s.confirmed.length / total) * 100 : 0}%` }" /></span>
-      <div v-if="s.pending.length" class="small">Još nisu potvrdile: {{ s.pending.join(', ') }}. Dok instanca ne potvrdi, kod nje važi ono što je imala do isteka paketa.</div>
+      <div v-if="s.pending.length" class="small">Not yet confirmed by: {{ s.pending.join(', ') }}. Until an instance confirms, what it had remains in effect there until its bundle expires.</div>
     </div>
   </div>
   <div v-else-if="status.error.value" class="callout is-warn" role="status">
     <Icon name="alert" />
-    <div>Opoziv je prihvaćen (epoha {{ epoch }}), ali stanje potvrda trenutno nije dostupno.</div>
+    <div>The revocation was accepted (epoch {{ epoch }}), but the confirmation status is currently unavailable.</div>
   </div>
 </template>

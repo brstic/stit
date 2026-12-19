@@ -39,7 +39,7 @@ function stateOf(d: Delegation): State {
   const end = toDate(d.expiresAt)
   return end && end.getTime() <= now.value ? 'expired' : 'active'
 }
-const stateLabel: Record<State, string> = { active: 'Aktivan', expired: 'Istekao', revoked: 'Opozvan' }
+const stateLabel: Record<State, string> = { active: 'Active', expired: 'Expired', revoked: 'Revoked' }
 const stateTone: Record<State, Tone> = { active: 'info', expired: 'neutral', revoked: 'danger' }
 
 // A task and the tasks its agent handed on, as the tree the API describes
@@ -80,7 +80,7 @@ async function revoke(payload: { reason: string; incident: string }) {
   if (r) {
     target.value = null
     lastEpoch.value = { epoch: r.epoch, subject: d.agent }
-    toast.ok('Zadatak je opozvan', `Prekinuto: ${count(r.ended.length, 'zadatak', 'zadatka', 'zadataka')} u ovom stablu.`)
+    toast.ok('Task revoked', `Ended: ${count(r.ended.length, 'task', 'tasks')} in this tree.`)
     await delegations.reload()
   }
 }
@@ -94,19 +94,19 @@ const budgetShare = (d: Delegation) => (d.budget > 0 ? Math.min(100, (d.spent / 
     <div class="callout">
       <Icon name="bot" />
       <div>
-        AI agent radi u ime osobe, sa alatima i budžetom koji mu je ta osoba dala. Podzadatak nikad nema više od roditelja, a opoziv zadatka prekida i sve ispod njega.
-        <template v-if="!seesAll"> Prikazani su samo zadaci koje ste vi pokrenuli.</template>
+        An AI agent acts on behalf of a person, with the tools and budget that person gave it. A subtask never has more than its parent, and revoking a task also ends everything below it.
+        <template v-if="!seesAll"> Only tasks you started are shown.</template>
       </div>
     </div>
 
-    <DataState :loading="delegations.loading.value" :error="delegations.error.value" :empty="trees.length === 0" :rows="5" icon="bot" empty-title="Nema delegiranih zadataka" empty-text="Kada neko poveri zadatak AI agentu, stablo zadatka se pojavljuje ovde." @retry="delegations.reload()">
+    <DataState :loading="delegations.loading.value" :error="delegations.error.value" :empty="trees.length === 0" :rows="5" icon="bot" empty-title="No delegated tasks" empty-text="When someone hands a task to an AI agent, the task tree appears here." @retry="delegations.reload()">
       <section v-for="t in trees" :key="t.root.id" class="card">
         <header class="card-head">
           <div class="grow">
             <h2>{{ t.root.task }}</h2>
-            <div class="sub">u ime <Who :subject="t.root.owner" plain /> · pokrenut <TimeText :at="t.root.createdAt" mode="datetime" /> · {{ count(t.rows.length, 'zadatak', 'zadatka', 'zadataka') }} u stablu, aktivnih {{ t.active }}</div>
+            <div class="sub">on behalf of <Who :subject="t.root.owner" plain /> · started <TimeText :at="t.root.createdAt" mode="datetime" /> · {{ count(t.rows.length, 'task', 'tasks') }} in the tree, {{ t.active }} active</div>
           </div>
-          <button v-if="canRevoke(t.root)" type="button" class="btn btn-danger-quiet btn-sm" @click="target = t.root"><Icon name="ban" />Opozovi celo stablo</button>
+          <button v-if="canRevoke(t.root)" type="button" class="btn btn-danger-quiet btn-sm" @click="target = t.root"><Icon name="ban" />Revoke the whole tree</button>
         </header>
         <ul class="tree">
           <li v-for="r in t.rows" :key="r.d.id" class="node" :class="`is-${stateOf(r.d)}`">
@@ -118,7 +118,7 @@ const budgetShare = (d: Delegation) => (d.budget > 0 ? Math.min(100, (d.spent / 
             <div class="grow node-main">
               <div class="row row-tight">
                 <span class="agent">{{ r.d.agent }}</span>
-                <span class="muted small">dubina {{ r.d.depth }}</span>
+                <span class="muted small">depth {{ r.d.depth }}</span>
                 <StatusBadge :tone="stateTone[stateOf(r.d)]">{{ stateLabel[stateOf(r.d)] }}</StatusBadge>
               </div>
               <div v-if="r.d.id !== t.root.id" class="task">{{ r.d.task }}</div>
@@ -127,16 +127,16 @@ const budgetShare = (d: Delegation) => (d.budget > 0 ? Math.min(100, (d.spent / 
               </div>
             </div>
             <div class="budget">
-              <div class="budget-text">{{ r.d.spent }} / {{ r.d.budget }} <span class="muted">poziva</span></div>
-              <span class="meter" :class="{ 'is-warn': budgetShare(r.d) >= 80 && budgetShare(r.d) < 100, 'is-danger': budgetShare(r.d) >= 100 }" role="img" :aria-label="`Potrošeno ${r.d.spent} od ${r.d.budget}`"><i :style="{ width: `${budgetShare(r.d)}%` }" /></span>
+              <div class="budget-text">{{ r.d.spent }} / {{ r.d.budget }} <span class="muted">calls</span></div>
+              <span class="meter" :class="{ 'is-warn': budgetShare(r.d) >= 80 && budgetShare(r.d) < 100, 'is-danger': budgetShare(r.d) >= 100 }" role="img" :aria-label="`Spent ${r.d.spent} of ${r.d.budget}`"><i :style="{ width: `${budgetShare(r.d)}%` }" /></span>
             </div>
             <div class="when">
-              <template v-if="stateOf(r.d) === 'revoked'">opozvan <TimeText :at="r.d.revokedAt" /></template>
-              <template v-else-if="stateOf(r.d) === 'expired'">istekao <TimeText :at="r.d.expiresAt" /></template>
-              <template v-else>ističe <TimeText :at="r.d.expiresAt" /></template>
+              <template v-if="stateOf(r.d) === 'revoked'">revoked <TimeText :at="r.d.revokedAt" /></template>
+              <template v-else-if="stateOf(r.d) === 'expired'">expired <TimeText :at="r.d.expiresAt" /></template>
+              <template v-else>expires <TimeText :at="r.d.expiresAt" /></template>
             </div>
             <div class="act">
-              <button v-if="r.d.id !== t.root.id && canRevoke(r.d)" type="button" class="btn btn-ghost btn-sm" @click="target = r.d">Opozovi</button>
+              <button v-if="r.d.id !== t.root.id && canRevoke(r.d)" type="button" class="btn btn-ghost btn-sm" @click="target = r.d">Revoke</button>
             </div>
           </li>
         </ul>
@@ -145,25 +145,25 @@ const budgetShare = (d: Delegation) => (d.budget > 0 ? Math.min(100, (d.spent / 
 
     <ReasonDialog
       :open="!!target"
-      title="Opozovi zadatak"
-      confirm-label="Opozovi zadatak"
+      title="Revoke task"
+      confirm-label="Revoke task"
       danger
       :busy="revoking.busy.value"
       :error="revoking.error.value"
       :incidents="isAdmin ? openIncidents : undefined"
-      placeholder="Zašto se zadatak prekida"
+      placeholder="Why the task is being ended"
       @close="target = null"
       @submit="revoke"
     >
       <dl v-if="target" class="kv">
         <dt>Agent</dt>
         <dd>{{ target.agent }}</dd>
-        <dt>Zadatak</dt>
+        <dt>Task</dt>
         <dd>{{ target.task }}</dd>
-        <dt>U ime</dt>
+        <dt>On behalf of</dt>
         <dd>{{ target.owner }}</dd>
       </dl>
-      <p class="small">Opoziv prekida ovaj zadatak i sve podzadatke ispod njega. Agent više ne može da koristi ključ zadatka.</p>
+      <p class="small">Revocation ends this task and all subtasks below it. The agent can no longer use the task key.</p>
     </ReasonDialog>
   </div>
 </template>

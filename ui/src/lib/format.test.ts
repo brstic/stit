@@ -8,10 +8,11 @@ describe('format', () => {
     expect(toDate('2026-12-17T22:55:51+01:00')?.toISOString()).toBe('2026-12-17T21:55:51.000Z')
   })
 
-  it('uses the three Serbian plural forms', () => {
-    const f = (n: number) => plural(n, 'instanca', 'instance', 'instanci')
-    expect([1, 2, 4, 5, 11, 12, 21, 22, 25, 101].map(f)).toEqual(['instanca', 'instance', 'instance', 'instanci', 'instanci', 'instanci', 'instanca', 'instance', 'instanci', 'instanca'])
-    expect(count(3, 'sesija', 'sesije', 'sesija')).toBe('3 sesije')
+  it('uses the two English plural forms', () => {
+    const f = (n: number) => plural(n, 'instance', 'instances')
+    expect([0, 1, 2, 5, 11, 21, 101].map(f)).toEqual(['instances', 'instance', 'instances', 'instances', 'instances', 'instances', 'instances'])
+    expect(count(1, 'session', 'sessions')).toBe('1 session')
+    expect(count(3, 'session', 'sessions')).toBe('3 sessions')
   })
 
   it('writes spans in at most two units', () => {
@@ -24,9 +25,9 @@ describe('format', () => {
 
   it('says when something happened or will happen', () => {
     const now = Date.parse('2026-12-17T12:00:00Z')
-    expect(fmtRelative('2026-12-17T11:55:00Z', now)).toBe('pre 5 min')
-    expect(fmtRelative('2026-12-17T12:20:00Z', now)).toBe('za 20 min')
-    expect(fmtRelative('2026-12-17T12:00:03Z', now)).toBe('upravo')
+    expect(fmtRelative('2026-12-17T11:55:00Z', now)).toBe('5 min ago')
+    expect(fmtRelative('2026-12-17T12:20:00Z', now)).toBe('in 20 min')
+    expect(fmtRelative('2026-12-17T12:00:03Z', now)).toBe('just now')
     expect(fmtRelative(undefined, now)).toBe('—')
   })
 

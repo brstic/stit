@@ -62,19 +62,19 @@ describe('sign-in', () => {
       return new Response(JSON.stringify({ id_token: jwt({ sub: 'oto', nonce, exp: 99 }) }))
     }) as typeof fetch
 
-    const url = new URL(await prepareSignIn(cfg, { origin, returnTo: '/politike/2', hint: 'oto', storage, fetch: fetchFn }))
+    const url = new URL(await prepareSignIn(cfg, { origin, returnTo: '/policies/2', hint: 'oto', storage, fetch: fetchFn }))
     expect(url.origin + url.pathname).toBe('http://localhost:5173/idp/authorize')
     const q = url.searchParams
     expect(q.get('response_type')).toBe('code')
     expect(q.get('client_id')).toBe('stit-console')
-    expect(q.get('redirect_uri')).toBe('http://localhost:5173/prijava/povratak')
+    expect(q.get('redirect_uri')).toBe('http://localhost:5173/sign-in/callback')
     expect(q.get('code_challenge_method')).toBe('S256')
     expect(q.get('login_hint')).toBe('oto')
     expect(q.get('code_challenge')!.length).toBeGreaterThanOrEqual(43)
     nonce = q.get('nonce')!
 
     const result = await completeSignIn(cfg, new URLSearchParams({ code: 'c-1', state: q.get('state')! }), { origin, storage, fetch: fetchFn })
-    expect(result.returnTo).toBe('/politike/2')
+    expect(result.returnTo).toBe('/policies/2')
     expect(readClaims(result.idToken)?.sub).toBe('oto')
     const exchange = new URLSearchParams(seen[seen.length - 1]!.body)
     expect(seen[seen.length - 1]!.url).toBe('http://localhost:5173/idp/token')

@@ -423,7 +423,7 @@ func (s *Server) absorbInventory(tx store.Tx, env string, inst *Instance, raw js
 		if len(open) > 0 {
 			sort.Strings(open)
 			f := exposure.Finding{ID: fid, Kind: "direct-listener", Subject: name, Severity: "high", SeenAt: now,
-				Detail: "sluša van loopback adrese: " + strings.Join(open, ", ") + " — put mimo konektora zavisi od pravila mreže koja nisu proverena"}
+				Detail: "listens outside the loopback address: " + strings.Join(open, ", ") + " — a path around the connector depends on network rules that have not been verified"}
 			if _, err := tx.PutDoc(kindFinding, envID(env, fid), f, store.AnyVersion); err != nil {
 				return err
 			}
@@ -435,12 +435,12 @@ func (s *Server) absorbInventory(tx store.Tx, env string, inst *Instance, raw js
 		for _, fam := range []string{"ipv4", "ipv6"} {
 			passed := len(open) == 0 && len(seen) > 0
 			id := "path-" + fam + "-" + inst.Name + "-" + name
-			detail := "sluša samo na loopback adresi"
+			detail := "listens on the loopback address only"
 			if !seen[fam] {
-				detail = "nema slušaoca za ovu familiju adresa"
+				detail = "no listener for this address family"
 			}
 			if !passed {
-				detail = "slušalac je dostupan van loopback adrese"
+				detail = "a listener is reachable outside the loopback address"
 			}
 			doc := evidenceDoc{Evidence: exposure.Evidence{
 				Subject: name, Claim: exposure.ClaimPath(fam), Passed: passed, Active: true, PolicyHash: res.Hash, Network: exposure.NetworkFingerprint(svc),

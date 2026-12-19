@@ -12,7 +12,7 @@ defineProps<{ coverage: Coverage }>()
 <template>
   <ul class="checks">
     <li v-for="(c, i) in coverage.checks" :key="i" :class="`is-${c.status}`">
-      <span class="lvl" :title="`Uslov za nivo ${c.level}`">N{{ c.level }}</span>
+      <span class="lvl" :title="`Requirement for level ${c.level}`">L{{ c.level }}</span>
       <div class="grow">
         <div class="name">{{ c.name }}</div>
         <div v-if="c.detail" class="detail">{{ c.detail }}</div>
@@ -20,7 +20,7 @@ defineProps<{ coverage: Coverage }>()
       <StatusBadge :tone="checkStatusTone(c.status)" :icon="c.status === 'ok' ? 'check' : undefined">{{ checkStatusLabel(c.status) }}</StatusBadge>
     </li>
   </ul>
-  <p v-if="coverage.evidenceAge" class="age muted">Najstariji dokaz na koji se nivo oslanja star je {{ fmtGoDuration(coverage.evidenceAge) }}.</p>
+  <p v-if="coverage.evidenceAge" class="age muted">The oldest evidence this level relies on is {{ fmtGoDuration(coverage.evidenceAge) }} old.</p>
 </template>
 
 <style scoped>

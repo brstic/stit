@@ -19,7 +19,7 @@ const breaks = computed(() => props.report.breaksManagement ?? [])
     <div v-if="breaks.length" class="callout is-danger" role="alert">
       <Icon name="alert" />
       <div>
-        <strong>Kandidat prekida upravljački pristup.</strong> Objava bi bila odbijena:
+        <strong>The candidate breaks management access.</strong> The release would be refused:
         <ul class="bullets">
           <li v-for="b in breaks" :key="b">{{ b }}</li>
         </ul>
@@ -29,36 +29,36 @@ const breaks = computed(() => props.report.breaksManagement ?? [])
     <div class="sim-stats">
       <div>
         <span class="n">{{ fmtNumber(report.samples) }}</span>
-        <span class="l">zabeleženih odluka</span>
+        <span class="l">recorded decisions</span>
       </div>
       <div>
         <span class="n">{{ fmtNumber(report.unchanged) }}</span>
-        <span class="l">bez promene</span>
+        <span class="l">unchanged</span>
       </div>
       <div :class="{ warn: report.newDenials > 0 }">
         <span class="n">{{ fmtNumber(report.newDenials) }}</span>
-        <span class="l">novih odbijanja</span>
+        <span class="l">new denials</span>
       </div>
       <div :class="{ danger: report.newAllows > 0 }">
         <span class="n">{{ fmtNumber(report.newAllows) }}</span>
-        <span class="l">novih dozvola</span>
+        <span class="l">new allows</span>
       </div>
     </div>
-    <p v-if="report.samples > 0 && report.from" class="muted small">Uzorak: odluke od {{ fmtDateTime(report.from) }} do {{ fmtDateTime(report.to) }}.</p>
-    <p v-else-if="report.samples === 0" class="muted small">U izabranom periodu nema zabeleženih odluka; simulacija poredi samo prava dve politike.</p>
+    <p v-if="report.samples > 0 && report.from" class="muted small">Sample: decisions from {{ fmtDateTime(report.from) }} to {{ fmtDateTime(report.to) }}.</p>
+    <p v-else-if="report.samples === 0" class="muted small">There are no recorded decisions in the selected period; the simulation compares only the rights of the two policies.</p>
 
     <section v-if="changes.length" class="stack stack-sm">
-      <h4>Odluke koje bi se promenile</h4>
+      <h4>Decisions that would change</h4>
       <div class="table-wrap bordered">
         <table class="table">
           <thead>
             <tr>
-              <th>Subjekat</th>
-              <th>Radnja</th>
-              <th>Resurs</th>
-              <th>Sada</th>
-              <th>Sa kandidatom</th>
-              <th class="right">Broj</th>
+              <th>Subject</th>
+              <th>Action</th>
+              <th>Resource</th>
+              <th>Now</th>
+              <th>With candidate</th>
+              <th class="right">Count</th>
             </tr>
           </thead>
           <tbody>
@@ -79,23 +79,23 @@ const breaks = computed(() => props.report.breaksManagement ?? [])
 
     <div class="grid cols-2">
       <section class="stack stack-sm">
-        <h4>Prava koja se dodaju <span class="muted">({{ added.length }})</span></h4>
+        <h4>Rights added <span class="muted">({{ added.length }})</span></h4>
         <ul v-if="added.length" class="rights">
           <li v-for="r in added" :key="r" class="is-add"><span aria-hidden="true">+</span>{{ r }}</li>
         </ul>
-        <p v-else class="muted small">Kandidat ne dodaje nijedno pravo.</p>
+        <p v-else class="muted small">The candidate adds no rights.</p>
       </section>
       <section class="stack stack-sm">
-        <h4>Prava koja se uklanjaju <span class="muted">({{ removed.length }})</span></h4>
+        <h4>Rights removed <span class="muted">({{ removed.length }})</span></h4>
         <ul v-if="removed.length" class="rights">
           <li v-for="r in removed" :key="r" class="is-del"><span aria-hidden="true">−</span>{{ r }}</li>
         </ul>
-        <p v-else class="muted small">Kandidat ne uklanja nijedno pravo.</p>
+        <p v-else class="muted small">The candidate removes no rights.</p>
       </section>
     </div>
 
     <details v-if="blind.length" class="disclosure blind">
-      <summary>{{ count(blind.length, 'slepa tačka', 'slepe tačke', 'slepih tačaka') }} — pravila za koja nema zabeleženih odluka</summary>
+      <summary>{{ count(blind.length, 'blind spot', 'blind spots') }} — rules with no recorded decisions</summary>
       <div class="callout is-unknown">
         <Icon name="help" />
         <ul class="bullets grow">

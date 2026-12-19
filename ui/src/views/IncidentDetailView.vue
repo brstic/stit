@@ -33,9 +33,9 @@ type Measure = 'freeze-service' | 'unfreeze-service' | 'end-sessions'
 const measure = ref<Measure | null>(null)
 const containing = useAction()
 const measureText: Record<Measure, { title: string; confirm: string; lead: string; danger: boolean }> = {
-  'freeze-service': { title: 'Zamrzni servis', confirm: 'Zamrzni servis', lead: 'Sve sesije servisa se prekidaju, a novi zahtevi se odbijaju dok se servis ne odmrzne.', danger: true },
-  'unfreeze-service': { title: 'Odmrzni servis', confirm: 'Odmrzni servis', lead: 'Servis ponovo prima zahteve po važećoj politici. Prekinute sesije se ne vraćaju: korisnici otvaraju nove.', danger: false },
-  'end-sessions': { title: 'Prekini sesije servisa', confirm: 'Prekini sesije', lead: 'Sve aktivne sesije servisa se prekidaju. Servis ostaje dostupan za nove zahteve.', danger: true },
+  'freeze-service': { title: 'Freeze service', confirm: 'Freeze service', lead: 'All sessions of the service are ended, and new requests are denied until the service is unfrozen.', danger: true },
+  'unfreeze-service': { title: 'Unfreeze service', confirm: 'Unfreeze service', lead: 'The service accepts requests again under the current policy. Ended sessions are not restored: users open new ones.', danger: false },
+  'end-sessions': { title: 'End service sessions', confirm: 'End sessions', lead: 'All active sessions of the service are ended. The service remains available for new requests.', danger: true },
 }
 async function contain(payload: { reason: string }) {
   const m = measure.value
@@ -46,7 +46,7 @@ async function contain(payload: { reason: string }) {
     measure.value = null
     if (m !== 'unfreeze-service') followed.value = { epoch: r.epoch, subject: r.service }
     const ended = r.endedSessions?.length ?? 0
-    toast.ok(m === 'unfreeze-service' ? `Servis ${r.service} je odmrznut` : m === 'freeze-service' ? `Servis ${r.service} je zamrznut` : `Sesije servisa ${r.service} su prekinute`, m === 'unfreeze-service' ? undefined : `Prekinuto: ${count(ended, 'sesija', 'sesije', 'sesija')}.`)
+    toast.ok(m === 'unfreeze-service' ? `Service ${r.service} unfrozen` : m === 'freeze-service' ? `Service ${r.service} frozen` : `Sessions of service ${r.service} ended`, m === 'unfreeze-service' ? undefined : `Ended: ${count(ended, 'session', 'sessions')}.`)
     await detail.reload()
   }
 }
@@ -64,7 +64,7 @@ async function revokeSubject(payload: { reason: string }) {
     subjectOpen.value = false
     subject.value = ''
     followed.value = { epoch: r.epoch, subject: who }
-    toast.ok(`Pristup za ${who} je opozvan`)
+    toast.ok(`Access for ${who} revoked`)
     await detail.reload()
   }
 }
@@ -84,7 +84,7 @@ async function closeIncident() {
   const r = await closing.run(() => api.closeIncident(i.id, { summary: summary.value.trim(), recovered: steps }))
   if (r) {
     closeOpen.value = false
-    toast.ok('Incident je zatvoren')
+    toast.ok('Incident closed')
     await detail.reload()
   }
 }
@@ -92,7 +92,7 @@ async function closeIncident() {
 
 <template>
   <div class="page">
-    <RouterLink to="/incidenti" class="back-link"><Icon name="arrow-right" />Centar za incidente</RouterLink>
+    <RouterLink to="/incidents" class="back-link"><Icon name="arrow-right" />Incident center</RouterLink>
 
     <DataState :loading="detail.loading.value" :error="detail.error.value" :rows="6" @retry="detail.reload()">
       <template v-if="inc && detail.data.value">
@@ -101,19 +101,19 @@ async function closeIncident() {
             <div class="page-title-row">
               <h1>{{ inc.title }}</h1>
               <StatusBadge :tone="severityTone(inc.severity)">{{ severityLabel(inc.severity) }}</StatusBadge>
-              <StatusBadge :tone="isOpen ? 'warn' : 'neutral'">{{ isOpen ? 'Otvoren' : 'Zatvoren' }}</StatusBadge>
+              <StatusBadge :tone="isOpen ? 'warn' : 'neutral'">{{ isOpen ? 'Open' : 'Closed' }}</StatusBadge>
             </div>
             <p class="lead">
-              <template v-if="inc.service">Servis {{ inc.service }} · </template>otvorio {{ inc.openedBy }}, <TimeText :at="inc.openedAt" mode="datetime" />
-              <template v-if="inc.closedAt"> · zatvorio {{ inc.closedBy }}, <TimeText :at="inc.closedAt" mode="datetime" /></template>
+              <template v-if="inc.service">Service {{ inc.service }} · </template>opened by {{ inc.openedBy }}, <TimeText :at="inc.openedAt" mode="datetime" />
+              <template v-if="inc.closedAt"> · closed by {{ inc.closedBy }}, <TimeText :at="inc.closedAt" mode="datetime" /></template>
             </p>
           </div>
-          <button v-if="isOpen && canClose" type="button" class="btn" @click="closeOpen = true"><Icon name="check" />Zatvori incident</button>
+          <button v-if="isOpen && canClose" type="button" class="btn" @click="closeOpen = true"><Icon name="check" />Close incident</button>
         </header>
 
         <div v-if="frozen" class="callout is-danger" role="status">
           <Icon name="snow" />
-          <div><strong>Servis {{ inc.service }} je zamrznut.</strong> Svi novi zahtevi se odbijaju dok ga operater ne odmrzne.</div>
+          <div><strong>Service {{ inc.service }} is frozen.</strong> All new requests are denied until an operator unfreezes it.</div>
         </div>
         <RevocationProgress v-if="followed" :epoch="followed.epoch" :subject="followed.subject" />
 
@@ -121,64 +121,64 @@ async function closeIncident() {
           <section class="card">
             <header class="card-head">
               <div>
-                <h2>Tok incidenta</h2>
-                <div class="sub">Mere i događaji vezani za incident, iz revizionog traga.</div>
+                <h2>Incident timeline</h2>
+                <div class="sub">Actions and events tied to the incident, from the audit trail.</div>
               </div>
             </header>
             <div v-if="detail.data.value.timeline.length" class="card-body">
               <EventTimeline :events="detail.data.value.timeline" />
             </div>
-            <div v-else class="state compact"><p>Za ovaj incident još nema zabeleženih događaja.</p></div>
+            <div v-else class="state compact"><p>No events have been recorded for this incident yet.</p></div>
           </section>
 
           <div class="stack stack-lg">
             <section v-if="isOpen" class="card">
               <header class="card-head">
                 <div>
-                  <h2>Mere izolacije</h2>
-                  <div class="sub">Svaka mera traži razlog i ostaje na toku incidenta.</div>
+                  <h2>Containment actions</h2>
+                  <div class="sub">Every action requires a reason and stays on the incident timeline.</div>
                 </div>
               </header>
-              <div v-if="!isOperator" class="card-body"><p class="muted small">Mere izolacije sprovodi operater.</p></div>
+              <div v-if="!isOperator" class="card-body"><p class="muted small">Containment actions are carried out by an operator.</p></div>
               <ul v-else class="measures">
                 <li v-if="inc.service && !frozen">
                   <div class="grow">
-                    <div class="m-title">Zamrzni servis {{ inc.service }}</div>
-                    <div class="m-sub">Prekida sesije i odbija nove zahteve.</div>
+                    <div class="m-title">Freeze service {{ inc.service }}</div>
+                    <div class="m-sub">Ends sessions and denies new requests.</div>
                   </div>
-                  <button type="button" class="btn btn-danger-quiet btn-sm" @click="measure = 'freeze-service'"><Icon name="snow" />Zamrzni</button>
+                  <button type="button" class="btn btn-danger-quiet btn-sm" @click="measure = 'freeze-service'"><Icon name="snow" />Freeze</button>
                 </li>
                 <li v-if="inc.service && frozen">
                   <div class="grow">
-                    <div class="m-title">Odmrzni servis {{ inc.service }}</div>
-                    <div class="m-sub">Vraća redovan rad po važećoj politici.</div>
+                    <div class="m-title">Unfreeze service {{ inc.service }}</div>
+                    <div class="m-sub">Restores normal operation under the current policy.</div>
                   </div>
-                  <button type="button" class="btn btn-sm" @click="measure = 'unfreeze-service'">Odmrzni</button>
+                  <button type="button" class="btn btn-sm" @click="measure = 'unfreeze-service'">Unfreeze</button>
                 </li>
                 <li v-if="inc.service && !frozen">
                   <div class="grow">
-                    <div class="m-title">Prekini sesije servisa</div>
-                    <div class="m-sub">Servis ostaje dostupan za nove zahteve.</div>
+                    <div class="m-title">End service sessions</div>
+                    <div class="m-sub">The service remains available for new requests.</div>
                   </div>
-                  <button type="button" class="btn btn-danger-quiet btn-sm" @click="measure = 'end-sessions'"><Icon name="ban" />Prekini</button>
+                  <button type="button" class="btn btn-danger-quiet btn-sm" @click="measure = 'end-sessions'"><Icon name="ban" />End</button>
                 </li>
                 <li>
                   <div class="grow">
-                    <div class="m-title">Opozovi nalog</div>
-                    <div class="m-sub">Prekida sve što je izdato jednom nalogu.</div>
+                    <div class="m-title">Revoke account</div>
+                    <div class="m-sub">Ends everything issued to one account.</div>
                   </div>
-                  <button type="button" class="btn btn-danger-quiet btn-sm" @click="subjectOpen = true"><Icon name="ban" />Opozovi</button>
+                  <button type="button" class="btn btn-danger-quiet btn-sm" @click="subjectOpen = true"><Icon name="ban" />Revoke</button>
                 </li>
-                <li v-if="!inc.service" class="muted small">Incident nije vezan za servis, pa zamrzavanje i prekid sesija nisu ponuđeni.</li>
+                <li v-if="!inc.service" class="muted small">The incident is not tied to a service, so freezing and ending sessions are not offered.</li>
               </ul>
             </section>
 
             <section v-if="inc.closedAt" class="card">
-              <header class="card-head"><h2>Zaključak</h2></header>
+              <header class="card-head"><h2>Conclusion</h2></header>
               <div class="card-body stack">
-                <p class="small">{{ inc.summary || 'Incident je zatvoren bez zaključka.' }}</p>
+                <p class="small">{{ inc.summary || 'The incident was closed without a conclusion.' }}</p>
                 <div v-if="inc.recovered?.length" class="stack stack-sm">
-                  <span class="label">Vraćeno u redovan rad</span>
+                  <span class="label">Restored to normal operation</span>
                   <ul class="recovered">
                     <li v-for="r in inc.recovered" :key="r"><Icon name="check" />{{ r }}</li>
                   </ul>
@@ -187,19 +187,19 @@ async function closeIncident() {
             </section>
 
             <section class="card">
-              <header class="card-head"><h2>O incidentu</h2></header>
+              <header class="card-head"><h2>About the incident</h2></header>
               <div class="card-body">
                 <dl class="kv">
-                  <dt>Oznaka</dt>
+                  <dt>ID</dt>
                   <dd class="mono">{{ inc.id }}</dd>
-                  <dt>Servis</dt>
+                  <dt>Service</dt>
                   <dd>
-                    <RouterLink v-if="inc.service" :to="`/kompromitacija/${encodeURIComponent(inc.service)}`">{{ inc.service }}</RouterLink>
+                    <RouterLink v-if="inc.service" :to="`/exposure/${encodeURIComponent(inc.service)}`">{{ inc.service }}</RouterLink>
                     <span v-else class="muted">—</span>
                   </dd>
-                  <dt>Otvorio</dt>
+                  <dt>Opened by</dt>
                   <dd><Who :subject="inc.openedBy" /></dd>
-                  <dt>Događaja na toku</dt>
+                  <dt>Events on the timeline</dt>
                   <dd>{{ detail.data.value.timeline.length }}</dd>
                 </dl>
               </div>
@@ -220,30 +220,30 @@ async function closeIncident() {
           <p v-if="measure" class="small">{{ measureText[measure].lead }}</p>
         </ReasonDialog>
 
-        <ReasonDialog :open="subjectOpen" title="Opozovi nalog" confirm-label="Opozovi nalog" danger :busy="revoking.busy.value" :error="revoking.error.value" placeholder="Zašto se nalogu ukida pristup" @close="subjectOpen = false" @submit="revokeSubject">
+        <ReasonDialog :open="subjectOpen" title="Revoke account" confirm-label="Revoke account" danger :busy="revoking.busy.value" :error="revoking.error.value" placeholder="Why the account's access is being revoked" @close="subjectOpen = false" @submit="revokeSubject">
           <label class="field">
-            <span class="label">Nalog</span>
-            <input v-model="subject" class="input" required placeholder="oznaka naloga kod provajdera identiteta" spellcheck="false" autocomplete="off" />
+            <span class="label">Account</span>
+            <input v-model="subject" class="input" required placeholder="account subject at the identity provider" spellcheck="false" autocomplete="off" />
           </label>
         </ReasonDialog>
 
-        <AppDialog :open="closeOpen" title="Zatvori incident" @close="closeOpen = false">
+        <AppDialog :open="closeOpen" title="Close incident" @close="closeOpen = false">
           <form @submit.prevent="closeIncident">
             <div class="dialog-body">
-              <div v-if="frozen" class="callout is-warn"><Icon name="snow" /><div>Servis {{ inc.service }} je još zamrznut. Zatvaranje incidenta ga ne odmrzava.</div></div>
+              <div v-if="frozen" class="callout is-warn"><Icon name="snow" /><div>Service {{ inc.service }} is still frozen. Closing the incident does not unfreeze it.</div></div>
               <label class="field">
-                <span class="label">Zaključak</span>
-                <textarea v-model="summary" class="textarea" rows="3" required placeholder="Šta se desilo i kako je rešeno" />
+                <span class="label">Conclusion</span>
+                <textarea v-model="summary" class="textarea" rows="3" required placeholder="What happened and how it was resolved" />
               </label>
               <label class="field">
-                <span class="label">Šta je vraćeno u redovan rad <span class="optional">(jedna stavka po redu)</span></span>
-                <textarea v-model="recovered" class="textarea" rows="3" placeholder="npr. orders-db odmrznut" />
+                <span class="label">What was restored to normal operation <span class="optional">(one item per line)</span></span>
+                <textarea v-model="recovered" class="textarea" rows="3" placeholder="e.g. orders-db unfrozen" />
               </label>
               <ErrorNote :error="closing.error.value" />
             </div>
             <footer class="dialog-foot">
-              <button type="button" class="btn" @click="closeOpen = false">Odustani</button>
-              <button type="submit" class="btn btn-primary" :disabled="closing.busy.value || !summary.trim()"><span v-if="closing.busy.value" class="spinner" />Zatvori incident</button>
+              <button type="button" class="btn" @click="closeOpen = false">Cancel</button>
+              <button type="submit" class="btn btn-primary" :disabled="closing.busy.value || !summary.trim()"><span v-if="closing.busy.value" class="spinner" />Close incident</button>
             </footer>
           </form>
         </AppDialog>

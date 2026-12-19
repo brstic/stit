@@ -38,7 +38,7 @@ async function saveManagement() {
   const r = await saving.run(() => api.saveManagement(rows, version && version > 0 ? version : 'create'))
   if (r) {
     editing.value = false
-    toast.ok('Upravljački pristup je sačuvan')
+    toast.ok('Management access saved')
     await management.reload()
   }
 }
@@ -48,35 +48,35 @@ async function saveManagement() {
   <div class="page">
     <header class="page-head">
       <div>
-        <h1>Politike i objave</h1>
-        <p class="lead">Svaka promena je revizija: predlaže je vlasnik servisa, odobrava druga osoba, a operater je objavljuje postepeno.</p>
+        <h1>Policies and releases</h1>
+        <p class="lead">Every change is a revision: a service owner proposes it, a second person approves it, and an operator releases it gradually.</p>
       </div>
-      <RouterLink v-if="canPropose" to="/politike/nova" class="btn btn-primary"><Icon name="plus" />Nova revizija</RouterLink>
-      <span v-else class="muted small">Novu reviziju predlaže vlasnik servisa.</span>
+      <RouterLink v-if="canPropose" to="/policies/new" class="btn btn-primary"><Icon name="plus" />New revision</RouterLink>
+      <span v-else class="muted small">New revisions are proposed by a service owner.</span>
     </header>
 
     <section class="card">
       <header class="card-head">
-        <h2>Revizije</h2>
-        <span v-if="rollout?.stable" class="sub">Aktivna je revizija #{{ rollout.stable.number }}<template v-if="rollout.candidate"> · u objavi #{{ rollout.candidate.number }}</template></span>
+        <h2>Revisions</h2>
+        <span v-if="rollout?.stable" class="sub">Active revision: #{{ rollout.stable.number }}<template v-if="rollout.candidate"> · rolling out #{{ rollout.candidate.number }}</template></span>
       </header>
-      <DataState :loading="revisions.loading.value" :error="revisions.error.value" :empty="!revisions.data.value?.revisions.length" icon="doc" empty-title="Još nema revizija" empty-text="Prva revizija nastaje u čarobnjaku za uvođenje ili predlogom vlasnika servisa." @retry="revisions.reload()">
+      <DataState :loading="revisions.loading.value" :error="revisions.error.value" :empty="!revisions.data.value?.revisions.length" icon="doc" empty-title="No revisions yet" empty-text="The first revision is created in the onboarding wizard or by a service owner's proposal." @retry="revisions.reload()">
         <div class="table-wrap">
           <table class="table">
             <thead>
               <tr>
-                <th>Revizija</th>
-                <th>Sažetak promene</th>
-                <th>Autor</th>
-                <th>Odobrenja</th>
-                <th>Stanje</th>
-                <th>Predložena</th>
+                <th>Revision</th>
+                <th>Change summary</th>
+                <th>Author</th>
+                <th>Approvals</th>
+                <th>State</th>
+                <th>Proposed</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="r in revisions.data.value?.revisions" :key="r.number" class="is-clickable" @click="router.push(`/politike/${r.number}`)">
+              <tr v-for="r in revisions.data.value?.revisions" :key="r.number" class="is-clickable" @click="router.push(`/policies/${r.number}`)">
                 <td>
-                  <RouterLink :to="`/politike/${r.number}`" class="cell-main" @click.stop>#{{ r.number }}</RouterLink>
+                  <RouterLink :to="`/policies/${r.number}`" class="cell-main" @click.stop>#{{ r.number }}</RouterLink>
                   <div class="cell-sub"><HashText :value="r.hash" /></div>
                 </td>
                 <td class="summary">{{ r.summary || '—' }}</td>
@@ -85,7 +85,7 @@ async function saveManagement() {
                   <template v-if="r.approvals.length">
                     <div v-for="a in r.approvals" :key="a.approver + a.at"><Who :subject="a.approver" /></div>
                   </template>
-                  <span v-else class="muted">Čeka drugu osobu</span>
+                  <span v-else class="muted">Awaiting a second person</span>
                 </td>
                 <td><StatusBadge :tone="revisionStateTone(r.state)" :icon="r.state === 'active' ? 'check' : undefined">{{ revisionStateLabel(r.state) }}</StatusBadge></td>
                 <td class="nowrap"><TimeText :at="r.createdAt" mode="datetime" /></td>
@@ -100,34 +100,34 @@ async function saveManagement() {
       <section class="card">
         <header class="card-head">
           <div>
-            <h2>Objave</h2>
-            <div class="sub">Postepeno uvođenje odobrene revizije na instance.</div>
+            <h2>Releases</h2>
+            <div class="sub">Gradual rollout of an approved revision to the instances.</div>
           </div>
         </header>
-        <DataState :loading="releases.loading.value" :error="releases.error.value" :empty="!releases.data.value?.releases.length" icon="play" empty-title="Još nema objava" empty-text="Objavu pokreće operater iz odobrene revizije." @retry="releases.reload()">
+        <DataState :loading="releases.loading.value" :error="releases.error.value" :empty="!releases.data.value?.releases.length" icon="play" empty-title="No releases yet" empty-text="An operator starts a release from an approved revision." @retry="releases.reload()">
           <div class="table-wrap">
             <table class="table">
               <thead>
                 <tr>
-                  <th>Revizija</th>
-                  <th>Stanje</th>
-                  <th>Faza</th>
-                  <th>Pokrenuo</th>
-                  <th>Početak</th>
+                  <th>Revision</th>
+                  <th>State</th>
+                  <th>Stage</th>
+                  <th>Started by</th>
+                  <th>Started</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="r in releases.data.value?.releases" :key="r.id" class="is-clickable" @click="router.push(`/objave/${r.id}`)">
+                <tr v-for="r in releases.data.value?.releases" :key="r.id" class="is-clickable" @click="router.push(`/releases/${r.id}`)">
                   <td>
-                    <RouterLink :to="`/objave/${r.id}`" class="cell-main" @click.stop>#{{ r.policy.number }}</RouterLink>
-                    <div v-if="r.previous" class="cell-sub">posle #{{ r.previous.number }}</div>
-                    <div v-if="r.rollbackOf" class="cell-sub">vraćanje objave revizije #{{ r.rollbackOf }}</div>
+                    <RouterLink :to="`/releases/${r.id}`" class="cell-main" @click.stop>#{{ r.policy.number }}</RouterLink>
+                    <div v-if="r.previous" class="cell-sub">after #{{ r.previous.number }}</div>
+                    <div v-if="r.rollbackOf" class="cell-sub">rollback of the release of revision #{{ r.rollbackOf }}</div>
                   </td>
                   <td>
                     <StatusBadge :tone="releaseStateTone(r.state)" :icon="r.state === 'completed' ? 'check' : undefined">{{ releaseStateLabel(r.state) }}</StatusBadge>
                     <div v-if="r.reason" class="cell-sub">{{ haltReasonText(r.reason) }}</div>
                   </td>
-                  <td class="nowrap">{{ r.state === 'completed' ? 'sve faze' : `${r.stages[r.stage] ?? '—'}%` }} <span class="muted">({{ Math.min(r.stage + 1, r.stages.length) }}/{{ r.stages.length }})</span></td>
+                  <td class="nowrap">{{ r.state === 'completed' ? 'all stages' : `${r.stages[r.stage] ?? '—'}%` }} <span class="muted">({{ Math.min(r.stage + 1, r.stages.length) }}/{{ r.stages.length }})</span></td>
                   <td><Who :subject="r.createdBy" /></td>
                   <td class="nowrap"><TimeText :at="r.createdAt" mode="datetime" /></td>
                 </tr>
@@ -140,42 +140,42 @@ async function saveManagement() {
       <section class="card">
         <header class="card-head">
           <div>
-            <h2>Upravljački pristup</h2>
-            <div class="sub">Pristup koji nijedna objava ne sme da ukine.</div>
+            <h2>Management access</h2>
+            <div class="sub">Access that no release may remove.</div>
           </div>
-          <button v-if="canManage && !editing && management.data.value" type="button" class="btn btn-sm" @click="startEdit">Izmeni</button>
+          <button v-if="canManage && !editing && management.data.value" type="button" class="btn btn-sm" @click="startEdit">Edit</button>
         </header>
         <DataState :loading="management.loading.value" :error="management.error.value" compact @retry="management.reload()">
           <form v-if="editing" class="card-body stack" @submit.prevent="saveManagement">
             <div v-for="(row, i) in draft" :key="i" class="inv-row">
               <label class="field">
-                <span class="label" :class="{ 'sr-only': i > 0 }">Servis</span>
+                <span class="label" :class="{ 'sr-only': i > 0 }">Service</span>
                 <input v-model="row.service" class="input input-sm" placeholder="admin-ssh" required spellcheck="false" />
               </label>
               <label class="field">
-                <span class="label" :class="{ 'sr-only': i > 0 }">Ko mora zadržati pristup</span>
+                <span class="label" :class="{ 'sr-only': i > 0 }">Who must keep access</span>
                 <input v-model="row.principal" class="input input-sm" placeholder="group:ops" required spellcheck="false" />
               </label>
-              <button type="button" class="btn btn-ghost btn-icon btn-sm" :aria-label="`Ukloni stavku ${i + 1}`" @click="draft.splice(i, 1)"><Icon name="x" /></button>
+              <button type="button" class="btn btn-ghost btn-icon btn-sm" :aria-label="`Remove entry ${i + 1}`" @click="draft.splice(i, 1)"><Icon name="x" /></button>
             </div>
-            <div><button type="button" class="btn btn-ghost btn-sm" @click="draft.push({ service: '', principal: '' })"><Icon name="plus" />Dodaj stavku</button></div>
+            <div><button type="button" class="btn btn-ghost btn-sm" @click="draft.push({ service: '', principal: '' })"><Icon name="plus" />Add entry</button></div>
             <ErrorNote :error="saving.error.value" />
             <div class="row">
-              <button type="submit" class="btn btn-primary btn-sm" :disabled="saving.busy.value"><span v-if="saving.busy.value" class="spinner" />Sačuvaj</button>
-              <button type="button" class="btn btn-sm" @click="editing = false">Odustani</button>
+              <button type="submit" class="btn btn-primary btn-sm" :disabled="saving.busy.value"><span v-if="saving.busy.value" class="spinner" />Save</button>
+              <button type="button" class="btn btn-sm" @click="editing = false">Cancel</button>
             </div>
           </form>
           <template v-else>
             <ul v-if="management.data.value?.invariants?.length" class="invariants">
               <li v-for="i in management.data.value.invariants" :key="i.service + i.principal">
                 <Icon name="lock" />
-                <span><code>{{ i.principal }}</code> zadržava pristup servisu <strong>{{ i.service }}</strong></span>
+                <span><code>{{ i.principal }}</code> keeps access to service <strong>{{ i.service }}</strong></span>
               </li>
             </ul>
             <div v-else class="state compact">
-              <p>Nijedan pristup nije proglašen neophodnim. Objava koja bi vas zaključala neće biti odbijena.</p>
+              <p>No access has been declared essential. A release that would lock you out will not be refused.</p>
             </div>
-            <div class="card-foot">Objava koja bi prekinula neku od ovih stavki odbija se pre nego što stigne do instanci. Listu menja bezbednosni pregled.</div>
+            <div class="card-foot">A release that would break any of these entries is refused before it reaches the instances. The list is changed by a security reviewer.</div>
           </template>
         </DataState>
       </section>

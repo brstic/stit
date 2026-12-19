@@ -5,9 +5,9 @@ defineProps<{ level: number; name?: string; compact?: boolean }>()
 </script>
 
 <template>
-  <span class="level" :data-level="level" :title="name ? `Nivo ${level} — ${name}` : `Nivo ${level}`">
+  <span class="level" :data-level="level" :title="name ? `Level ${level} — ${name}` : `Level ${level}`">
     <span class="level-bars" aria-hidden="true"><i /><i /><i /><i /></span>
-    <span class="level-num">N{{ level }}</span>
+    <span class="level-num">L{{ level }}</span>
     <span v-if="name && !compact" class="level-name">{{ name }}</span>
     <span v-else-if="name" class="sr-only">{{ name }}</span>
   </span>

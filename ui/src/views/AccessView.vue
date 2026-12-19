@@ -6,15 +6,15 @@ import { RouterLink, RouterView } from 'vue-router'
   <div class="page">
     <header class="page-head">
       <div>
-        <h1>Sesije i ovlašćenja</h1>
-        <p class="lead">Ko trenutno ima pristup, po kom pravilu i dokle — i kako se taj pristup prekida.</p>
+        <h1>Sessions and permissions</h1>
+        <p class="lead">Who has access right now, under which rule and until when — and how that access is ended.</p>
       </div>
     </header>
-    <nav class="tabs" aria-label="Pristup">
-      <RouterLink to="/pristup/sesije" class="tab">Sesije</RouterLink>
-      <RouterLink to="/pristup/hitni" class="tab">Hitni pristup</RouterLink>
-      <RouterLink to="/pristup/zadaci" class="tab">AI zadaci</RouterLink>
-      <RouterLink to="/pristup/odobrenja" class="tab">Odobrenja operacija</RouterLink>
+    <nav class="tabs" aria-label="Access">
+      <RouterLink to="/access/sessions" class="tab">Sessions</RouterLink>
+      <RouterLink to="/access/break-glass" class="tab">Break-glass access</RouterLink>
+      <RouterLink to="/access/tasks" class="tab">AI tasks</RouterLink>
+      <RouterLink to="/access/approvals" class="tab">Operation approvals</RouterLink>
     </nav>
     <RouterView />
   </div>

@@ -157,14 +157,14 @@ type Report struct {
 	CutOff     string    `json:"cutOff"`
 }
 
-var levelNames = [...]string{"Evidentiran", "Privatni pristup", "Ograničeno izvršavanje", "Posredovane operacije", "Potvrđena otpornost"}
+var levelNames = [...]string{"Inventoried", "Private access", "Contained execution", "Brokered operations", "Proven resilience"}
 
 var residuals = [...]string{
-	"Sav postojeći pristup",
-	"Zloupotreba legitimne sesije",
-	"Krađa podataka koje proces legitimno vidi",
-	"Zloupotreba odobrene operacije do definisanog limita",
-	"Rizici pouzdanih komponenti, legitimnih ovlašćenja i novih grešaka",
+	"All existing access",
+	"Abuse of a legitimate session",
+	"Theft of data the process legitimately sees",
+	"Abuse of an approved operation up to its defined limit",
+	"Risks of trusted components, legitimate privileges and new bugs",
 }
 
 func severityRank(s string) int {
@@ -261,17 +261,17 @@ func Compute(in Input, service, scenario, principal string) (*Report, error) {
 		}
 		return r.Paths[i].Target < r.Paths[j].Target
 	})
-	r.Worst = "Nema potvrđenog puta do resursa u proverenom obuhvatu."
+	r.Worst = "No confirmed path to a resource within the verified scope."
 	for _, p := range r.Paths {
 		if p.Confirmed {
-			r.Worst = fmt.Sprintf("%s nad %s (%s) — %s", strings.Join(p.Access, "+"), p.Target, p.Scope, p.Bound.Summary)
+			r.Worst = fmt.Sprintf("%s on %s (%s) — %s", strings.Join(p.Access, "+"), p.Target, p.Scope, p.Bound.Summary)
 			break
 		}
 	}
 	critical := ok && svc.Spec.Critical
-	r.CutOff = "Opoziv: p99 do 10 s pri zdravoj vezi. Bez kontrolne veze obična pravila važe do isteka paketa (15 min)."
+	r.CutOff = "Revocation: p99 within 10 s on a healthy connection. Without the control connection, ordinary rules stay in force until the bundle expires (15 min)."
 	if critical {
-		r.CutOff = "Opoziv: p99 do 10 s pri zdravoj vezi. Kritičan servis: najviše 60 s do suspenzije kada kontrolna veza nestane."
+		r.CutOff = "Revocation: p99 within 10 s on a healthy connection. Critical service: suspended within 60 s at most once the control connection is lost."
 	}
 	return r, nil
 }
@@ -283,12 +283,12 @@ func processTakeover(in Input, r *Report, workload, principal string) {
 		if h.Via != "direct" {
 			continue // brokered rights are described by the operations below
 		}
-		summary := "bez ograničenja obima"
+		summary := "no limit on scope"
 		switch h.Scope {
 		case "tenant":
-			summary = "svi objekti jedne organizacije"
+			summary = "all objects of one organization"
 		case "object":
-			summary = "pojedinačni objekat"
+			summary = "a single object"
 		}
 		r.Paths = append(r.Paths, Path{
 			Target: h.Resource, Kind: kindOf(h.Resource), Access: h.Access, Scope: h.Scope,
@@ -314,18 +314,18 @@ func processTakeover(in Input, r *Report, workload, principal string) {
 			PerPrincipal: int64(o.Spec.Budgets.PrincipalPerMinute) / cost, PerTenant: int64(o.Spec.Budgets.TenantPerMinute) / cost,
 			MaxAmount: o.Spec.Limits.MaxAmount, AmountPerDay: o.Spec.Limits.TenantAmountPerDay,
 		}
-		parts := []string{fmt.Sprintf("najviše %d/min po korisniku, %d/min za organizaciju", b.PerPrincipal, b.PerTenant)}
+		parts := []string{fmt.Sprintf("at most %d/min per user, %d/min per organization", b.PerPrincipal, b.PerTenant)}
 		if b.MaxRows > 0 {
-			parts = append(parts, fmt.Sprintf("do %d redova, polja: %s", b.MaxRows, strings.Join(b.Fields, ", ")))
+			parts = append(parts, fmt.Sprintf("up to %d rows, fields: %s", b.MaxRows, strings.Join(b.Fields, ", ")))
 		}
 		if b.MaxAmount > 0 {
-			parts = append(parts, fmt.Sprintf("iznos do %d po operaciji", b.MaxAmount))
+			parts = append(parts, fmt.Sprintf("amount up to %d per operation", b.MaxAmount))
 		}
 		if b.AmountPerDay > 0 {
-			parts = append(parts, fmt.Sprintf("ukupno %d dnevno", b.AmountPerDay))
+			parts = append(parts, fmt.Sprintf("%d in total per day", b.AmountPerDay))
 		}
 		if o.Spec.Binding {
-			parts = append(parts, "jedna obaveza po nameri")
+			parts = append(parts, "one commitment per intent")
 		}
 		b.Summary = strings.Join(parts, "; ")
 		scope, sev := "tenant", "medium"
@@ -350,7 +350,7 @@ func processTakeover(in Input, r *Report, workload, principal string) {
 			Bound: b, GrantedBy: []string{"OperationPolicy/" + o.Metadata.Name},
 			// The attacker can only act for users whose requests are passing
 			// through the process right now.
-			Confirmed: true, Condition: "samo u ime korisnika čiji zahtevi upravo prolaze kroz proces",
+			Confirmed: true, Condition: "only on behalf of users whose requests are passing through the process at that moment",
 			Severity: sev,
 		})
 	}
@@ -377,25 +377,25 @@ func processTakeover(in Input, r *Report, workload, principal string) {
 				r.Paths = append(r.Paths, Path{
 					Target: "service:" + rule.Service, Kind: "service", Access: []string{"connect"}, Scope: "all",
 					Hops:      []Hop{{From: node, To: "service:" + rule.Service, Via: "egress", Detail: svc.Spec.Protocol + " " + svc.Spec.Destination}},
-					Bound:     Bound{Unbounded: true, Summary: "mrežni pristup servisu; prava zavise od protokola i kredencijala procesa"},
+					Bound:     Bound{Unbounded: true, Summary: "network access to the service; rights depend on the protocol and the process's credentials"},
 					GrantedBy: []string{"EgressPolicy/" + eg.Metadata.Name},
-					Confirmed: false, Condition: "šta se može uraditi zavisi od logike servisa " + rule.Service,
+					Confirmed: false, Condition: "what can be done depends on the logic of service " + rule.Service,
 					Severity: sev,
 				})
 				continue
 			}
 			sev, cond := "medium", ""
-			summary := "novi izlazni tok ka " + rule.Host
+			summary := "new outbound flow to " + rule.Host
 			if rule.PerMinute > 0 {
-				summary += fmt.Sprintf(", najviše %d/min", rule.PerMinute)
+				summary += fmt.Sprintf(", at most %d/min", rule.PerMinute)
 			}
 			if len(rule.Paths) > 0 {
-				summary += ", putanje: " + strings.Join(rule.Paths, ", ")
-				cond = "ograničenje metode i putanje važi samo kroz aplikativni posrednik"
+				summary += ", paths: " + strings.Join(rule.Paths, ", ")
+				cond = "the method and path restriction holds only through the application proxy"
 				sev = "low"
 			} else {
 				sev = "high"
-				summary += "; bez kontrole metode i putanje ovo je opšti kanal za iznošenje podataka"
+				summary += "; without method and path control this is a general channel for exfiltrating data"
 			}
 			r.Paths = append(r.Paths, Path{
 				Target: "external:" + rule.Host, Kind: "external", Access: []string{"send"}, Scope: "all",
@@ -413,10 +413,10 @@ func processTakeover(in Input, r *Report, workload, principal string) {
 		}
 		r.Paths = append(r.Paths, Path{
 			Target: "responses:" + strings.Join(rp.Spec.Hosts, ","), Kind: "external", Access: []string{"send"}, Scope: "object",
-			Hops:      []Hop{{From: node, To: "client", Via: "listener", Detail: "odgovori na legitimne zahteve"}},
-			Bound:     Bound{Summary: "sve što proces legitimno vidi može vratiti kroz dozvoljen odgovor; veličina odgovora je ograničena"},
+			Hops:      []Hop{{From: node, To: "client", Via: "listener", Detail: "responses to legitimate requests"}},
+			Bound:     Bound{Summary: "anything the process legitimately sees can be returned in an allowed response; response size is limited"},
 			GrantedBy: []string{"RoutePolicy/" + rp.Metadata.Name},
-			Confirmed: true, Condition: "ograničiti skup kolona i objekata pre ulaska u proces", Severity: "low",
+			Confirmed: true, Condition: "limit the set of columns and objects before they reach the process", Severity: "low",
 		})
 	}
 }
@@ -439,8 +439,8 @@ func stolenAccount(in Input, r *Report, principal string) {
 		}
 		p := Path{
 			Target: "service:" + a.Spec.Service, Kind: "service", Access: []string{"connect"}, Scope: "all",
-			Hops:      []Hop{{From: principal, To: "service:" + a.Spec.Service, Via: "access", Detail: svc.Spec.Protocol + " tunel, sesija do " + fmt.Sprint(a.Spec.MaxSessionSeconds) + " s"}},
-			Bound:     Bound{SessionSecs: a.Spec.MaxSessionSeconds, Summary: fmt.Sprintf("sva prava naloga na servisu %s tokom najviše %d s", a.Spec.Service, a.Spec.MaxSessionSeconds)},
+			Hops:      []Hop{{From: principal, To: "service:" + a.Spec.Service, Via: "access", Detail: svc.Spec.Protocol + " tunnel, session up to " + fmt.Sprint(a.Spec.MaxSessionSeconds) + " s"}},
+			Bound:     Bound{SessionSecs: a.Spec.MaxSessionSeconds, Summary: fmt.Sprintf("all of the account's rights on service %s for at most %d s", a.Spec.Service, a.Spec.MaxSessionSeconds)},
 			GrantedBy: []string{"AccessPolicy/" + a.Metadata.Name},
 			Confirmed: true, Severity: "high",
 		}
@@ -449,7 +449,7 @@ func stolenAccount(in Input, r *Report, principal string) {
 		}
 		if a.Spec.RequireDevice {
 			p.Confirmed = false
-			p.Condition = "lozinka nije dovoljna: potreban je i registrovan uređaj korisnika"
+			p.Condition = "a password is not enough: the user's registered device is also required"
 			p.Severity = "medium"
 		}
 		r.Paths = append(r.Paths, p)
@@ -463,16 +463,16 @@ func unknowns(in Input, r *Report, service, workload string) {
 		}
 		switch f.Kind {
 		case "unapproved-dependency":
-			r.Unknown = append(r.Unknown, Unknown{What: f.Detail, Why: "zavisnost je uočena u saobraćaju ali nije odobrena; naučena zavisnost nema automatsku dozvolu", Resolve: "vlasnik je odobrava kroz EgressPolicy ili je uklanja"})
+			r.Unknown = append(r.Unknown, Unknown{What: f.Detail, Why: "the dependency was seen in traffic but is not approved; a learned dependency is not allowed automatically", Resolve: "the owner approves it through an EgressPolicy or removes it"})
 		case "direct-listener":
 			r.Paths = append(r.Paths, Path{
 				Target: "service:" + service, Kind: "service", Access: []string{"connect"}, Scope: "all",
 				Hops:      []Hop{{From: "network", To: "service:" + service, Via: "listener", Detail: f.Detail}},
-				Bound:     Bound{Unbounded: true, Summary: "direktan mrežni put mimo konektora"},
-				GrantedBy: []string{"Finding/" + f.ID}, Confirmed: false, Condition: "zavisi od firewall pravila segmenta koja STIT ne vidi", Severity: "high",
+				Bound:     Bound{Unbounded: true, Summary: "direct network path around the connector"},
+				GrantedBy: []string{"Finding/" + f.ID}, Confirmed: false, Condition: "depends on the segment's firewall rules, which STIT cannot see", Severity: "high",
 			})
 		default:
-			r.Unknown = append(r.Unknown, Unknown{What: f.Detail, Why: f.Kind, Resolve: "proveriti i evidentirati"})
+			r.Unknown = append(r.Unknown, Unknown{What: f.Detail, Why: f.Kind, Resolve: "verify and record it"})
 		}
 	}
 	site := ""
@@ -483,15 +483,15 @@ func unknowns(in Input, r *Report, service, workload string) {
 	}
 	if site != "" && !in.InventoriedSites[site] {
 		r.Unknown = append(r.Unknown, Unknown{
-			What: "mrežni putevi lokacije " + site, Why: "nijedan agent sa ove lokacije nije prijavio inventar; IPv4, IPv6, lokalni soketi i objavljeni portovi nisu provereni",
-			Resolve: "pokrenuti agenta u režimu čitanja na lokaciji i potvrditi mrežne putanje",
+			What: "network paths of site " + site, Why: "no agent at this site has reported inventory; IPv4, IPv6, local sockets and published ports are not verified",
+			Resolve: "run an agent in read-only mode at the site and confirm the network paths",
 		})
 	}
 	if workload != "" {
 		if e := validEvidence(in, workload, ClaimSandboxIsolation, in.Set.Workloads[workload].Spec.ImageDigest); e == nil {
 			r.Unknown = append(r.Unknown, Unknown{
-				What: "izolacija procesa " + workload, Why: "nema važećeg dokaza da deklarisani profil zaista važi za ovu verziju image-a i politike",
-				Resolve: "agent pokreće probe iz profila i prijavljuje dokaz",
+				What: "isolation of process " + workload, Why: "no valid evidence that the declared profile actually holds for this version of the image and policy",
+				Resolve: "the agent runs the probes from the profile and reports evidence",
 			})
 		}
 	}
@@ -562,13 +562,13 @@ func evidenceStatus(in Input, subject, claim, image string) (string, string, tim
 			continue
 		}
 		if !fresh(in, e, image) {
-			return "stale", "dokaz postoji, ali za drugu verziju politike, image-a ili mreže, ili je istekao", time.Time{}
+			return "stale", "evidence exists, but for another version of the policy, image or network, or it has expired", time.Time{}
 		}
 		if !e.Passed {
-			return "missing", "poslednja provera nije prošla: " + e.Detail, time.Time{}
+			return "missing", "the last check failed: " + e.Detail, time.Time{}
 		}
 	}
-	return "unknown", "nema dokaza", time.Time{}
+	return "unknown", "no evidence", time.Time{}
 }
 
 // CoverageOf computes the protection level of a service (specification §1.1).
@@ -599,44 +599,44 @@ func CoverageOf(in Input, service string) Coverage {
 	} else if w != nil {
 		owner = w.Spec.Owner
 	}
-	l0 := add(0, "Poznat vlasnik", map[bool]string{true: "ok", false: "missing"}[owner != ""], owner)
+	l0 := add(0, "Known owner", map[bool]string{true: "ok", false: "missing"}[owner != ""], owner)
 
 	// Level 1: private access, or - for a public service - the verified proxy.
 	l1 := l0
 	if isService && svc.Spec.Exposure == "private" {
 		for _, pc := range []struct{ claim, name string }{
-			{ClaimPathIPv4, "Zatvoren direktan put — IPv4"}, {ClaimPathIPv6, "Zatvoren direktan put — IPv6"}, {ClaimPathSegment, "Zatvoren direktan put — privatni segment"},
+			{ClaimPathIPv4, "Direct path closed — IPv4"}, {ClaimPathIPv6, "Direct path closed — IPv6"}, {ClaimPathSegment, "Direct path closed — private segment"},
 		} {
 			st, detail, at := evidenceStatus(in, service, pc.claim, "")
 			note(at)
 			l1 = add(1, pc.name, st, detail) && l1
 		}
 		pols := in.Set.AccessFor(service)
-		l1 = add(1, "Identitet na ulazu", map[bool]string{true: "ok", false: "missing"}[len(pols) > 0], fmt.Sprintf("%d AccessPolicy", len(pols))) && l1
+		l1 = add(1, "Identity at entry", map[bool]string{true: "ok", false: "missing"}[len(pols) > 0], fmt.Sprintf("%d AccessPolicy", len(pols))) && l1
 		bounded := len(pols) > 0
 		for _, p := range pols {
 			bounded = bounded && p.Spec.MaxSessionSeconds > 0
 		}
-		l1 = add(1, "Ograničenje trajanja", map[bool]string{true: "ok", false: "missing"}[bounded], "") && l1
+		l1 = add(1, "Session time limit", map[bool]string{true: "ok", false: "missing"}[bounded], "") && l1
 	} else if isService {
 		routed := false
 		for _, rp := range in.Set.Routes {
 			routed = routed || rp.Spec.Workload == svc.Spec.Workload
 		}
-		l1 = add(1, "Verifikovan javni proxy (RoutePolicy)", map[bool]string{true: "ok", false: "missing"}[routed], "") && l1
+		l1 = add(1, "Verified public proxy (RoutePolicy)", map[bool]string{true: "ok", false: "missing"}[routed], "") && l1
 	}
 
 	// Level 2: restricted execution.
 	l2 := l1
 	if w == nil {
-		l2 = add(2, "Deklarisan proces (Workload)", "unknown", "servis ne imenuje workload") && l2
+		l2 = add(2, "Declared process (Workload)", "unknown", "the service names no workload") && l2
 	} else {
 		name := w.Metadata.Name
 		st, detail, at := evidenceStatus(in, name, ClaimSandboxIsolation, w.Spec.ImageDigest)
 		note(at)
-		l2 = add(2, "Odvojeni proces: fajlovi, tajne i resursi", st, detail) && l2
+		l2 = add(2, "Isolated process: files, secrets and resources", st, detail) && l2
 		_, hasEgress := in.Set.Egress[name]
-		l2 = add(2, "Kontrola izlaza", map[bool]string{true: "ok", false: "missing"}[hasEgress], "") && l2
+		l2 = add(2, "Egress control", map[bool]string{true: "ok", false: "missing"}[hasEgress], "") && l2
 	}
 
 	// Level 3: brokered operations and no parallel direct access.
@@ -653,17 +653,17 @@ func CoverageOf(in Input, service string) Coverage {
 		}
 		ops := in.Set.OperationsFor(w.Metadata.Name)
 		brokered := "ok"
-		detail := fmt.Sprintf("%d imenovanih operacija", len(ops))
+		detail := fmt.Sprintf("%d named operations", len(ops))
 		if len(ops) == 0 {
-			brokered, detail = "missing", "nijedna osetljiva radnja ne ide kroz posrednika"
+			brokered, detail = "missing", "no sensitive action goes through the broker"
 		}
-		l3 = add(3, "Nezavisna provera osetljivih radnji", brokered, detail) && l3
+		l3 = add(3, "Independent check of sensitive actions", brokered, detail) && l3
 		st := "ok"
 		d := ""
 		if len(direct) > 0 {
-			st, d = "missing", "proces i dalje direktno drži: "+strings.Join(direct, ", ")
+			st, d = "missing", "the process still holds directly: "+strings.Join(direct, ", ")
 		}
-		l3 = add(3, "Bez paralelnog direktnog pristupa", st, d) && l3
+		l3 = add(3, "No parallel direct access", st, d) && l3
 	} else {
 		l3 = false
 	}
@@ -671,7 +671,7 @@ func CoverageOf(in Input, service string) Coverage {
 	// Level 4: confirmed resilience.
 	l4 := l3
 	subject := service
-	for _, claim := range []struct{ id, name string }{{ClaimRecoveryTest, "Uspešan test oporavka"}, {ClaimIndependentReview, "Nezavisna revizija ove verzije"}} {
+	for _, claim := range []struct{ id, name string }{{ClaimRecoveryTest, "Successful recovery test"}, {ClaimIndependentReview, "Independent review of this version"}} {
 		image := ""
 		if w != nil && claim.id == ClaimIndependentReview {
 			image = w.Spec.ImageDigest

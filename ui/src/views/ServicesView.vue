@@ -28,41 +28,41 @@ const shown = computed(() => {
   <div class="page">
     <header class="page-head">
       <div>
-        <h1>Servisi</h1>
-        <p class="lead">Svaki servis iz aktivne politike, sa nivoom koji dokazi trenutno podržavaju i proverama iza njega.</p>
+        <h1>Services</h1>
+        <p class="lead">Every service in the active policy, with the level the evidence currently supports and the checks behind it.</p>
       </div>
-      <span v-if="services.data.value?.revision" class="muted small">Prema reviziji #{{ services.data.value.revision }}</span>
+      <span v-if="services.data.value?.revision" class="muted small">As of revision #{{ services.data.value.revision }}</span>
     </header>
 
     <section class="card">
       <div class="toolbar">
         <label class="search">
-          <span class="sr-only">Pretraga servisa</span>
+          <span class="sr-only">Search services</span>
           <Icon name="search" />
-          <input v-model="query" class="input" type="search" placeholder="Naziv ili vlasnik" autocomplete="off" />
+          <input v-model="query" class="input" type="search" placeholder="Name or owner" autocomplete="off" />
         </label>
         <label v-if="sites.length > 1" class="row row-tight">
-          <span class="label">Lokacija</span>
+          <span class="label">Site</span>
           <select v-model="site" class="select select-sm site">
-            <option value="">Sve</option>
+            <option value="">All</option>
             <option v-for="s in sites" :key="s" :value="s">{{ s }}</option>
           </select>
         </label>
         <span class="grow" />
-        <span class="muted small">{{ count(shown.length, 'servis', 'servisa', 'servisa') }}</span>
+        <span class="muted small">{{ count(shown.length, 'service', 'services') }}</span>
       </div>
-      <DataState :loading="services.loading.value" :error="services.error.value" :empty="shown.length === 0" icon="layers" :empty-title="all.length ? 'Nijedan servis ne odgovara pretrazi' : 'Nijedan servis nije opisan'" :empty-text="all.length ? '' : 'Aktivna politika ne sadrži nijedan servis.'" @retry="services.reload()">
+      <DataState :loading="services.loading.value" :error="services.error.value" :empty="shown.length === 0" icon="layers" :empty-title="all.length ? 'No service matches the search' : 'No services described'" :empty-text="all.length ? '' : 'The active policy contains no services.'" @retry="services.reload()">
         <div class="table-wrap">
           <table class="table">
             <thead>
               <tr>
-                <th>Servis</th>
-                <th>Pristup</th>
-                <th>Nivo pokrivenosti</th>
-                <th>Najgori potvrđen ishod</th>
-                <th class="right">Nepoznato</th>
-                <th class="right">Nalazi</th>
-                <th><span class="sr-only">Radnje</span></th>
+                <th>Service</th>
+                <th>Access</th>
+                <th>Coverage level</th>
+                <th>Worst confirmed outcome</th>
+                <th class="right">Unknown</th>
+                <th class="right">Findings</th>
+                <th><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -71,18 +71,18 @@ const shown = computed(() => {
                   <td class="res">
                     <div class="row row-tight">
                       <span class="cell-main">{{ s.name }}</span>
-                      <span v-if="s.critical" class="tag">Kritičan</span>
-                      <span v-if="s.frozen" class="tag is-danger">Zamrznut</span>
+                      <span v-if="s.critical" class="tag">Critical</span>
+                      <span v-if="s.frozen" class="tag is-danger">Frozen</span>
                     </div>
                     <div class="cell-sub">{{ s.owner }} · {{ s.site }}</div>
                   </td>
                   <td class="nowrap">
                     <div>{{ exposureLabel(s.exposure) }}<template v-if="s.protocol"> · {{ s.protocol }}</template></div>
-                    <div class="cell-sub">{{ classificationLabel(s.classification) }}<template v-if="s.workload"> · proces {{ s.workload }}</template></div>
+                    <div class="cell-sub">{{ classificationLabel(s.classification) }}<template v-if="s.workload"> · workload {{ s.workload }}</template></div>
                   </td>
                   <td>
                     <LevelBadge :level="s.coverage.level" :name="s.coverage.name" />
-                    <div class="cell-sub">Preostaje: {{ s.coverage.residual }}</div>
+                    <div class="cell-sub">Residual: {{ s.coverage.residual }}</div>
                   </td>
                   <td class="worst">
                     <StatusBadge v-if="s.worstSeverity" :tone="severityTone(s.worstSeverity)">{{ severityLabel(s.worstSeverity) }}</StatusBadge>
@@ -98,7 +98,7 @@ const shown = computed(() => {
                   </td>
                   <td class="actions">
                     <button type="button" class="btn btn-ghost btn-sm" :aria-expanded="open === s.name" @click="open = open === s.name ? null : s.name">
-                      Provere<Icon :name="open === s.name ? 'chevron-down' : 'chevron-right'" />
+                      Checks<Icon :name="open === s.name ? 'chevron-down' : 'chevron-right'" />
                     </button>
                   </td>
                 </tr>
@@ -107,8 +107,8 @@ const shown = computed(() => {
                     <div class="expand-grid">
                       <div class="card checks"><CoverageChecks :coverage="s.coverage" /></div>
                       <div class="stack">
-                        <p class="small">Nivo {{ s.coverage.level }} je najviši za koji su sve provere potvrđene. Sve iznad toga ostaje otvoreno dok se ne pojavi dokaz.</p>
-                        <RouterLink :to="`/kompromitacija/${encodeURIComponent(s.name)}`" class="btn btn-sm"><Icon name="target" />Pregled kompromitacije</RouterLink>
+                        <p class="small">Level {{ s.coverage.level }} is the highest for which all checks are confirmed. Everything above it stays open until evidence appears.</p>
+                        <RouterLink :to="`/exposure/${encodeURIComponent(s.name)}`" class="btn btn-sm"><Icon name="target" />Compromise exposure</RouterLink>
                       </div>
                     </div>
                   </td>

@@ -49,7 +49,7 @@ async function discover(cfg: OidcConfig, origin: string, doFetch: typeof fetch):
 }
 
 export function redirectUriOf(origin: string): string {
-  return origin + '/prijava/povratak'
+  return origin + '/sign-in/callback'
 }
 
 /** Builds the authorization request and remembers what the answer must match. */

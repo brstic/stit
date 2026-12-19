@@ -12,12 +12,12 @@ const router = useRouter()
 const problem = ref('')
 
 const messages: Record<string, string> = {
-  no_pending_signin: 'Ova prijava nije započeta u ovom prozoru ili je već iskorišćena.',
-  state_mismatch: 'Odgovor provajdera identiteta ne odgovara zahtevu koji je ovaj prozor poslao.',
-  provider_refused: 'Provajder identiteta je odbio prijavu.',
-  code_rejected: 'Provajder identiteta nije prihvatio kôd prijave.',
-  token_invalid: 'Provajder identiteta je vratio token koji ne pripada ovoj prijavi.',
-  discovery_failed: 'Provajder identiteta nije dostupan.',
+  no_pending_signin: 'This sign-in was not started in this window or has already been used.',
+  state_mismatch: 'The identity provider’s response does not match the request this window sent.',
+  provider_refused: 'The identity provider refused the sign-in.',
+  code_rejected: 'The identity provider did not accept the sign-in code.',
+  token_invalid: 'The identity provider returned a token that does not belong to this sign-in.',
+  discovery_failed: 'The identity provider is unavailable.',
 }
 
 onMounted(async () => {
@@ -29,7 +29,7 @@ onMounted(async () => {
     await router.replace(returnTo)
   } catch (e) {
     if (e instanceof ApiError) problem.value = errorText(e.code, e.message)
-    else problem.value = messages[e instanceof Error ? e.message : ''] ?? 'Prijava nije uspela.'
+    else problem.value = messages[e instanceof Error ? e.message : ''] ?? 'Sign-in failed.'
   }
 })
 </script>
@@ -37,13 +37,13 @@ onMounted(async () => {
 <template>
   <div class="callback">
     <Logo :size="40" />
-    <div v-if="!problem" class="row" role="status"><span class="spinner" /> Završavanje prijave…</div>
+    <div v-if="!problem" class="row" role="status"><span class="spinner" /> Completing sign-in…</div>
     <div v-else class="stack">
       <div class="callout is-danger" role="alert">
         <Icon name="alert" />
-        <div><strong>Prijava nije završena.</strong> {{ problem }}</div>
+        <div><strong>Sign-in was not completed.</strong> {{ problem }}</div>
       </div>
-      <RouterLink to="/prijava" class="btn btn-primary">Nazad na prijavu</RouterLink>
+      <RouterLink to="/sign-in" class="btn btn-primary">Back to sign-in</RouterLink>
     </div>
   </div>
 </template>

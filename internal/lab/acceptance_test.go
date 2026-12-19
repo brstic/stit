@@ -1159,7 +1159,7 @@ func TestT02DirectPathsAreClosedOrUnverified(t *testing.T) {
 	}
 
 	// Nothing was looked at: no mark.
-	if lv, raw := level(); lv != 0 || !strings.Contains(raw, "nema dokaza") {
+	if lv, raw := level(); lv != 0 || !strings.Contains(raw, "no evidence") {
 		t.Fatalf("level %v before any check: %s", lv, raw)
 	}
 	// The host says the service listens on loopback only, and a probe from
@@ -1173,7 +1173,7 @@ func TestT02DirectPathsAreClosedOrUnverified(t *testing.T) {
 		}
 	}
 	submit(outside)
-	if lv, raw := level(); lv != 0 || !strings.Contains(raw, "privatni segment") {
+	if lv, raw := level(); lv != 0 || !strings.Contains(raw, "private segment") {
 		t.Fatalf("level %v with an untested segment: %s", lv, raw)
 	}
 	// A report with nothing conclusive in it is not evidence of anything.
@@ -1212,7 +1212,7 @@ func TestT02DirectPathsAreClosedOrUnverified(t *testing.T) {
 		t.Fatalf("the open path was not found: %+v", again)
 	}
 	submit(again)
-	if lv, raw := level(); lv != 0 || !strings.Contains(raw, "poslednja provera nije prošla") {
+	if lv, raw := level(); lv != 0 || !strings.Contains(raw, "the last check failed") {
 		t.Fatalf("level %v with an open direct path: %s", lv, raw)
 	}
 	// The host agent sees the same thing from its side, as a finding.
@@ -1251,7 +1251,7 @@ func TestT02DirectPathsAreClosedOrUnverified(t *testing.T) {
 	}) {
 		t.Fatal("the second revision was not rolled out")
 	}
-	if lv, raw := level(); lv != 0 || !strings.Contains(raw, "privatni segment") {
+	if lv, raw := level(); lv != 0 || !strings.Contains(raw, "private segment") {
 		t.Fatalf("level %v after the network layout changed: %s", lv, raw)
 	}
 	if n := total(l); n != served {

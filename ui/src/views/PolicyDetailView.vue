@@ -75,7 +75,7 @@ async function approve() {
   if (done) {
     approveOpen.value = false
     comment.value = ''
-    toast.ok(`Revizija #${r.number} je odobrena`, 'Operater sada može da pokrene objavu.')
+    toast.ok(`Revision #${r.number} approved`, 'An operator can now start the release.')
     await Promise.all([revision.reload(), revisions.reload()])
   }
 }
@@ -106,52 +106,52 @@ async function release() {
   const started = await releasing.run(() => api.startRelease({ revision: r.number, hash: r.hash, expectedStable: stable.value?.number, stages: stages.value, note: note.value.trim() || undefined }))
   if (started) {
     releaseOpen.value = false
-    toast.ok(`Objava revizije #${r.number} je pokrenuta`)
-    await router.push(`/objave/${started.id}`)
+    toast.ok(`Release of revision #${r.number} started`)
+    await router.push(`/releases/${started.id}`)
   }
 }
 </script>
 
 <template>
   <div class="page">
-    <RouterLink to="/politike" class="back-link"><Icon name="arrow-right" />Politike i objave</RouterLink>
+    <RouterLink to="/policies" class="back-link"><Icon name="arrow-right" />Policies and releases</RouterLink>
 
     <DataState :loading="revision.loading.value" :error="revision.error.value" :rows="6" @retry="revision.reload()">
       <template v-if="rev">
         <header class="page-head">
           <div>
             <div class="page-title-row">
-              <h1>Revizija #{{ rev.number }}</h1>
+              <h1>Revision #{{ rev.number }}</h1>
               <StatusBadge :tone="revisionStateTone(rev.state)" :icon="rev.state === 'active' ? 'check' : undefined">{{ revisionStateLabel(rev.state) }}</StatusBadge>
             </div>
-            <p class="lead">{{ rev.summary || 'Revizija nema sažetak.' }}</p>
+            <p class="lead">{{ rev.summary || 'The revision has no summary.' }}</p>
           </div>
           <div class="row">
-            <button v-if="canApprove" type="button" class="btn btn-primary" @click="approveOpen = true"><Icon name="check-circle" />Odobri</button>
-            <button v-if="canRelease" type="button" class="btn btn-primary" :disabled="!!inProgress" @click="releaseOpen = true"><Icon name="play" />Objavi postepeno</button>
+            <button v-if="canApprove" type="button" class="btn btn-primary" @click="approveOpen = true"><Icon name="check-circle" />Approve</button>
+            <button v-if="canRelease" type="button" class="btn btn-primary" :disabled="!!inProgress" @click="releaseOpen = true"><Icon name="play" />Release gradually</button>
           </div>
         </header>
 
         <div v-if="canRelease && inProgress" class="callout is-warn">
           <Icon name="clock" />
-          <div>Objava revizije #{{ inProgress.policy.number }} je još u toku. Nova objava može da počne kada se ona završi ili zaustavi. <RouterLink :to="`/objave/${inProgress.id}`">Otvori objavu</RouterLink></div>
+          <div>The release of revision #{{ inProgress.policy.number }} is still in progress. A new release can start when it completes or is halted. <RouterLink :to="`/releases/${inProgress.id}`">Open release</RouterLink></div>
         </div>
 
         <div class="grid cols-main">
           <section class="card">
-            <div class="tabs" role="tablist" aria-label="Sadržaj revizije">
-              <button type="button" role="tab" class="tab" :aria-selected="tab === 'diff'" @click="tab = 'diff'">Izmene</button>
-              <button type="button" role="tab" class="tab" :aria-selected="tab === 'simulation'" @click="tab = 'simulation'">Simulacija</button>
-              <button type="button" role="tab" class="tab" :aria-selected="tab === 'source'" @click="tab = 'source'">Izvor</button>
+            <div class="tabs" role="tablist" aria-label="Revision content">
+              <button type="button" role="tab" class="tab" :aria-selected="tab === 'diff'" @click="tab = 'diff'">Changes</button>
+              <button type="button" role="tab" class="tab" :aria-selected="tab === 'simulation'" @click="tab = 'simulation'">Simulation</button>
+              <button type="button" role="tab" class="tab" :aria-selected="tab === 'source'" @click="tab = 'source'">Source</button>
               <button type="button" role="tab" class="tab" :aria-selected="tab === 'issues'" @click="tab = 'issues'">
-                Provera <span v-if="rev.issues?.length" class="count">{{ rev.issues.length }}</span>
+                Check <span v-if="rev.issues?.length" class="count">{{ rev.issues.length }}</span>
               </button>
             </div>
             <div class="card-body" role="tabpanel">
               <div v-if="tab === 'diff'" class="stack">
                 <div class="row">
                   <label class="row row-tight" for="base">
-                    <span class="label">Poredi sa</span>
+                    <span class="label">Compare with</span>
                     <select id="base" class="select select-sm base" :value="baseNumber ?? ''" @change="baseChoice = Number(($event.target as HTMLSelectElement).value) || null">
                       <option v-if="baseNumber === null" value="">—</option>
                       <template v-for="r in revisions.data.value?.revisions" :key="r.number">
@@ -160,16 +160,16 @@ async function release() {
                     </select>
                   </label>
                 </div>
-                <DataState :loading="base.loading.value" :error="base.error.value" :empty="!base.data.value" compact icon="doc" empty-title="Nema revizije za poređenje" empty-text="Ovo je prva revizija u okruženju; ceo izvor je na kartici „Izvor”." @retry="base.reload()">
+                <DataState :loading="base.loading.value" :error="base.error.value" :empty="!base.data.value" compact icon="doc" empty-title="No revision to compare with" empty-text="This is the first revision in the environment; the full source is on the “Source” tab." @retry="base.reload()">
                   <DiffView v-if="base.data.value" :before="base.data.value.source ?? ''" :after="rev.source ?? ''" />
                 </DataState>
               </div>
 
               <div v-else-if="tab === 'simulation'" class="stack">
                 <div class="spread">
-                  <p class="muted small grow">Ponavlja zabeležene odluke nad ovom revizijom i poredi ih sa aktivnom politikom. Ništa se ne menja.</p>
+                  <p class="muted small grow">Replays recorded decisions against this revision and compares them with the active policy. Nothing is changed.</p>
                   <button type="button" class="btn btn-sm" :disabled="simulating.busy.value" @click="simulate">
-                    <span v-if="simulating.busy.value" class="spinner" /><Icon v-else name="play" />{{ simulation ? 'Ponovi simulaciju' : 'Pokreni simulaciju' }}
+                    <span v-if="simulating.busy.value" class="spinner" /><Icon v-else name="play" />{{ simulation ? 'Run simulation again' : 'Run simulation' }}
                   </button>
                 </div>
                 <ErrorNote :error="simulating.error.value" />
@@ -180,23 +180,23 @@ async function release() {
 
               <div v-else>
                 <IssueList v-if="rev.issues?.length" :issues="rev.issues" />
-                <p v-else class="muted small">Provera pri predlaganju nije ostavila nijednu primedbu.</p>
+                <p v-else class="muted small">The check at proposal time found no issues.</p>
               </div>
             </div>
           </section>
 
           <div class="stack stack-lg">
             <section class="card">
-              <header class="card-head"><h2>O reviziji</h2></header>
+              <header class="card-head"><h2>About the revision</h2></header>
               <div class="card-body">
                 <dl class="kv">
-                  <dt>Autor</dt>
+                  <dt>Author</dt>
                   <dd><Who :subject="rev.author" /></dd>
-                  <dt>Predložena</dt>
+                  <dt>Proposed</dt>
                   <dd><TimeText :at="rev.createdAt" mode="datetime" /></dd>
-                  <dt>Hash sadržaja</dt>
+                  <dt>Content hash</dt>
                   <dd><code class="hash wrap">{{ rev.hash }}</code></dd>
-                  <dt>Okruženje</dt>
+                  <dt>Environment</dt>
                   <dd>{{ rev.environment }}</dd>
                 </dl>
               </div>
@@ -205,8 +205,8 @@ async function release() {
             <section class="card">
               <header class="card-head">
                 <div>
-                  <h2>Odobrenja</h2>
-                  <div class="sub">Odobrava osoba koja nije autor; odobrenje važi samo za ovaj hash.</div>
+                  <h2>Approvals</h2>
+                  <div class="sub">Approved by someone other than the author; the approval is valid only for this hash.</div>
                 </div>
               </header>
               <ul v-if="rev.approvals.length" class="approvals">
@@ -221,69 +221,69 @@ async function release() {
               </ul>
               <div v-else class="state compact">
                 <span class="state-icon"><Icon name="users" /></span>
-                <p>Reviziju još niko nije odobrio. Bez odobrenja druge osobe ne može da se objavi.</p>
+                <p>No one has approved the revision yet. Without approval by a second person it cannot be released.</p>
               </div>
-              <div v-if="session.hasRole(ROLE.reviewer) && isAuthor" class="card-foot">Vi ste autor ove revizije, pa je ne možete odobriti.</div>
+              <div v-if="session.hasRole(ROLE.reviewer) && isAuthor" class="card-foot">You are the author of this revision, so you cannot approve it.</div>
             </section>
 
             <section class="card">
-              <header class="card-head"><h2>Objave ove revizije</h2></header>
+              <header class="card-head"><h2>Releases of this revision</h2></header>
               <ul v-if="myReleases.length" class="approvals">
                 <li v-for="r in myReleases" :key="r.id">
                   <div class="spread">
                     <StatusBadge :tone="releaseStateTone(r.state)">{{ releaseStateLabel(r.state) }}</StatusBadge>
-                    <RouterLink :to="`/objave/${r.id}`" class="small">Otvori objavu</RouterLink>
+                    <RouterLink :to="`/releases/${r.id}`" class="small">Open release</RouterLink>
                   </div>
-                  <div class="muted small">pokrenuo {{ r.createdBy }} · <TimeText :at="r.createdAt" mode="datetime" /></div>
+                  <div class="muted small">started by {{ r.createdBy }} · <TimeText :at="r.createdAt" mode="datetime" /></div>
                 </li>
               </ul>
-              <div v-else class="state compact"><p>Ova revizija još nije objavljivana.</p></div>
+              <div v-else class="state compact"><p>This revision has not been released yet.</p></div>
             </section>
           </div>
         </div>
 
-        <AppDialog :open="approveOpen" :title="`Odobri reviziju #${rev.number}`" @close="approveOpen = false">
+        <AppDialog :open="approveOpen" :title="`Approve revision #${rev.number}`" @close="approveOpen = false">
           <form @submit.prevent="approve">
             <div class="dialog-body">
-              <p class="small">Odobravate tačno ovaj sadržaj. Ako se revizija promeni, odobrenje za nju ne važi.</p>
+              <p class="small">You are approving exactly this content. If the revision changes, the approval does not apply to it.</p>
               <dl class="kv">
-                <dt>Autor</dt>
+                <dt>Author</dt>
                 <dd>{{ rev.author }}</dd>
-                <dt>Hash sadržaja</dt>
+                <dt>Content hash</dt>
                 <dd><code class="hash wrap">{{ rev.hash }}</code></dd>
               </dl>
               <label class="field">
-                <span class="label">Komentar</span>
-                <textarea v-model="comment" class="textarea" rows="3" required placeholder="Šta ste proverili" />
+                <span class="label">Comment</span>
+                <textarea v-model="comment" class="textarea" rows="3" required placeholder="What you checked" />
               </label>
               <ErrorNote :error="approving.error.value" />
             </div>
             <footer class="dialog-foot">
-              <button type="button" class="btn" @click="approveOpen = false">Odustani</button>
-              <button type="submit" class="btn btn-primary" :disabled="approving.busy.value || !comment.trim()"><span v-if="approving.busy.value" class="spinner" />Odobri reviziju</button>
+              <button type="button" class="btn" @click="approveOpen = false">Cancel</button>
+              <button type="submit" class="btn btn-primary" :disabled="approving.busy.value || !comment.trim()"><span v-if="approving.busy.value" class="spinner" />Approve revision</button>
             </footer>
           </form>
         </AppDialog>
 
-        <AppDialog :open="releaseOpen" :title="`Objavi reviziju #${rev.number}`" @close="releaseOpen = false">
+        <AppDialog :open="releaseOpen" :title="`Release revision #${rev.number}`" @close="releaseOpen = false">
           <form @submit.prevent="release">
             <div class="dialog-body">
-              <p class="small">Revizija se uvodi po fazama. Sledeća faza počinje kada sve instance iz tekuće potvrde paket i istekne period posmatranja; objava se sama zaustavlja ako instanca odbije paket ili prestane da se javlja.</p>
+              <p class="small">The revision is rolled out in stages. The next stage begins when all instances in the current one confirm the bundle and the observation period ends; the release halts by itself if an instance rejects the bundle or stops reporting.</p>
               <dl class="kv">
-                <dt>Zamenjuje</dt>
-                <dd>{{ stable ? `aktivnu reviziju #${stable.number}` : 'ništa — ovo je prva objava' }}</dd>
-                <dt>Hash sadržaja</dt>
+                <dt>Replaces</dt>
+                <dd>{{ stable ? `active revision #${stable.number}` : 'nothing — this is the first release' }}</dd>
+                <dt>Content hash</dt>
                 <dd><code class="hash wrap">{{ rev.hash }}</code></dd>
               </dl>
               <label class="field">
-                <span class="label">Faze (procenat instanci)</span>
+                <span class="label">Stages (percentage of instances)</span>
                 <input v-model="stagesText" class="input" inputmode="numeric" :aria-invalid="!stagesValid" />
-                <span v-if="!stagesValid" class="field-error">Faze su rastući procenti koji se završavaju sa 100, npr. 5, 25, 100.</span>
-                <span v-else class="hint">Rastući procenti, poslednji je 100.</span>
+                <span v-if="!stagesValid" class="field-error">Stages are increasing percentages that end with 100, e.g. 5, 25, 100.</span>
+                <span v-else class="hint">Increasing percentages; the last one is 100.</span>
               </label>
               <label class="field">
-                <span class="label">Napomena <span class="optional">(opciono)</span></span>
-                <textarea v-model="note" class="textarea" rows="2" placeholder="Plan objave i povratka" />
+                <span class="label">Note <span class="optional">(optional)</span></span>
+                <textarea v-model="note" class="textarea" rows="2" placeholder="Release and rollback plan" />
               </label>
               <ErrorNote :error="releasing.error.value" />
               <ul v-if="breaks.length" class="breaks">
@@ -291,8 +291,8 @@ async function release() {
               </ul>
             </div>
             <footer class="dialog-foot">
-              <button type="button" class="btn" @click="releaseOpen = false">Odustani</button>
-              <button type="submit" class="btn btn-primary" :disabled="releasing.busy.value || !stagesValid"><span v-if="releasing.busy.value" class="spinner" />Pokreni objavu</button>
+              <button type="button" class="btn" @click="releaseOpen = false">Cancel</button>
+              <button type="submit" class="btn btn-primary" :disabled="releasing.busy.value || !stagesValid"><span v-if="releasing.busy.value" class="spinner" />Start release</button>
             </footer>
           </form>
         </AppDialog>

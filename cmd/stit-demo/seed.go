@@ -274,10 +274,10 @@ func seed(h *control.Harness, soak time.Duration, started time.Time, log *slog.L
 	// The example file opens with an empty line; a reviewer reading the
 	// revision in the console should see the policy start at its first line.
 	target := strings.TrimLeft(string(examples.Workshop("target")), "\n")
-	rev1 := s.ok("olga proposes revision 1", "olga", "POST", "/v1/policies", map[string]any{"source": target, "summary": "Ciljno stanje: web shop bez naloga baze i bez ključa za potpis, sve vredno ide kroz posrednike"})
-	approve("vera", 1, str(rev1, "hash"), "Pregledano sa vlasnicima servisa; obavezne zabrane pokrivaju izvođače i masovne operacije nad licencama")
+	rev1 := s.ok("olga proposes revision 1", "olga", "POST", "/v1/policies", map[string]any{"source": target, "summary": "Target state: web shop without a database account or a signing key; everything of value goes through brokers"})
+	approve("vera", 1, str(rev1, "hash"), "Reviewed with the service owners; mandatory denies cover contractors and bulk license operations")
 	zero := int64(0)
-	s.ok("oto releases revision 1", "oto", "POST", "/v1/releases", map[string]any{"revision": 1, "hash": str(rev1, "hash"), "expectedStable": &zero, "note": "Prva objava posle režima čitanja"})
+	s.ok("oto releases revision 1", "oto", "POST", "/v1/releases", map[string]any{"revision": 1, "hash": str(rev1, "hash"), "expectedStable": &zero, "note": "First release after read-only mode"})
 	// Every instance takes the bundle, verifies it and confirms; the rollout
 	// moves through its stages as the confirmations arrive.
 	for round := 0; round < 12; round++ {
@@ -358,9 +358,9 @@ func seed(h *control.Harness, soak time.Duration, started time.Time, log *slog.L
 
 	s.ago(25*time.Hour + 30*time.Minute)
 	s.ok("segment probe of orders-db", "oto", "POST", "/v1/evidence", map[string]any{"subject": "orders-db", "claim": exposure.ClaimPathSegment, "passed": true,
-		"reference": "proba dostupnosti sa app-1 i broker-1, 16.12.2026.", "detail": "port 5432 nedostupan sa oba hosta privatnog segmenta", "validDays": 30})
+		"reference": "reachability probe from app-1 and broker-1, 16 Dec 2026", "detail": "port 5432 unreachable from both hosts of the private segment", "validDays": 30})
 	s.ok("segment probe of license-broker", "oto", "POST", "/v1/evidence", map[string]any{"subject": "license-broker", "claim": exposure.ClaimPathSegment, "passed": true,
-		"reference": "proba dostupnosti sa app-1, 16.12.2026.", "detail": "port 9443 nedostupan iz privatnog segmenta", "validDays": 30})
+		"reference": "reachability probe from app-1, 16 Dec 2026", "detail": "port 9443 unreachable from the private segment", "validDays": 30})
 	s.ago(25 * time.Hour)
 	s.ok("first audit checkpoint", "oto", "POST", "/v1/audit/checkpoint", map[string]any{})
 
@@ -403,20 +403,20 @@ func seed(h *control.Harness, soak time.Duration, started time.Time, log *slog.L
 		deniedAs("a contractor keeps asking for orders-db", "mandatory_deny", session("kosta", "orders-db", "incident"))
 	}
 	active := allowed("mila opens orders-db before the incident", session("mila", "orders-db", "maintenance"))
-	inc1 := s.ok("open the first incident", "oto", "POST", "/v1/incidents", map[string]any{"title": "Neuobičajen broj odbijenih prijava na orders-db", "service": "orders-db", "severity": "high"})
+	inc1 := s.ok("open the first incident", "oto", "POST", "/v1/incidents", map[string]any{"title": "Unusual number of denied sign-ins on orders-db", "service": "orders-db", "severity": "high"})
 	inc1ID := str(inc1, "id")
 	s.ago(20*time.Hour + 57*time.Minute)
-	s.ok("freeze orders-db", "oto", "POST", "/v1/incidents/"+inc1ID+"/contain", map[string]any{"action": "freeze-service", "reason": "Zamrzavanje dok se ne potvrdi poreklo pokušaja"})
+	s.ok("freeze orders-db", "oto", "POST", "/v1/incidents/"+inc1ID+"/contain", map[string]any{"action": "freeze-service", "reason": "Frozen until the origin of the attempts is confirmed"})
 	used(conn1, active, 3, 2_114, 90_377)
 	w.emit(conn1, audit.Event{Type: "flow.deny", Service: "orders-db", Subject: "mila", Session: str(active, "session", "id"), Reason: "session_revoked"})
 	w.syncAll()
 	s.ago(20*time.Hour + 50*time.Minute)
 	deniedAs("orders-db is frozen", "service_frozen", session("mila", "orders-db", "incident"))
 	s.ago(20*time.Hour + 10*time.Minute)
-	s.ok("unfreeze orders-db", "oto", "POST", "/v1/incidents/"+inc1ID+"/contain", map[string]any{"action": "unfreeze-service", "reason": "Pokušaji potiču sa naloga izvođača; obavezna zabrana ih je zaustavila"})
+	s.ok("unfreeze orders-db", "oto", "POST", "/v1/incidents/"+inc1ID+"/contain", map[string]any{"action": "unfreeze-service", "reason": "The attempts come from a contractor account; a mandatory deny stopped them"})
 	s.ago(20 * time.Hour)
 	s.ok("close the first incident", "oto", "POST", "/v1/incidents/"+inc1ID+"/close", map[string]any{
-		"summary":   "Izvođač je pokušavao pristup bazi porudžbina. Nijedna veza nije stigla do odredišta; servis je bio zamrznut 47 minuta.",
+		"summary":   "A contractor tried to access the orders database. No connection reached the destination; the service was frozen for 47 minutes.",
 		"recovered": []string{"orders-db odmrznut", "sesije DBA tima ponovo izdate"}})
 
 	// ---- applications asking for operations on behalf of customers ----------
@@ -460,7 +460,7 @@ func seed(h *control.Harness, soak time.Duration, started time.Time, log *slog.L
 	// ---- a night-time emergency ---------------------------------------------
 	s.ago(14 * time.Hour)
 	bg1 := s.ok("emergency access at night", "hana", "POST", "/v1/break-glass", map[string]any{"service": "admin-ssh",
-		"reason": "Disk na admin-1 pun, rotacija logova stoji; redovan pristup je van vremenskog prozora", "minutes": 20}, h.WithProof("hana"))
+		"reason": "Disk on admin-1 is full and log rotation has stopped; regular access is outside its time window", "minutes": 20}, h.WithProof("hana"))
 	used(conn2, bg1, 14, 9_870, 212_004)
 	s.ago(12 * time.Hour)
 	s.ok("second audit checkpoint", "oto", "POST", "/v1/audit/checkpoint", map[string]any{})
@@ -512,31 +512,31 @@ func seed(h *control.Harness, soak time.Duration, started time.Time, log *slog.L
 	// One that ran in the morning and was ended by its owner.
 	s.ago(3 * time.Hour)
 	k1, k2 := taskKey(71), taskKey(72)
-	watch := str(s.ok("c-88 hands a task to an assistant", "c-88", "POST", "/v1/delegations", map[string]any{"agent": "order-tracker", "task": "Prati status porudžbine o-2001 i javi kada bude poslata",
+	watch := str(s.ok("c-88 hands a task to an assistant", "c-88", "POST", "/v1/delegations", map[string]any{"agent": "order-tracker", "task": "Track the status of order o-2001 and report when it ships",
 		"tools": []string{"order.read", "order.search"}, "budget": 30, "minutes": 600, "jwk": jwk(k1)}), "id")
-	watchChild := child("the tracker delegates", watch, k1, k2, "status-poller", "Proveravaj status na svakih 15 minuta", []string{"order.read"}, 12, 600)
+	watchChild := child("the tracker delegates", watch, k1, k2, "status-poller", "Check the status every 15 minutes", []string{"order.read"}, 12, 600)
 	spend("the tracker reads", k1, watch, "order.read", "o-2001", http.StatusOK)
 	spend("the poller reads", k2, watchChild, "order.read", "o-2001", http.StatusOK)
 	spend("the poller reads", k2, watchChild, "order.read", "o-2001", http.StatusOK)
 	spend("the poller searches without the tool", k2, watchChild, "order.search", "c-88", http.StatusForbidden)
 	s.ago(2*time.Hour + 30*time.Minute)
-	s.ok("c-88 ends the task", "c-88", "POST", "/v1/delegations/"+watch+"/revoke", map[string]any{"reason": "Porudžbina je stigla, zadatak više nije potreban"})
+	s.ok("c-88 ends the task", "c-88", "POST", "/v1/delegations/"+watch+"/revoke", map[string]any{"reason": "The order has arrived; the task is no longer needed"})
 	spend("the poller is cut off with its parent", k2, watchChild, "order.read", "o-2001", http.StatusForbidden)
 	w.syncAll()
 
 	// One that is running now: three levels, spending one budget.
 	s.ago(55 * time.Minute)
 	k3, k4, k5 := taskKey(73), taskKey(74), taskKey(75)
-	shop := str(s.ok("c-77 hands a task to an assistant", "c-77", "POST", "/v1/delegations", map[string]any{"agent": "shopping-assistant", "task": "Pronađi moje porudžbine iz decembra i proveri koje još nisu isporučene",
+	shop := str(s.ok("c-77 hands a task to an assistant", "c-77", "POST", "/v1/delegations", map[string]any{"agent": "shopping-assistant", "task": "Find my orders from December and check which have not been delivered yet",
 		"tools": []string{"order.read", "order.search"}, "budget": 60, "minutes": 120, "jwk": jwk(k3)}), "id")
 	spend("the assistant reads", k3, shop, "order.read", "o-1001", http.StatusOK)
 	s.ago(50 * time.Minute)
-	search := child("the assistant delegates the search", shop, k3, k4, "search-helper", "Pretraži porudžbine kupca za decembar 2026.", []string{"order.search", "order.refund", "license.issue"}, 1000, 600)
+	search := child("the assistant delegates the search", shop, k3, k4, "search-helper", "Search the customer's orders for December 2026", []string{"order.search", "order.refund", "license.issue"}, 1000, 600)
 	spend("the helper searches", k4, search, "order.search", "c-77", http.StatusOK)
 	spend("the helper searches", k4, search, "order.search", "c-77", http.StatusOK)
 	spend("the helper asks for a refund it was never given", k4, search, "order.refund", "o-1001", http.StatusForbidden)
 	s.ago(46 * time.Minute)
-	summary := child("the helper delegates the summary", search, k4, k5, "summarizer", "Sažmi rezultate pretrage u tri rečenice", []string{"order.search"}, 15, 30)
+	summary := child("the helper delegates the summary", search, k4, k5, "summarizer", "Summarize the search results in three sentences", []string{"order.search"}, 15, 30)
 	spend("the summarizer searches", k5, summary, "order.search", "c-77", http.StatusOK)
 	spend("the assistant reads", k3, shop, "order.read", "o-1002", http.StatusOK)
 	spend("the assistant reads", k3, shop, "order.read", "o-1003", http.StatusOK)
@@ -544,7 +544,7 @@ func seed(h *control.Harness, soak time.Duration, started time.Time, log *slog.L
 	// An operator's backup task that may open exactly one service.
 	s.ago(44 * time.Minute)
 	k6 := taskKey(76)
-	backup := str(s.ok("oto hands the backup to a bot", "oto", "POST", "/v1/delegations", map[string]any{"agent": "backup-bot", "task": "Rezervna kopija konfiguracije admin-1 pre objave politike",
+	backup := str(s.ok("oto hands the backup to a bot", "oto", "POST", "/v1/delegations", map[string]any{"agent": "backup-bot", "task": "Back up the admin-1 configuration before the policy release",
 		"tools": []string{"connect:admin-ssh"}, "budget": 4, "minutes": 90, "jwk": jwk(k6)}), "id")
 	bot := identity.Workload(trustDomain, tenant, environment, "backup-bot")
 	// Allowed inside the time window of the rule, refused outside: both are
@@ -565,26 +565,26 @@ func seed(h *control.Harness, soak time.Duration, started time.Time, log *slog.L
 		"  principals: [\"group:ops\"]\n  purposes: [incident]\n  requireDevice: true\n  requireFreshAuthSeconds: 900\n  maxSessionSeconds: 900"); err != nil {
 		return nil, err
 	}
-	rev2 := s.ok("olga proposes revision 2", "olga", "POST", "/v1/policies", map[string]any{"source": src2, "summary": "Kraće sesije i niži prag rizika za orders-db; sveža prijava za orders-broker"})
+	rev2 := s.ok("olga proposes revision 2", "olga", "POST", "/v1/policies", map[string]any{"source": src2, "summary": "Shorter sessions and a lower risk threshold for orders-db; fresh sign-in for orders-broker"})
 	hash2 := str(rev2, "hash")
 	s.ago(36 * time.Minute)
-	approve("vera", 2, hash2, "Samo sužavanje prava; simulacija nad zabeleženim odlukama ne pokazuje nove dozvole")
+	approve("vera", 2, hash2, "Only narrows permissions; simulation over recorded decisions shows no new allows")
 
 	// ---- an incident that is still open ---------------------------------------
 	s.ago(34 * time.Minute)
-	inc2 := s.ok("open the second incident", "vera", "POST", "/v1/incidents", map[string]any{"title": "Nalog izvođača ponovo traži pristup bazi porudžbina", "service": "orders-db", "severity": "medium"})
+	inc2 := s.ok("open the second incident", "vera", "POST", "/v1/incidents", map[string]any{"title": "Contractor account is again requesting access to the orders database", "service": "orders-db", "severity": "medium"})
 	inc2ID := str(inc2, "id")
 	deniedAs("a contractor asks for orders-db", "mandatory_deny", session("kosta", "orders-db", "maintenance"))
 	deniedAs("a contractor asks for license-broker", "mandatory_deny", session("kosta", "license-broker", "incident"))
 	s.ago(31 * time.Minute)
-	s.ok("revoke the contractor", "oto", "POST", "/v1/subjects/kosta/revoke", map[string]any{"reason": "Ugovor istekao 15.12; nalog još nije ugašen kod provajdera identiteta", "incident": inc2ID})
+	s.ok("revoke the contractor", "oto", "POST", "/v1/subjects/kosta/revoke", map[string]any{"reason": "Contract expired on 15 Dec; the account has not yet been disabled at the identity provider", "incident": inc2ID})
 	w.syncAll()
 
 	s.ago(24 * time.Minute)
 	stray := allowed("mila opens orders-db", session("mila", "orders-db", "maintenance"))
 	used(conn1, stray, 3, 1_204, 18_330)
 	s.ago(20 * time.Minute)
-	s.ok("end a session during the incident", "oto", "POST", "/v1/sessions/"+str(stray, "session", "id")+"/revoke", map[string]any{"reason": "Sesija otvorena tokom incidenta bez najave; ponovo otvoriti sa svrhom „incident”", "incident": inc2ID})
+	s.ok("end a session during the incident", "oto", "POST", "/v1/sessions/"+str(stray, "session", "id")+"/revoke", map[string]any{"reason": "Session opened during the incident without notice; reopen it with purpose \"incident\"", "incident": inc2ID})
 	w.emit(conn1, audit.Event{Type: "flow.deny", Service: "orders-db", Subject: "mila", Session: str(stray, "session", "id"), Reason: "session_revoked"})
 	w.syncAll()
 	s.ago(17 * time.Minute)
@@ -596,7 +596,7 @@ func seed(h *control.Harness, soak time.Duration, started time.Time, log *slog.L
 	if err != nil {
 		return nil, err
 	}
-	s.ok("olga proposes revision 3", "olga", "POST", "/v1/policies", map[string]any{"source": src3, "summary": "Privremeni pristup izvođača na admin-ssh radi migracije"})
+	s.ok("olga proposes revision 3", "olga", "POST", "/v1/policies", map[string]any{"source": src3, "summary": "Temporary contractor access to admin-ssh for a migration"})
 
 	s.ago(13 * time.Minute)
 	used(conn2, allowed("oto opens orders-broker", session("oto", "orders-broker", "incident")), 4, 2_020, 30_114)
@@ -606,12 +606,12 @@ func seed(h *control.Harness, soak time.Duration, started time.Time, log *slog.L
 	h.Server.Config.Soak = soak
 	one := int64(1)
 	s.ok("oto releases revision 2", "oto", "POST", "/v1/releases", map[string]any{"revision": 2, "hash": hash2, "expectedStable": &one, "stages": []int{5, 25, 100},
-		"note": "Postepeno: jedna instanca, četvrtina, sve. Povratak: zaustaviti objavu — instance dobijaju reviziju 1 kao novi potpisani paket."})
+		"note": "Gradual: one instance, a quarter, all. Rollback: halt the release — instances receive revision 1 as a new signed bundle."})
 	w.syncAll()
 
 	s.walk(8 * time.Minute)
 	bg2 := s.ok("emergency access during the release", "hana", "POST", "/v1/break-glass", map[string]any{"service": "admin-ssh",
-		"reason": "Provera sshd konfiguracije na admin-1 tokom objave politike, van redovnog prozora", "incident": inc2ID, "minutes": 30}, h.WithProof("hana"))
+		"reason": "Checking the sshd configuration on admin-1 during the policy release, outside the regular window", "incident": inc2ID, "minutes": 30}, h.WithProof("hana"))
 	used(conn2, bg2, 5, 1_911, 22_480)
 	s.walk(5 * time.Minute)
 	deniedAs("licensing without the admin group", "no_matching_policy", session("luka", "license-broker", "incident"))

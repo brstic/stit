@@ -29,34 +29,34 @@ const overview = useLoad(() => api.overview(), { poll: 30_000, immediate: isAdmi
 
 const groups: { label: string; items: NavItem[] }[] = [
   {
-    label: 'Pregled',
+    label: 'Overview',
     items: [
-      { to: '/', label: 'Početna', icon: 'home', roles: ADMIN_ROLES, exact: true },
-      { to: '/kompromitacija', label: 'Pregled kompromitacije', icon: 'target', roles: ADMIN_ROLES },
+      { to: '/', label: 'Home', icon: 'home', roles: ADMIN_ROLES, exact: true },
+      { to: '/exposure', label: 'Compromise exposure', icon: 'target', roles: ADMIN_ROLES },
     ],
   },
   {
-    label: 'Zaštita',
+    label: 'Protection',
     items: [
-      { to: '/servisi', label: 'Servisi', icon: 'layers', roles: ADMIN_ROLES },
-      { to: '/politike', label: 'Politike i objave', icon: 'doc', roles: ADMIN_ROLES },
-      { to: '/instance', label: 'Instance', icon: 'server', roles: ADMIN_ROLES },
+      { to: '/services', label: 'Services', icon: 'layers', roles: ADMIN_ROLES },
+      { to: '/policies', label: 'Policies and releases', icon: 'doc', roles: ADMIN_ROLES },
+      { to: '/instances', label: 'Instances', icon: 'server', roles: ADMIN_ROLES },
     ],
   },
   {
-    label: 'Pristup',
-    items: [{ to: '/pristup', label: 'Sesije i ovlašćenja', icon: 'key' }],
+    label: 'Access',
+    items: [{ to: '/access', label: 'Sessions and permissions', icon: 'key' }],
   },
   {
-    label: 'Odgovor',
+    label: 'Response',
     items: [
-      { to: '/incidenti', label: 'Centar za incidente', icon: 'incident', roles: ADMIN_ROLES, badge: () => overview.data.value?.openIncidents || undefined },
-      { to: '/revizija', label: 'Revizioni trag', icon: 'list', roles: AUDIT_ROLES },
+      { to: '/incidents', label: 'Incident center', icon: 'incident', roles: ADMIN_ROLES, badge: () => overview.data.value?.openIncidents || undefined },
+      { to: '/audit', label: 'Audit trail', icon: 'list', roles: AUDIT_ROLES },
     ],
   },
   {
-    label: 'Uvođenje',
-    items: [{ to: '/uvodjenje', label: 'Čarobnjak za uvođenje', icon: 'steps', roles: ADMIN_ROLES }],
+    label: 'Onboarding',
+    items: [{ to: '/onboarding', label: 'Onboarding wizard', icon: 'steps', roles: ADMIN_ROLES }],
   },
 ]
 const visible = computed(() =>
@@ -88,41 +88,41 @@ onBeforeUnmount(() => {
 })
 
 const themes: { value: Theme; label: string; icon: IconName }[] = [
-  { value: 'system', label: 'Sistem', icon: 'monitor' },
-  { value: 'light', label: 'Svetla', icon: 'sun' },
-  { value: 'dark', label: 'Tamna', icon: 'moon' },
+  { value: 'system', label: 'System', icon: 'monitor' },
+  { value: 'light', label: 'Light', icon: 'sun' },
+  { value: 'dark', label: 'Dark', icon: 'moon' },
 ]
 
 function signOut() {
   session.signOut()
-  void router.replace('/prijava')
+  void router.replace('/sign-in')
 }
 </script>
 
 <template>
   <div class="shell">
-    <a class="skip-link" href="#sadrzaj">Preskoči na sadržaj</a>
+    <a class="skip-link" href="#content">Skip to content</a>
 
     <div v-if="drawer" class="scrim" @click="drawer = false" />
     <aside class="sidebar" :class="{ 'is-open': drawer }">
-      <RouterLink to="/" class="brand" aria-label="STIT — početna"><Logo :size="30" wordmark /></RouterLink>
-      <nav class="nav" aria-label="Glavna navigacija">
+      <RouterLink to="/" class="brand" aria-label="STIT — home"><Logo :size="30" wordmark /></RouterLink>
+      <nav class="nav" aria-label="Main navigation">
         <div v-for="g in visible" :key="g.label" class="nav-group">
           <div class="nav-label">{{ g.label }}</div>
           <RouterLink v-for="i in g.items" :key="i.to" :to="i.to" class="nav-link" :class="{ 'is-current': isCurrent(i) }" :aria-current="isCurrent(i) ? 'page' : undefined">
             <Icon :name="i.icon" />
             <span class="grow">{{ i.label }}</span>
-            <span v-if="i.badge?.()" class="nav-badge" :aria-label="`${i.badge()} otvoreno`">{{ i.badge() }}</span>
+            <span v-if="i.badge?.()" class="nav-badge" :aria-label="`${i.badge()} open`">{{ i.badge() }}</span>
           </RouterLink>
         </div>
       </nav>
       <div v-if="me" class="side-foot">
         <div class="ctx">
-          <span class="ctx-label">Organizacija</span>
+          <span class="ctx-label">Organization</span>
           <span class="ctx-value">{{ me.tenant }}</span>
         </div>
         <div class="ctx">
-          <span class="ctx-label">Okruženje</span>
+          <span class="ctx-label">Environment</span>
           <span class="ctx-value">{{ session.state.environment }}</span>
         </div>
       </div>
@@ -130,19 +130,19 @@ function signOut() {
 
     <div class="main-col">
       <header class="topbar">
-        <button type="button" class="btn btn-ghost btn-icon menu-btn" aria-label="Otvori navigaciju" :aria-expanded="drawer" @click="drawer = !drawer"><Icon name="menu" /></button>
-        <span v-if="session.isDemo.value" class="tag demo-tag" title="Podaci dolaze iz lokalnog demo servera">Demo okruženje</span>
+        <button type="button" class="btn btn-ghost btn-icon menu-btn" aria-label="Open navigation" :aria-expanded="drawer" @click="drawer = !drawer"><Icon name="menu" /></button>
+        <span v-if="session.isDemo.value" class="tag demo-tag" title="Data comes from a local demo server">Demo environment</span>
         <span class="grow" />
         <div v-if="me" ref="menuEl" class="user">
           <button type="button" class="user-btn" aria-haspopup="true" :aria-expanded="menu" @click="menu = !menu">
             <span class="avatar">{{ initials(me.name || me.subject) }}</span>
             <span class="user-text">
               <span class="user-name">{{ me.name || me.subject }}</span>
-              <span class="user-role">{{ (me.stitRoles ?? []).map(roleLabel).join(', ') || 'Bez administrativne uloge' }}</span>
+              <span class="user-role">{{ (me.stitRoles ?? []).map(roleLabel).join(', ') || 'No administrative role' }}</span>
             </span>
             <Icon name="chevron-down" />
           </button>
-          <div v-if="menu" class="user-menu" role="dialog" aria-label="Nalog">
+          <div v-if="menu" class="user-menu" role="dialog" aria-label="Account">
             <div class="menu-section">
               <div class="menu-name">{{ me.name || me.subject }}</div>
               <div class="muted small">{{ me.subject }} · {{ me.tenant }}</div>
@@ -152,16 +152,16 @@ function signOut() {
                 <div class="menu-role">{{ roleLabel(r) }}</div>
                 <div class="muted small">{{ roleDuty[r] }}</div>
               </div>
-              <div v-if="!(me.stitRoles ?? []).length" class="muted small">Nalog nema administrativnu ulogu.</div>
+              <div v-if="!(me.stitRoles ?? []).length" class="muted small">The account has no administrative role.</div>
             </div>
             <dl class="menu-section kv">
-              <dt>Prijava</dt>
+              <dt>Signed in</dt>
               <dd>{{ fmtDateTime(me.authTime) }}</dd>
-              <dt>Način</dt>
-              <dd>{{ me.strongAuth ? 'Otporan na phishing (passkey / hardverski ključ)' : 'Bez hardverskog ključa' }}</dd>
+              <dt>Method</dt>
+              <dd>{{ me.strongAuth ? 'Phishing-resistant (passkey / hardware key)' : 'No hardware key' }}</dd>
             </dl>
             <div class="menu-section">
-              <div class="label" id="theme-label">Tema</div>
+              <div class="label" id="theme-label">Theme</div>
               <div class="seg theme-seg" role="group" aria-labelledby="theme-label">
                 <button v-for="t in themes" :key="t.value" type="button" :aria-pressed="theme === t.value" @click="setTheme(t.value)">
                   <Icon :name="t.icon" />{{ t.label }}
@@ -169,12 +169,12 @@ function signOut() {
               </div>
             </div>
             <div class="menu-section">
-              <button type="button" class="btn btn-sm signout" @click="signOut"><Icon name="logout" />Odjavi se</button>
+              <button type="button" class="btn btn-sm signout" @click="signOut"><Icon name="logout" />Sign out</button>
             </div>
           </div>
         </div>
       </header>
-      <main id="sadrzaj" tabindex="-1">
+      <main id="content" tabindex="-1">
         <RouterView />
       </main>
     </div>

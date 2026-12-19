@@ -197,12 +197,12 @@ The reference load found defects that the functional tests did not, all fixed:
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/img/screens/exposure.png" alt="Compromise view"><br><sub><b>Compromise view.</b> What an attacker reaches after taking over a process or stealing an account — according to policy and evidence.</sub></td>
-    <td width="50%"><img src="docs/img/screens/policy-rollout.png" alt="Policy rollout"><br><sub><b>Policy rollout.</b> Stages, instance confirmations and the stop button.</sub></td>
+    <td width="50%"><img src="docs/img/screens/exposure.png" alt="Compromise exposure"><br><sub><b>Compromise exposure.</b> What an attacker reaches after taking over a process or stealing an account — according to policy and evidence.</sub></td>
+    <td width="50%"><img src="docs/img/screens/policy-rollout.png" alt="Policy rollout"><br><sub><b>Release of a revision.</b> Stages, instance confirmations and the halt button.</sub></td>
   </tr>
   <tr>
     <td><img src="docs/img/screens/incident.png" alt="Incident centre"><br><sub><b>Incident centre.</b> Revoke an account or a session, freeze a service, follow the revocation across instances, check the integrity of the trail.</sub></td>
-    <td><img src="docs/img/screens/sessions.png" alt="Sessions and permissions"><br><sub><b>Sessions and permissions.</b> Who has access, under which rule and until when — emergency access, AI tasks, operation approvals.</sub></td>
+    <td><img src="docs/img/screens/sessions.png" alt="Sessions and permissions"><br><sub><b>Sessions and permissions.</b> Who has access, under which rule and until when — break-glass access, AI tasks, operation approvals.</sub></td>
   </tr>
   <tr>
     <td><img src="docs/img/screens/wizard.png" alt="Onboarding wizard"><br><sub><b>Onboarding wizard.</b> Inventory → policy → validation → simulation against recorded decisions → proposal → approval → rollout.</sub></td>
@@ -210,8 +210,7 @@ The reference load found defects that the functional tests did not, all fixed:
   </tr>
 </table>
 
-The console is written for Serbian-speaking operators; the screenshots show its Serbian interface.
-To run it with demo data:
+To run the console with demo data:
 
 ```sh
 pnpm -C ui install && pnpm -C ui build

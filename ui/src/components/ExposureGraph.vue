@@ -121,22 +121,22 @@ function select(n: GraphNode) {
         <span class="node-icon"><Icon :name="iconOf(n)" /></span>
         <span class="node-text">
           <span class="node-kind">
-            {{ n.role === 'source' ? `Polazna tačka · ${kindOf(n)}` : kindOf(n) }}
+            {{ n.role === 'source' ? `Starting point · ${kindOf(n)}` : kindOf(n) }}
           </span>
           <span class="node-name" :title="n.label">{{ nameOf(n) }}</span>
           <span v-if="pathOf(n)" class="node-meta">
             <span>{{ pathOf(n)!.access.map(accessLabel).join(' + ') }}</span>
-            <span class="sev">{{ pathOf(n)!.confirmed ? severityLabel(pathOf(n)!.severity) : 'Nepotvrđeno' }}</span>
+            <span class="sev">{{ pathOf(n)!.confirmed ? severityLabel(pathOf(n)!.severity) : 'Unconfirmed' }}</span>
           </span>
         </span>
       </component>
     </div>
   </div>
   <div class="legend" aria-hidden="true">
-    <span><i class="line" />put koji politika dozvoljava</span>
-    <span><i class="line dashed" />put bez važećeg dokaza</span>
-    <span><i class="swatch high" />visoka ozbiljnost</span>
-    <span><i class="swatch medium" />srednja</span>
+    <span><i class="line" />path the policy allows</span>
+    <span><i class="line dashed" />path without valid evidence</span>
+    <span><i class="swatch high" />high severity</span>
+    <span><i class="swatch medium" />medium</span>
   </div>
 </template>
 

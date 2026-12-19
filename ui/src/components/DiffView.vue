@@ -10,7 +10,7 @@ const lines = computed(() => diffLines(props.before, props.after))
 const stats = computed(() => diffStats(lines.value))
 const hunks = computed(() => toHunks(lines.value, props.context))
 const tail = computed(() => trailingSkipped(lines.value, hunks.value))
-const skippedText = (n: number) => count(n, 'neizmenjen red', 'neizmenjena reda', 'neizmenjenih redova')
+const skippedText = (n: number) => count(n, 'unchanged line', 'unchanged lines')
 </script>
 
 <template>
@@ -18,19 +18,19 @@ const skippedText = (n: number) => count(n, 'neizmenjen red', 'neizmenjena reda'
     <div class="diff-summary">
       <span class="add">+{{ stats.added }}</span>
       <span class="del">−{{ stats.removed }}</span>
-      <span class="muted">{{ count(hunks.length, 'izmenjeno mesto', 'izmenjena mesta', 'izmenjenih mesta') }}</span>
+      <span class="muted">{{ count(hunks.length, 'changed section', 'changed sections') }}</span>
     </div>
-    <div v-if="hunks.length === 0" class="diff-same">Sadržaj je isti.</div>
-    <div v-else class="diff-body" role="table" aria-label="Razlika između revizija">
+    <div v-if="hunks.length === 0" class="diff-same">The content is the same.</div>
+    <div v-else class="diff-body" role="table" aria-label="Difference between revisions">
       <template v-for="(h, hi) in hunks" :key="hi">
         <div class="diff-gap" role="row">
-          <span role="cell">{{ h.skipped ? skippedText(h.skipped) : 'početak dokumenta' }}</span>
+          <span role="cell">{{ h.skipped ? skippedText(h.skipped) : 'start of document' }}</span>
           <span v-if="h.heading" class="diff-heading" role="cell">{{ h.heading }}</span>
         </div>
         <div v-for="(l, li) in h.lines" :key="`${hi}-${li}`" class="diff-line" :class="`is-${l.kind}`" role="row">
           <span class="ln" role="cell" aria-hidden="true">{{ l.a ?? '' }}</span>
           <span class="ln" role="cell" aria-hidden="true">{{ l.b ?? '' }}</span>
-          <span class="mark" role="cell">{{ l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : '' }}<span class="sr-only">{{ l.kind === 'add' ? 'dodato' : l.kind === 'del' ? 'uklonjeno' : '' }}</span></span>
+          <span class="mark" role="cell">{{ l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : '' }}<span class="sr-only">{{ l.kind === 'add' ? 'added' : l.kind === 'del' ? 'removed' : '' }}</span></span>
           <span class="text" role="cell">{{ l.text }}</span>
         </div>
       </template>

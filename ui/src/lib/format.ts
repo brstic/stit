@@ -1,13 +1,13 @@
-// Formatting for Serbian (Latin script). Nothing here knows about the API.
+// Formatting for English (en-GB conventions). Nothing here knows about the API.
 
-const LOCALE = 'sr-Latn-RS'
+const LOCALE = 'en-GB'
 
 const dateTime = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 const dateTimeFull = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })
 const timeOnly = new Intl.DateTimeFormat(LOCALE, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 const dateOnly = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' })
 const numberFmt = new Intl.NumberFormat(LOCALE)
-const pluralRules = new Intl.PluralRules('sr')
+const pluralRules = new Intl.PluralRules('en')
 
 type DateInput = string | number | Date | null | undefined
 
@@ -39,19 +39,12 @@ export function fmtNumber(n: number): string {
   return numberFmt.format(n)
 }
 
-/** Serbian has three forms: 1 instanca, 2 instance, 5 instanci. */
-export function plural(n: number, one: string, few: string, many: string): string {
-  switch (pluralRules.select(Math.abs(n))) {
-    case 'one':
-      return one
-    case 'few':
-      return few
-    default:
-      return many
-  }
+/** English has two forms: 1 instance, 2 instances. */
+export function plural(n: number, one: string, other: string): string {
+  return pluralRules.select(Math.abs(n)) === 'one' ? one : other
 }
-export function count(n: number, one: string, few: string, many: string): string {
-  return `${fmtNumber(n)} ${plural(n, one, few, many)}`
+export function count(n: number, one: string, other: string): string {
+  return `${fmtNumber(n)} ${plural(n, one, other)}`
 }
 
 /** A span of seconds in the largest two sensible units: "2 h 5 min". */
@@ -66,13 +59,13 @@ export function fmtSpan(totalSeconds: number): string {
   return h % 24 ? `${d} d ${h % 24} h` : `${d} d`
 }
 
-/** "pre 5 min", "za 12 min", "upravo". */
+/** "5 min ago", "in 12 min", "just now". */
 export function fmtRelative(v: DateInput, now: number = Date.now()): string {
   const d = toDate(v)
   if (!d) return '—'
   const diff = (d.getTime() - now) / 1000
-  if (Math.abs(diff) < 10) return 'upravo'
-  return diff < 0 ? `pre ${fmtSpan(-diff)}` : `za ${fmtSpan(diff)}`
+  if (Math.abs(diff) < 10) return 'just now'
+  return diff < 0 ? `${fmtSpan(-diff)} ago` : `in ${fmtSpan(diff)}`
 }
 
 /** Parses a Go duration ("25h30m18s", "6s", "1.5s") into seconds. */

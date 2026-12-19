@@ -13,7 +13,7 @@ watch(
   () => session.state.token,
   (token) => {
     if (!token && route.meta.auth !== false && session.state.ready) {
-      void router.replace({ path: '/prijava', query: route.fullPath !== '/' ? { nazad: route.fullPath } : {} })
+      void router.replace({ path: '/sign-in', query: route.fullPath !== '/' ? { back: route.fullPath } : {} })
     }
   },
 )
