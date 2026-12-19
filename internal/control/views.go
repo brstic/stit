@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -717,8 +718,13 @@ func (s *Server) verifyAudit(c *reqCtx) (*response, error) {
 		return nil, err
 	}
 	var evs []store.AuditEvent
+	var through int64
+	var boundary string
 	err := s.tx(c, func(tx store.Tx) error {
 		var err error
+		if through, boundary, err = tx.AuditRetention(); err != nil {
+			return err
+		}
 		evs, err = tx.ListAudit(store.AuditQuery{})
 		return err
 	})
@@ -736,7 +742,7 @@ func (s *Server) verifyAudit(c *reqCtx) (*response, error) {
 	if s.Keys.Audit != nil {
 		root = dsse.TrustRoot{Keys: map[string]ed25519.PublicKey{s.Keys.Audit.ID: s.Keys.Audit.Public()}, Threshold: 1}
 	}
-	res := audit.Verify(evs, cps, root, c.p.Tenant)
+	res := audit.VerifyFrom(evs, cps, root, c.p.Tenant, through, boundary)
 	return ok(map[string]any{"result": res, "anchored": anchored})
 }
 
@@ -749,6 +755,55 @@ func (s *Server) checkpointAudit(c *reqCtx) (*response, error) {
 		return nil, fail(http.StatusServiceUnavailable, "anchor_unavailable", "the checkpoint could not be anchored")
 	}
 	return ok(map[string]any{"checkpoint": cp})
+}
+
+// MinAuditRetention is the shortest retention STIT accepts; the database
+// enforces it too.
+const MinAuditRetention = 30 * 24 * time.Hour
+
+// PruneAudit deletes an organisation's audit events older than keep, up to
+// the newest anchored checkpoint among them, so that verification can start
+// at that checkpoint. It returns how many events were deleted.
+func (s *Server) PruneAudit(ctx context.Context, tenant string, keep time.Duration) (int, error) {
+	if keep < MinAuditRetention {
+		return 0, fmt.Errorf("control: audit retention below %v", MinAuditRetention)
+	}
+	if s.Anchor == nil || s.Keys.Audit == nil {
+		return 0, errors.New("control: retention needs an audit anchor: without one nothing could vouch for the deleted part")
+	}
+	cps, err := s.Anchor.List(ctx, tenant)
+	if err != nil {
+		return 0, err
+	}
+	root := dsse.TrustRoot{Keys: map[string]ed25519.PublicKey{s.Keys.Audit.ID: s.Keys.Audit.Public()}, Threshold: 1}
+	cutoff := s.now().Add(-keep)
+	deleted := 0
+	err = s.Store.Tx(ctx, tenant, func(tx store.Tx) error {
+		done, _, err := tx.AuditRetention()
+		if err != nil {
+			return err
+		}
+		for i := len(cps) - 1; i >= 0; i-- {
+			cp, err := audit.Open(cps[i], root)
+			if err != nil || cp.Tenant != tenant || cp.Seq <= done {
+				continue
+			}
+			evs, err := tx.ListAudit(store.AuditQuery{AfterSeq: cp.Seq - 1, Limit: 1})
+			if err != nil {
+				return err
+			}
+			if len(evs) != 1 || evs[0].Seq != cp.Seq || evs[0].Hash != cp.Hash || !evs[0].Time.Before(cutoff) {
+				continue
+			}
+			if deleted, err = tx.PruneAudit(cp.Seq, cp.Hash, cutoff); err != nil {
+				return err
+			}
+			return tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: "retention", Action: "audit.pruned", Outcome: "ok",
+				Detail: mustJSON(map[string]any{"through": cp.Seq, "hash": cp.Hash, "deleted": deleted, "olderThan": cutoff.UTC().Format(time.RFC3339)})})
+		}
+		return nil
+	})
+	return deleted, err
 }
 
 // Checkpoint anchors the head of an organisation's audit chain in the

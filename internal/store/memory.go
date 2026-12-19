@@ -21,6 +21,7 @@ type Memory struct {
 	approvals map[string][]Approval      // tenant\x00env\x00hash
 	revoked   map[string]*revocation.List
 	audit     map[string][]AuditEvent
+	retention map[string][2]any // tenant -> {through int64, hash string}
 	auditIDs  map[string]bool
 	outbox    []OutboxItem
 	outboxSeq int64
@@ -41,7 +42,7 @@ type idemEntry struct {
 func NewMemory() *Memory {
 	return &Memory{
 		docs: map[string]map[string]*Doc{}, revisions: map[string][]Revision{}, approvals: map[string][]Approval{},
-		revoked: map[string]*revocation.List{}, audit: map[string][]AuditEvent{}, auditIDs: map[string]bool{}, idem: map[IdemKey]*idemEntry{},
+		revoked: map[string]*revocation.List{}, audit: map[string][]AuditEvent{}, retention: map[string][2]any{}, auditIDs: map[string]bool{}, idem: map[IdemKey]*idemEntry{},
 		Memory: budget.NewMemory(), replay: grant.NewMemoryReplay(),
 	}
 }
@@ -302,10 +303,12 @@ func (t *memTx) AppendAudit(e *AuditEvent) error {
 	t.m.auditIDs[idKey] = true
 	t.undo = append(t.undo, func() { delete(t.m.auditIDs, idKey) })
 	e.Tenant = t.tenant
-	e.Seq = int64(len(list)) + 1
-	e.PrevHash = ""
+	e.Seq, e.PrevHash = 1, ""
+	if r, ok := t.m.retention[t.tenant]; ok {
+		e.Seq, e.PrevHash = r[0].(int64)+1, r[1].(string)
+	}
 	if len(list) > 0 {
-		e.PrevHash = list[len(list)-1].Hash
+		e.Seq, e.PrevHash = list[len(list)-1].Seq+1, list[len(list)-1].Hash
 	}
 	if e.Time.IsZero() {
 		e.Time = t.m.now()
@@ -315,6 +318,40 @@ func (t *memTx) AppendAudit(e *AuditEvent) error {
 	t.m.audit[t.tenant] = append(list[:len(list):len(list)], *e)
 	t.undo = append(t.undo, func() { t.m.audit[t.tenant] = list })
 	return nil
+}
+
+func (t *memTx) PruneAudit(through int64, hash string, before time.Time) (int, error) {
+	list := t.m.audit[t.tenant]
+	n := 0
+	for n < len(list) && list[n].Seq <= through {
+		if !list[n].Time.Before(before) {
+			return 0, ErrPruneTooRecent
+		}
+		n++
+	}
+	if n == 0 || list[n-1].Seq != through || list[n-1].Hash != hash {
+		return 0, ErrConflict
+	}
+	old, oldRet, had := list, t.m.retention[t.tenant], false
+	_, had = t.m.retention[t.tenant]
+	t.m.audit[t.tenant] = append([]AuditEvent(nil), list[n:]...)
+	t.m.retention[t.tenant] = [2]any{through, hash}
+	t.undo = append(t.undo, func() {
+		t.m.audit[t.tenant] = old
+		if had {
+			t.m.retention[t.tenant] = oldRet
+		} else {
+			delete(t.m.retention, t.tenant)
+		}
+	})
+	return n, nil
+}
+
+func (t *memTx) AuditRetention() (int64, string, error) {
+	if r, ok := t.m.retention[t.tenant]; ok {
+		return r[0].(int64), r[1].(string), nil
+	}
+	return 0, "", nil
 }
 
 func (t *memTx) ListAudit(q AuditQuery) ([]AuditEvent, error) {
@@ -455,6 +492,9 @@ func (m *Memory) Backup() *Memory {
 		n := revocation.NewList()
 		n.Merge(l.Snapshot())
 		c.revoked[k] = n
+	}
+	for k, v := range m.retention {
+		c.retention[k] = v
 	}
 	for k, v := range m.audit {
 		c.audit[k] = append([]AuditEvent(nil), v...)

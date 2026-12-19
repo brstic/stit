@@ -69,7 +69,6 @@ receives only the `refused` metric. The egress proxy runs as
 - `security.txt` (the vulnerability reporting process is [SECURITY.md](../SECURITY.md)).
 - An agent update channel with protection against rollback to a vulnerable
   version.
-- Retention period settings (30/180 days) and deletion on expiry.
 - Automatic release halt on a rise in latency (p99): instances report no latency. A rise in refusals halts a release (`TestRolloutHaltsWhenTheCandidateRefusesMore`).
 
 ## §1 Product decision
@@ -446,7 +445,7 @@ Behaviour per enforcement point, reason codes and tests are in
 | An update channel with protection against version rollback | not implemented | There is only `minAgentVersion` in the bundle (`bundle_agent_too_old`) |
 | `security.txt`, vulnerability triage | not implemented | Not in the repository |
 | Do not store request content, tokens and keys | implemented | Events carry only identifiers ([contracts.md](contracts.md) §8); redaction in `listAudit`; the connector records grants only by `jti` |
-| Retention periods of 30 and 180 days | not implemented | No settings and no deletion on expiry |
+| Retention periods of 30 and 180 days | implemented | `audit.retentionDays` (0 or at least 30): with each checkpoint run the control plane deletes events older than that, up to the newest anchored checkpoint among them, records the boundary and the pruning itself; verification then starts at that checkpoint (`audit.VerifyFrom`). PostgreSQL refuses to delete events younger than 30 days or not behind a recorded boundary, whatever the application asks (`TestAuditRetentionKeepsTheTrailVerifiable`, `TestAuditDeletionRulesInTheDatabase`). Other data (sessions, events of instances) has no retention setting |
 | Signed checksums in an independent store | partial | [internal/audit/checkpoint.go](../internal/audit/checkpoint.go), `FileAnchor`; `TestCheckpointsDetectRewriteAndTruncation`. Independence depends on where the directory is |
 | Detection of a skipped event | implemented | `TestTrackerSeesGapsAndDuplicates`, `TestEventGapsAreRecorded` |
 | On-call and operational procedures | not implemented | An organisational item; there is no document in the repository |

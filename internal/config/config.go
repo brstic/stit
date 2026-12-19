@@ -397,6 +397,10 @@ type Control struct {
 		// write. Empty disables checkpoints.
 		AnchorDir          string   `yaml:"anchorDir"`
 		CheckpointInterval Duration `yaml:"checkpointInterval"`
+		// RetentionDays deletes audit events older than this many days,
+		// up to an anchored checkpoint (at least 30; 0 keeps everything).
+		// Needs anchorDir: the checkpoints vouch for the deleted part.
+		RetentionDays int `yaml:"retentionDays"`
 	} `yaml:"audit"`
 	Outbox struct {
 		// Sink is "log" (one JSON log line per message) or "webhook".
@@ -457,6 +461,9 @@ func (c *Control) Validate(dev bool) error {
 	checkName(&p, "trustDomain", c.TrustDomain)
 	c.Tracing.check(&p)
 	c.Keys.Vault.check(&p, "keys.vault")
+	if r := c.Audit.RetentionDays; r != 0 && (r < 30 || c.Audit.AnchorDir == "") {
+		p.add("audit.retentionDays must be 0 or at least 30, and needs audit.anchorDir")
+	}
 	c.Store.check(&p, "store", "STIT_DATABASE_URL")
 	if !c.Keys.Vault.holds("grant", "lease", "revocation", "bundle", "audit") {
 		p.require("keys.dir", c.Keys.Dir)

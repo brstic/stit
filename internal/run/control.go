@@ -369,6 +369,14 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 				for _, t := range known.tenants() {
 					if _, err := srv.Checkpoint(ctx, t); err != nil && first == nil {
 						first = fmt.Errorf("tenant %s: %w", t, err)
+						continue
+					}
+					if days := cfg.Audit.RetentionDays; days > 0 {
+						if n, err := srv.PruneAudit(ctx, t, time.Duration(days)*24*time.Hour); err != nil && first == nil {
+							first = fmt.Errorf("tenant %s: retention: %w", t, err)
+						} else if n > 0 {
+							log.Info("audit events deleted under retention", "tenant", t, "deleted", n, "days", days)
+						}
 					}
 				}
 				return first

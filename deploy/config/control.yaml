@@ -106,6 +106,11 @@ audit:
   # database administrators cannot write. Empty disables checkpoints.
   anchorDir: /var/lib/stit/control/anchor
   # checkpointInterval: 5m
+  # Delete audit events older than this many days (at least 30; 0 keeps
+  # everything). Deletion stops at the newest anchored checkpoint among the
+  # old events, so the trail still verifies from there; the database itself
+  # refuses to delete events younger than 30 days.
+  retentionDays: 0
 
 outbox:
   # "log": one JSON log line per message. "webhook": POST to webhook.url,

@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -167,4 +168,46 @@ func TestAppendOnly(t *testing.T) {
 	if !errors.Is(mapErr(err), ErrSelfApproval) {
 		t.Errorf("direct self approval: %v", err)
 	}
+}
+
+// Retention deletes only behind a recorded boundary and only events older
+// than 30 days - enforced by the database, whatever the Go code passes.
+func TestAuditDeletionRulesInTheDatabase(t *testing.T) {
+	p := pg(t)
+	tenant := uniq("t")
+	var last AuditEvent
+	p.Tx(ctx, tenant, func(tx Tx) error {
+		for i := 0; i < 3; i++ {
+			last = AuditEvent{ID: uniq("e"), Source: "control", Action: "a", Outcome: "ok"}
+			if err := tx.AppendAudit(&last); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	// The Go side is told that everything is old enough; the database
+	// still keeps events younger than 30 days.
+	err := p.Tx(ctx, tenant, func(tx Tx) error {
+		_, err := tx.PruneAudit(last.Seq, last.Hash, time.Now().Add(time.Hour))
+		return err
+	})
+	if !errors.Is(err, ErrPruneTooRecent) {
+		t.Fatalf("young events were deleted: %v", err)
+	}
+	// A raw delete without a recorded boundary is refused too.
+	err = p.begin(ctx, tenant, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM audit_events WHERE tenant_id = $1`, tenant)
+		return err
+	})
+	if err == nil {
+		t.Fatal("a raw delete succeeded")
+	}
+	// Nothing was lost.
+	p.Tx(ctx, tenant, func(tx Tx) error {
+		evs, _ := tx.ListAudit(AuditQuery{})
+		if len(evs) != 3 {
+			t.Fatalf("%d events left", len(evs))
+		}
+		return nil
+	})
 }

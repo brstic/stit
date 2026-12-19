@@ -211,8 +211,20 @@ type Tx interface {
 	// AppendAudit assigns Seq, PrevHash and Hash.
 	AppendAudit(e *AuditEvent) error
 	ListAudit(q AuditQuery) ([]AuditEvent, error)
+	// PruneAudit deletes the events up to and including sequence through,
+	// all of which must be older than before, and records the boundary
+	// (through and the hash of that event). The caller must hold an
+	// anchored checkpoint for exactly that sequence: verification starts
+	// from it.
+	PruneAudit(through int64, hash string, before time.Time) (int, error)
+	// AuditRetention returns the last recorded boundary (0 when nothing was
+	// ever pruned).
+	AuditRetention() (through int64, hash string, err error)
 	Enqueue(topic string, payload any) error
 }
+
+// ErrPruneTooRecent refuses to prune an event that is not old enough.
+var ErrPruneTooRecent = errors.New("store: an event to prune is not older than the retention period")
 
 // Store is the complete persistence interface.
 type Store interface {

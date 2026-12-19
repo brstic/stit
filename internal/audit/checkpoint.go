@@ -76,29 +76,47 @@ func Open(raw []byte, root dsse.TrustRoot) (*Checkpoint, error) {
 
 // Result of verifying a tenant's trail.
 type Result struct {
-	Events      int    `json:"events"`
-	Checkpoints int    `json:"checkpoints"`
-	LastSeq     int64  `json:"lastSeq"`
-	OK          bool   `json:"ok"`
-	Problem     string `json:"problem,omitempty"`
+	Events      int   `json:"events"`
+	Checkpoints int   `json:"checkpoints"`
+	LastSeq     int64 `json:"lastSeq"`
+	// PrunedThrough is the last sequence deleted under retention (0: none).
+	PrunedThrough int64  `json:"prunedThrough,omitempty"`
+	OK            bool   `json:"ok"`
+	Problem       string `json:"problem,omitempty"`
 }
 
 // Verify checks a complete export of a tenant's events (ascending, starting
 // at sequence 1) against itself and against the anchored checkpoints.
 func Verify(events []store.AuditEvent, checkpoints [][]byte, root dsse.TrustRoot, tenant string) Result {
-	r := Result{Events: len(events), Checkpoints: len(checkpoints)}
+	return VerifyFrom(events, checkpoints, root, tenant, 0, "")
+}
+
+// VerifyFrom is Verify for a trail whose oldest part was deleted under the
+// retention rules: the export starts right after the boundary sequence,
+// its first event continues the boundary hash, and an anchored checkpoint
+// commits to exactly that boundary - so nothing was cut that the
+// checkpoints do not account for.
+func VerifyFrom(events []store.AuditEvent, checkpoints [][]byte, root dsse.TrustRoot, tenant string, boundary int64, boundaryHash string) Result {
+	r := Result{Events: len(events), Checkpoints: len(checkpoints), PrunedThrough: boundary}
 	if len(events) > 0 {
 		r.LastSeq = events[len(events)-1].Seq
-		if events[0].Seq != 1 {
-			r.Problem = fmt.Sprintf("the export starts at sequence %d, not 1", events[0].Seq)
+		if events[0].Seq != boundary+1 {
+			r.Problem = fmt.Sprintf("the export starts at sequence %d, not %d", events[0].Seq, boundary+1)
 			return r
 		}
+		if boundary > 0 && events[0].PrevHash != boundaryHash {
+			r.Problem = fmt.Sprintf("sequence %d does not continue the retention boundary", events[0].Seq)
+			return r
+		}
+	} else {
+		r.LastSeq = boundary
 	}
 	if i := store.VerifyChain(events); i >= 0 {
 		r.Problem = fmt.Sprintf("the chain breaks at sequence %d", events[i].Seq)
 		return r
 	}
 	var last int64
+	boundaryAnchored := boundary == 0
 	for n, raw := range checkpoints {
 		c, err := Open(raw, root)
 		if err != nil {
@@ -114,17 +132,28 @@ func Verify(events []store.AuditEvent, checkpoints [][]byte, root dsse.TrustRoot
 			return r
 		}
 		last = c.Seq
-		if c.Seq == 0 {
-			continue
-		}
-		if c.Seq > int64(len(events)) {
+		switch {
+		case c.Seq == 0 || c.Seq < boundary:
+			// Commits to events that were deleted under retention.
+		case c.Seq == boundary:
+			if c.Hash != boundaryHash {
+				r.Problem = fmt.Sprintf("the retention boundary at sequence %d does not match its checkpoint", boundary)
+				return r
+			}
+			boundaryAnchored = true
+		case c.Seq > r.LastSeq:
 			r.Problem = fmt.Sprintf("the trail was truncated: a checkpoint commits to sequence %d, the export ends at %d", c.Seq, r.LastSeq)
 			return r
+		default:
+			if got := events[c.Seq-boundary-1].Hash; got != c.Hash {
+				r.Problem = fmt.Sprintf("the trail was rewritten: sequence %d does not match its checkpoint", c.Seq)
+				return r
+			}
 		}
-		if got := events[c.Seq-1].Hash; got != c.Hash {
-			r.Problem = fmt.Sprintf("the trail was rewritten: sequence %d does not match its checkpoint", c.Seq)
-			return r
-		}
+	}
+	if !boundaryAnchored {
+		r.Problem = fmt.Sprintf("events up to sequence %d were deleted without an anchored checkpoint at the boundary", boundary)
+		return r
 	}
 	r.OK = true
 	return r

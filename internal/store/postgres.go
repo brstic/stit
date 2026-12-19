@@ -118,6 +118,8 @@ func mapErr(err error) error {
 			return ErrNotFound
 		case "ST001":
 			return ErrSelfApproval
+		case "ST003":
+			return ErrPruneTooRecent
 		}
 	}
 	return err
@@ -454,6 +456,47 @@ func (t *pgTx) AppendAudit(e *AuditEvent) error {
 	}
 	_, err = t.tx.Exec(t.ctx, `UPDATE audit_heads SET seq = $2, hash = $3 WHERE tenant_id = $1`, t.tenant, e.Seq, e.Hash)
 	return err
+}
+
+func (t *pgTx) PruneAudit(through int64, hash string, before time.Time) (int, error) {
+	var n int64
+	err := t.guard(func() error {
+		var got string
+		var at time.Time
+		if err := t.tx.QueryRow(t.ctx, `SELECT hash, time FROM audit_events WHERE tenant_id = $1 AND seq = $2`, t.tenant, through).Scan(&got, &at); err != nil {
+			return err
+		}
+		if got != hash {
+			return ErrConflict
+		}
+		var young bool
+		if err := t.tx.QueryRow(t.ctx, `SELECT EXISTS (SELECT 1 FROM audit_events WHERE tenant_id = $1 AND seq <= $2 AND time >= $3)`, t.tenant, through, before.UTC()).Scan(&young); err != nil {
+			return err
+		}
+		if young {
+			return ErrPruneTooRecent
+		}
+		if _, err := t.tx.Exec(t.ctx, `INSERT INTO audit_retention (tenant_id, through_seq, hash) VALUES ($1, $2, $3)`, t.tenant, through, hash); err != nil {
+			return err
+		}
+		tag, err := t.tx.Exec(t.ctx, `DELETE FROM audit_events WHERE tenant_id = $1 AND seq <= $2`, t.tenant, through)
+		n = tag.RowsAffected()
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, ErrNotFound) {
+		return 0, ErrConflict
+	}
+	return int(n), err
+}
+
+func (t *pgTx) AuditRetention() (int64, string, error) {
+	var through int64
+	var hash string
+	err := t.tx.QueryRow(t.ctx, `SELECT through_seq, hash FROM audit_retention WHERE tenant_id = $1 ORDER BY through_seq DESC LIMIT 1`, t.tenant).Scan(&through, &hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, "", nil
+	}
+	return through, hash, err
 }
 
 func (t *pgTx) ListAudit(q AuditQuery) ([]AuditEvent, error) {
