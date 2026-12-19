@@ -265,7 +265,11 @@ account is in [docs/status.md](docs/status.md); the most important:
 
 - Envoy integration is HTTP ext_authz only (no gRPC ext_authz, no xDS);
 - signing keys live in files or in HashiCorp Vault (transit); a PKCS#11 HSM is not supported;
-- no two-hour or 24-hour soak run (the reference load runs for 60 s).
+- no WebAuthn ceremony of its own (strong sign-in is taken from the identity provider's `amr`), no SPIRE;
+- no protocol-level database proxy, no UDP or industrial protocols, no microVM isolation profile;
+- no client libraries beyond Go, no desktop or mobile client (there is the CLI);
+- no offline bundle import, no data-retention settings, no automatic rollout halt on error or latency rise (rollouts halt on rejection or silence);
+- no release signing, SBOM or provenance yet, and no multi-region database replication.
 
 ## Documentation
 
@@ -279,3 +283,4 @@ account is in [docs/status.md](docs/status.md); the most important:
 | [docs/status.md](docs/status.md) | implementation status against the specification |
 | [docs/adr](docs/adr) | architecture decisions and rejected alternatives |
 | [deploy/README.md](deploy/README.md) | deployment |
+| [SECURITY.md](SECURITY.md) | how to report a vulnerability |

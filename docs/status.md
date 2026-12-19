@@ -71,7 +71,7 @@ receives only the `refused` metric. The egress proxy runs as
   RTO/RPO.
 - A desktop or mobile client application. There are a CLI and a Go library.
 - SBOM, release signing and artifact provenance verification.
-- `security.txt` and a vulnerability reporting process.
+- `security.txt` (the vulnerability reporting process is [SECURITY.md](../SECURITY.md)).
 - An agent update channel with protection against rollback to a vulnerable
   version.
 - Retention period settings (30/180 days) and deletion on expiry.
