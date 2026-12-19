@@ -1015,8 +1015,8 @@ signature.
   `X-Forwarded-*`, `traceparent`) plus `X-Envoy-Auth-Headers-To-Remove`
   listing the client-supplied headers only the gateway may create. Envoy
   must pass upstream only the gateway's headers (`allowed_upstream_headers`).
-- **Refused:** the same status and `Stit-Reason` as in proxy mode; Envoy
-  returns them to the client.
+- **Refused:** the same status and error body (`{"error":{"code",…}}`) as in
+  proxy mode; Envoy returns them to the client.
 - **Not available in this mode:** upload routes (`501 upload_needs_gateway`;
   they need the gateway's quarantine), response schema and size limits, and
   WebSocket limits after the upgrade.

@@ -211,9 +211,13 @@ func TestEnvoyWithTheGatewayAsExtAuthz(t *testing.T) {
 		{"POST", "/cart/items", `{"sku":"A","qty":1}`, []string{"Content-Type", "application/json"}, 401, "authentication_required"},
 		{"POST", "/cart/items", `{"sku":"A","qty":1,"admin":true}`, []string{"Content-Type", "application/json", "Authorization", "Bearer tok-c77"}, 422, ""},
 	} {
-		status, got, hdr := do(c.method, c.path, c.body, c.hdr...)
-		if status != c.status || (c.reason != "" && hdr.Get("Stit-Reason") != c.reason) {
-			t.Errorf("%s %s: %d %q %v, want %d %q", c.method, c.path, status, hdr.Get("Stit-Reason"), got, c.status, c.reason)
+		status, got, _ := do(c.method, c.path, c.body, c.hdr...)
+		code := ""
+		if e, ok := got["error"].(map[string]any); ok {
+			code, _ = e["code"].(string)
+		}
+		if status != c.status || (c.reason != "" && code != c.reason) {
+			t.Errorf("%s %s: %d %q %v, want %d %q", c.method, c.path, status, code, got, c.status, c.reason)
 		}
 		if _, forwarded := got["path"]; forwarded {
 			t.Errorf("%s %s reached the application", c.method, c.path)
