@@ -13,7 +13,7 @@ CARGO   ?= cargo
 PNPM    ?= pnpm
 REPORT  ?= $(CURDIR)/.lab/report
 
-.PHONY: build build-go build-agent test test-go test-agent acceptance lint ui
+.PHONY: build build-go build-agent test test-go test-agent acceptance lint ui terraform
 
 build: build-agent build-go
 
@@ -41,6 +41,9 @@ acceptance: build-agent
 		./internal/lab/ ./internal/control/ ./internal/gateway/ | tee $(REPORT)/go.log
 	cd agent && $(CARGO) test -p stit-sandbox --test t04_takeover -- --nocapture | tee $(REPORT)/t04.log
 	@echo "report: $(REPORT)"
+
+terraform:
+	cd terraform && $(GO) vet ./... && $(GO) test -count=1 ./...
 
 lint:
 	test -z "$$(gofmt -l cmd internal examples test)"

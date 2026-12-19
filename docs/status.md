@@ -44,7 +44,6 @@ receives only the `refused` metric. The egress proxy runs as
 
 ### Not implemented
 
-- Terraform provider.
 - xDS, and the gRPC variant of ext_authz (the HTTP ext_authz service exists).
 - OPA/Rego. Decisions are made by a native deterministic engine.
 - SPIRE integration. Identities are SPIFFE URIs in certificates from the
@@ -136,7 +135,7 @@ given here.
 | Separate audit store with locked retention | partial | The hash chain is in the same database. Signed checkpoints go to `audit.Anchor`; the only persistent implementation is `FileAnchor` (a file, one line per checkpoint). Locked retention depends on the underlying storage |
 | Console in TypeScript and Vue | implemented | [ui/src](../ui/src/) |
 | CLI | implemented | [internal/cli](../internal/cli/cli.go), `cmd/stit` |
-| Terraform provider | not implemented | A search for `terraform` gives no hit |
+| Terraform provider | implemented | [terraform/](../terraform/): `stit_policy` (propose), `stit_release` (release an approved revision), data source `stit_policy_revision`; approval stays with a person. `TestAccPolicyLifecycle` runs real Terraform (CI) and OpenTofu against a control plane |
 | OpenTelemetry, Prometheus | implemented | Prometheus `/metrics` on every service's health listener (`stit_up`, `stit_ready`, `stit_events_total{event=…}` per reason code, runtime, version; `TestHealth`, smoke test). OpenTelemetry traces over OTLP/HTTP JSON from the control plane, gateway, broker and egress proxy with W3C `traceparent` ([internal/trace](../internal/trace/trace.go), `tracing` in each configuration): the gateway starts its own trace for every internet request and gives the application its own context, never the caller's (`TestTheApplicationContinuesTheGatewaysTrace`, `TestPublicListenersStartTheirOwnTraces`). Spans carry no user data. The relay and the Rust connector do not emit spans |
 | SIEM export | partial | The outbox delivers messages to a signed webhook (`Stit-Signature`, HMAC-SHA256). Topics sent: `breakglass`, `license.issued`, `license.revocation_opened`, `order.refunded`. The audit trail is not exported in full |
 

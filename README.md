@@ -81,6 +81,7 @@ shared cache.
 | Egress proxy | Go | [`cmd/stit-egress`](cmd/stit-egress), [`internal/egress`](internal/egress) | outbound connections by rule only, every resolved address checked |
 | Console | Vue 3 + TS | [`ui`](ui) | overview, exposure, policy, incidents, sessions |
 | CLI | Go | [`cmd/stit`](cmd/stit), [`internal/cli`](internal/cli) | PKI, sign-in, device key, policy, `stit connect`, revocation, audit |
+| Terraform / OpenTofu provider | Go | [`terraform`](terraform) | propose policy revisions and release approved ones from a pipeline |
 
 Every service exposes `/healthz`, `/readyz` and Prometheus `/metrics` on its health listener; the control plane, gateway, broker and egress proxy export OpenTelemetry traces (OTLP/HTTP) when configured.
 
@@ -252,6 +253,7 @@ ui/             console (Vue 3, TypeScript, Vite)
 examples/       the example organisation "Workshop", before and after
 deploy/         Docker, Compose, systemd, Kubernetes
 docs/           architecture, contracts, threat model, failure matrix, status, ADRs
+terraform/      Terraform / OpenTofu provider (separate Go module)
 testdata/       golden vectors checked by both Go and Rust
 ```
 
@@ -261,7 +263,7 @@ STIT is complete for criteria T01–T16, but the specification also describes
 parts that do not exist here or exist only in part. The full chapter-by-chapter
 account is in [docs/status.md](docs/status.md); the most important:
 
-- no Terraform provider; Envoy integration is HTTP ext_authz only (no gRPC ext_authz, no xDS);
+- Envoy integration is HTTP ext_authz only (no gRPC ext_authz, no xDS);
 - keys are kept in files, not in an HSM/KMS;
 - no two-hour or 24-hour soak run (the reference load runs for 60 s).
 

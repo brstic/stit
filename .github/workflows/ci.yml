@@ -119,6 +119,23 @@ jobs:
           name: acceptance-report
           path: report
 
+  terraform:
+    name: Terraform provider (acceptance, real Terraform)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: terraform/go.mod
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: Vet and test
+        working-directory: terraform
+        run: |
+          go vet ./...
+          TF_ACC=1 go test -count=1 -v ./...
+
   envoy:
     name: Envoy with the gateway as ext_authz
     runs-on: ubuntu-24.04
