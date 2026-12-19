@@ -178,6 +178,23 @@ jobs:
           go vet ./...
           TF_ACC=1 go test -count=1 -v ./...
 
+  spire:
+    name: Identities issued by SPIRE
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: SPIRE server and agent, SVIDs through the Workload API
+        run: test/spire/run.sh "$RUNNER_TEMP/svids"
+      - name: STIT with SPIRE SVIDs
+        env:
+          STIT_SPIRE_DIR: ${{ runner.temp }}/svids
+        run: go test -count=1 -v ./test/spire/
+      - if: failure()
+        run: docker logs stit-spire-server; docker logs stit-spire-agent
+
   vault:
     name: Keys in HashiCorp Vault (transit)
     runs-on: ubuntu-24.04
