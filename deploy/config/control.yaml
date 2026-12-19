@@ -140,6 +140,13 @@ rollout:
 # Plain HTTP listener with /healthz and /readyz for probes. Serves nothing
 # else. Leave it out to disable.
 
+
+# Passkeys (WebAuthn) in STIT itself: a privileged change is accepted after a
+# passkey step-up in the same sign-in, whatever the identity provider says
+# about how the person signed in. rpID is the console's host.
+# webauthn:
+#   rpID: console.example.internal
+#   rpOrigins: [https://console.example.internal]
 # OpenTelemetry traces over OTLP/HTTP (JSON). Spans carry the method, the
 # route pattern, the status and STIT reason codes - never paths with
 # identifiers, subjects, tokens or bodies. Off when otlpEndpoint is empty.

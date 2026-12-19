@@ -60,6 +60,7 @@ shared cache.
 | **Defence against automation** | Atomic budget reservations per person, organisation and service; one shared ceiling for thousands of clients; a deterministic anomaly detector whose only automatic reaction is a bounded, time-limited budget reduction for one identity. |
 | **Outbound traffic by rule only** | `stit-egress` resolves names itself, checks every address in the answer, refuses blind tunnels where methods or paths are restricted, and does not follow redirects. |
 | **Offboarding** | SCIM 2.0 from the identity provider (Entra ID, Okta): deactivating a person revokes every session and grant in every environment and blocks new sign-ins. |
+| **Passkey step-up** | A privileged change can require a passkey proved in the same sign-in (WebAuthn in STIT itself), so it does not rest only on the identity provider's claim about how the person signed in. |
 | **An audit trail that cannot be skipped** | A hash chain with independent checkpoints. If the trail cannot take an entry, the privileged change does not happen. |
 
 ## How it is built
@@ -271,7 +272,7 @@ account is in [docs/status.md](docs/status.md); the most important:
 
 - Envoy integration is ext_authz (HTTP and gRPC), not xDS;
 - signing keys live in files or in HashiCorp Vault (transit); a PKCS#11 HSM is not supported;
-- no WebAuthn ceremony of its own (strong sign-in is taken from the identity provider's `amr`); SPIRE-issued identities work through certificate files, without an in-process Workload API client;
+- passkey step-up exists in the API but the console has no passkey button yet; SPIRE-issued identities work through certificate files, without an in-process Workload API client;
 - no protocol-level database proxy, no UDP or industrial protocols, no microVM isolation profile;
 - no desktop or mobile client (there is the CLI and client libraries for Go, Python, TypeScript, PHP, Java and .NET);
 - no offline bundle import, no data-retention settings, no rollout halt on a latency rise (rollouts halt on rejection, silence or a rise in refusals);

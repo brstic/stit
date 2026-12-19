@@ -48,8 +48,7 @@ receives only the `refused` metric. The egress proxy runs as
 - OPA/Rego. Decisions are made by a native deterministic engine.
 - An eBPF-based network layer. The independent layer is nftables, applied
   by the host agent; eBPF is only detected as a kernel capability.
-- A WebAuthn/passkey ceremony in STIT itself. Strong login is read from the
-  `amr` claim sent by the IdP.
+- A passkey button in the console. The WebAuthn ceremony exists in the API (`/v1/passkeys/...`); the console does not call it yet.
 - Hardware keys for recovery.
 - A PKCS#11 HSM. Keys are files with mode 0600 or keys in HashiCorp Vault's transit engine.
 - A dedicated SIEM connector. There is only a signed webhook from the outbox.
@@ -158,7 +157,7 @@ given here.
 | 2. The connector opens outbound mTLS connections to several zones | implemented | [stit-connector/src/tunnel.rs](../agent/crates/stit-connector/src/tunnel.rs); `the_relay_identity_is_enforced`, `TestT15ZoneOutageAccess` |
 | 2. The relay checks organisation, site and service | implemented | [internal/relay/relay.go](../internal/relay/relay.go); `TestT01NoIdentityNoConnection` |
 | 3. OIDC Authorization Code with PKCE | implemented | CLI ([internal/cli/login.go](../internal/cli/login.go)) and console ([ui/src/auth](../ui/src/auth/)); `TestAuthorizationCodeWithPKCE` |
-| 3. Administrators confirm access with a passkey | partial | Privileged changes require an `amr` from the set `hwk`, `fido`, `webauthn`, `swk`, `pop` and a fresh login (`privileged` in `server.go`). The ceremony itself is done by the IdP |
+| 3. Administrators confirm access with a passkey | partial | Privileged changes accept either an `amr` from the identity provider (`hwk`, `fido`, `webauthn`, `swk`, `pop`) with a fresh sign-in, or a passkey step-up in STIT itself (`/v1/passkeys/...`). The console does not run the ceremony yet |
 | 3. An AI agent with a workload identity and a delegated right | implemented | [internal/control/operations.go](../internal/control/operations.go), [delegated.go](../internal/control/delegated.go); `TestDelegation` |
 | 4. Check of user, device, service, purpose, time, risk, policy and budget | implemented | `AccessPolicy` fields and `AuthorizeAccess`; `TestAccess`, `TestAccessWindowAndSessionBudget` |
 | 4. A short-lived signed grant bound to the client's key | implemented | [internal/grant](../internal/grant/); `TestIssueRequiresKeyBinding`, `TestVectors` |
@@ -308,7 +307,7 @@ given here.
 | Emergency access: limited time, independent channel, no deletion of traces | implemented | `POST /v1/break-glass`, the `breakglass` message in the outbox; `TestBreakGlassAndContainment` |
 | SSO via OIDC | implemented | [internal/authn](../internal/authn/authn.go) |
 | SCIM | implemented | SCIM 2.0 `/scim/v2/Users` and `/Groups` ([internal/control/scim.go](../internal/control/scim.go)); a token per organisation (only SHA-256 in the configuration). Deactivation or deletion revokes everything issued to the person in all environments and blocks new logins; reactivation allows a new login without restoring the old. Groups are only stored — rights are still granted by policy. `TestSCIMDeprovisioningCutsAPersonOff` |
-| Passkeys for privileged changes | partial | Check of the `amr` claim and login freshness. WebAuthn in STIT does not exist |
+| Passkeys for privileged changes | partial | WebAuthn in STIT ([internal/control/passkeys.go](../internal/control/passkeys.go), `webauthn` in the control configuration): registration (the first needs a fresh sign-in, every further one a step-up), step-up bound to the sign-in that made it and as long-lived as a fresh sign-in, clone detection; a privileged change accepts it as a strong, fresh sign-in (`TestPasskeyStepUpForPrivilegedChanges`, virtual authenticator). The console has no passkey button yet, and the `amr` path stays for identity providers that do the ceremony themselves |
 | Two hardware keys for recovery | not implemented | No code and no procedure |
 | Two-person confirmation and fresh authentication for the most sensitive operations | implemented | `privileged` in `server.go`, revision and operation approvals; `TestPolicyLifecycle` |
 
@@ -548,8 +547,7 @@ specification proposes:
 - **Local event queue.** The queue in the Go enforcement points is encrypted on
   disk. The connector's and agent's queue is in memory; only the counter is on
   disk.
-- **Passkeys.** STIT does not enforce WebAuthn. It trusts the `amr` claim of
-  the pinned IdP.
+- **Passkeys.** WebAuthn runs in STIT (API) and is accepted for privileged changes; the `amr` claim of the identity provider remains a second way in.
 - **Network layer.** The specification requires the local agent to enforce
   flows and a separate layer to repeat prohibitions. The agent is read-only;
   egress is restricted by Landlock ports in the launcher and by the egress

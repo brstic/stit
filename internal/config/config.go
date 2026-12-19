@@ -421,6 +421,13 @@ type Control struct {
 	MaxDelegationDepth  int      `yaml:"maxDelegationDepth"`
 	Health              Health   `yaml:"health"`
 	Tracing             Tracing  `yaml:"tracing"`
+	// WebAuthn turns on passkey step-up for privileged changes: the
+	// relying party id is the console's host, origins its URLs.
+	WebAuthn *struct {
+		RPID          string   `yaml:"rpID"`
+		RPDisplayName string   `yaml:"rpDisplayName"`
+		RPOrigins     []string `yaml:"rpOrigins"`
+	} `yaml:"webauthn"`
 	// Dev is read only when the binary runs with --dev.
 	Dev struct {
 		// Users replaces the built-in Workshop people.

@@ -91,6 +91,8 @@ func NewHarness(st store.Store, start time.Time) *Harness {
 		h.Devices[u.name] = dev.Private
 		h.Signer.Approvers[u.name] = []ed25519.PublicKey{dev.Public()}
 	}
+	// A second sign-in of pera: another session of the same person.
+	h.Tokens["token-pera-2"] = &authn.Principal{Tenant: "workshop", Subject: "pera", Name: "pera", Groups: []string{"dev"}, StitRoles: []string{authn.RoleOperator}, AMR: []string{"pwd"}, Risk: "low"}
 	h.Tokens["token-rival"] = &authn.Principal{Tenant: "rival", Subject: "rita", StitRoles: []string{authn.RoleOperator, authn.RoleAuditor, authn.RoleServiceOwner, authn.RoleSecurityReviewer}, AMR: []string{"hwk"}, Risk: "low"}
 	h.Devices["rita"] = keys.FromSeed("device", 99).Private
 

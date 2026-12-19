@@ -281,6 +281,10 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 		Transport: &http.Transport{TLSClientConfig: ClientTLS(leaf, pool, cfg.TrustDomain, identity.RoleSigner, cfg.Signer.Name), ForceAttemptHTTP2: true, IdleConnTimeout: 90 * time.Second},
 	}}
 
+	var webAuthn *control.WebAuthnConfig
+	if w := cfg.WebAuthn; w != nil && w.RPID != "" {
+		webAuthn = &control.WebAuthnConfig{RPID: w.RPID, RPDisplayName: w.RPDisplayName, RPOrigins: w.RPOrigins}
+	}
 	scimTokens, tenantEnvs := map[string]string{}, map[string][]string{}
 	for _, t := range cfg.Tenants {
 		tenantEnvs[t.Name] = t.Environments
@@ -294,7 +298,7 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 		BundleTTL: cfg.BundleTTL.D(), LeaseTTL: cfg.LeaseTTL.D(),
 		Stages: cfg.Rollout.Stages, Soak: cfg.Rollout.Soak.D(), SilenceHalt: cfg.Rollout.SilenceHalt.D(),
 		MinAgentVersion: cfg.MinAgentVersion, PrivilegedFreshness: cfg.PrivilegedFreshness.D(), MaxDelegationDepth: cfg.MaxDelegationDepth,
-		Relays: cfg.Relays, SCIMTokens: scimTokens, TenantEnvironments: tenantEnvs,
+		Relays: cfg.Relays, SCIMTokens: scimTokens, TenantEnvironments: tenantEnvs, WebAuthn: webAuthn,
 	}, st, auth, k, cosigner)
 	srv.Log = log
 	if cfg.Audit.AnchorDir != "" {

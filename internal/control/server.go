@@ -84,6 +84,9 @@ type Config struct {
 	// SCIMTokens maps the SHA-256 (hex) of a provisioning token to the
 	// organisation it provisions. Empty turns SCIM off.
 	SCIMTokens map[string]string
+	// WebAuthn turns on passkeys (step-up for privileged changes) for the
+	// console at these origins. Nil turns them off.
+	WebAuthn *WebAuthnConfig
 	// TenantEnvironments lists the environments of each organisation; a
 	// deprovisioned user is cut off in all of them (default: production).
 	TenantEnvironments map[string][]string
@@ -449,6 +452,10 @@ func (s *Server) privileged(c *reqCtx, roles ...string) error {
 	if err := c.need(roles...); err != nil {
 		return err
 	}
+	// A passkey proved in this sign-in counts as a strong, fresh one.
+	if s.Config.WebAuthn != nil && s.steppedUp(c) {
+		return nil
+	}
 	if !c.p.StrongAuth() {
 		return fail(http.StatusForbidden, "strong_authentication_required", "this change requires a passkey or hardware key sign-in")
 	}
@@ -542,6 +549,10 @@ func (s *Server) Handler() http.Handler {
 	if len(s.Config.SCIMTokens) > 0 {
 		mux.Handle("/scim/v2/", s.SCIMHandler())
 	}
+	h("POST /v1/passkeys/register/begin", s.passkeyBeginRegistration)
+	h("POST /v1/passkeys/register/finish", s.passkeyFinishRegistration)
+	h("POST /v1/passkeys/stepup/begin", s.passkeyBeginAssertion)
+	h("POST /v1/passkeys/stepup/finish", s.passkeyFinishAssertion)
 	h("GET /v1/me", s.me)
 	h("GET /v1/anomalies", s.getAnomalies)
 	h("POST /v1/anomalies/incident", s.declareIncident)
