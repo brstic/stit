@@ -120,7 +120,7 @@ jobs:
           path: report
 
   clients:
-    name: Python and TypeScript clients
+    name: Client libraries (Python, TypeScript, PHP, Java, .NET)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -134,6 +134,26 @@ jobs:
         run: |
           pip install cryptography
           cd clients/python && python -m unittest discover -s tests -v
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: sodium, curl
+      - name: PHP
+        run: php clients/php/tests/run.php
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Java
+        run: |
+          cd clients/java
+          javac -Xlint:all -Werror -d /tmp/stit-java src/main/java/stit/Stit.java src/test/java/stit/StitTest.java
+          java -cp /tmp/stit-java stit.StitTest
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: .NET
+        run: dotnet run --project clients/dotnet/Stit.Client.Tests
       - name: TypeScript
         run: |
           cd clients/typescript

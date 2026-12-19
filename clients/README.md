@@ -11,6 +11,9 @@ the grant and a fresh proof. Decisions stay with STIT.
 | Go | [`internal/grant`](../internal/grant), [`internal/tunnel`](../internal/tunnel) | — | the Go suites |
 | Python ≥ 3.9 | [`python/stit_client`](python/stit_client) | `cryptography` | `python3 -m unittest discover -s clients/python/tests` |
 | TypeScript / Node ≥ 22.6 | [`typescript/src`](typescript/src) | none | `node --experimental-strip-types --test clients/typescript/test/*.test.ts` |
+| PHP ≥ 8.1 | [`php/src/Stit.php`](php/src/Stit.php) | ext-sodium, ext-curl | `php clients/php/tests/run.php` |
+| Java ≥ 17 | [`java/src/main/java/stit/Stit.java`](java/src/main/java/stit/Stit.java) | none (JDK Ed25519) | `javac … && java stit.StitTest` (see CI) |
+| .NET ≥ 8 | [`dotnet/Stit.Client`](dotnet/Stit.Client) | BouncyCastle.Cryptography | `dotnet run --project clients/dotnet/Stit.Client.Tests` |
 
 Every library's proof for the golden vector in
 [`testdata/vectors/grant.json`](../testdata/vectors/grant.json) is
@@ -43,4 +46,3 @@ const result = await new Broker("https://orders-broker:8443", tls).call({
 });
 ```
 
-PHP, Java and .NET clients do not exist yet.

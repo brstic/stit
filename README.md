@@ -259,7 +259,7 @@ examples/       the example organisation "Workshop", before and after
 deploy/         Docker, Compose, systemd, Kubernetes
 docs/           architecture, contracts, threat model, failure matrix, status, ADRs
 terraform/      Terraform / OpenTofu provider (separate Go module)
-clients/        thin Python and TypeScript clients (grants, proofs, broker calls)
+clients/        thin clients for Python, TypeScript, PHP, Java and .NET (grants, proofs, broker calls)
 testdata/       golden vectors checked by both Go and Rust
 ```
 
@@ -273,7 +273,7 @@ account is in [docs/status.md](docs/status.md); the most important:
 - signing keys live in files or in HashiCorp Vault (transit); a PKCS#11 HSM is not supported;
 - no WebAuthn ceremony of its own (strong sign-in is taken from the identity provider's `amr`), no SPIRE;
 - no protocol-level database proxy, no UDP or industrial protocols, no microVM isolation profile;
-- client libraries for Go, Python and TypeScript only (no PHP, Java, .NET), no desktop or mobile client (there is the CLI);
+- no desktop or mobile client (there is the CLI and client libraries for Go, Python, TypeScript, PHP, Java and .NET);
 - no offline bundle import, no data-retention settings, no rollout halt on a latency rise (rollouts halt on rejection, silence or a rise in refusals);
 - no release signing, SBOM or provenance yet, no multi-region database replication, and no 24-hour soak run (two hours were run).
 

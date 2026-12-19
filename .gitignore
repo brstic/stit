@@ -13,3 +13,5 @@ node_modules/
 !testdata/**/*.pem
 __pycache__/
 *.pyc
+clients/dotnet/**/bin/
+clients/dotnet/**/obj/

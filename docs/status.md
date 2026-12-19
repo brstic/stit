@@ -62,7 +62,6 @@ receives only the `refused` metric. The egress proxy runs as
 - A protocol proxy for databases (control of query groups and result volume at
   the SQL protocol level).
 - UDP, multicast and industrial protocols.
-- Thin client libraries for PHP, Java and .NET (Go, Python and TypeScript exist).
 - The right to send email by a named template.
 - Kubernetes admission checks and CNI integration.
 - Import of signed bundles without a network connection (offline).
@@ -211,7 +210,7 @@ given here.
 | PHP-FPM: independent pools and sockets | partial | The `php-fpm` runtime is known to the validator; T04 shows that dedicated users close another application's Unix socket (`t04_dedicated_users_close_another_applications_unix_socket`). STIT does not generate the pool configuration |
 | Node.js and JVM: a separate profile because of JIT | partial | `allowJit` turns off `MemoryDenyWriteExecute` in the generated unit. The launcher has no ban on executable memory |
 | Python worker with a single job | partial | The `report-worker` example in [examples/workshop](../examples/workshop/target/); a job dispatcher does not exist |
-| Thin libraries for PHP, TypeScript, Go, Python, Java, .NET | partial | Go ([internal/grant](../internal/grant/), [internal/tunnel](../internal/tunnel/)), Python and TypeScript ([clients/](../clients/)); the Python and TypeScript proofs are byte-identical to Go's for the golden vector. PHP, Java and .NET do not exist |
+| Thin libraries for PHP, TypeScript, Go, Python, Java, .NET | implemented | Go ([internal/grant](../internal/grant/), [internal/tunnel](../internal/tunnel/)) and Python, TypeScript, PHP, Java and .NET ([clients/](../clients/)); each one's proof for the golden vector is byte-identical to Go's, and each is tested in CI against a recording server |
 
 ### §5.2 Network egress and lateral movement
 
