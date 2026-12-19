@@ -220,7 +220,7 @@ jobs:
         run: go test -count=1 -v ./test/vault/ ./internal/keys/
 
   envoy:
-    name: Envoy with the gateway as ext_authz
+    name: Envoy with the gateway as ext_authz (HTTP and gRPC)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -232,6 +232,13 @@ jobs:
         env:
           STIT_ENVOY_IMAGE: envoyproxy/envoy:v1.33-latest
         run: go test -count=1 -v ./test/envoy/
+      - name: Envoy over gRPC ext_authz
+        env:
+          STIT_ENVOY_IMAGE: envoyproxy/envoy:v1.33-latest
+        working-directory: extauthz
+        run: |
+          go vet ./...
+          go test -count=1 -v ./...
 
   load:
     name: Reference load (Linux, 20,000 flows)

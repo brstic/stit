@@ -44,7 +44,7 @@ receives only the `refused` metric. The egress proxy runs as
 
 ### Not implemented
 
-- xDS, and the gRPC variant of ext_authz (the HTTP ext_authz service exists).
+- xDS (ext_authz exists over HTTP and gRPC).
 - OPA/Rego. Decisions are made by a native deterministic engine.
 - An eBPF-based network layer. The independent layer is nftables, applied
   by the host agent; eBPF is only detected as a kernel capability.
@@ -117,7 +117,7 @@ given here.
 
 | Specification item | Status | Evidence or reason |
 |---|---|---|
-| Public gateway: Envoy, ext_authz, xDS | partial | The gateway is its own Go process ([internal/gateway](../internal/gateway/), `cmd/stit-gateway`) and can also serve as Envoy's ext_authz HTTP service (`extAuthz: true`, contracts §11a), tested against a real Envoy in CI (`TestEnvoyWithTheGatewayAsExtAuthz`). The gRPC ext_authz API and xDS are not implemented |
+| Public gateway: Envoy, ext_authz, xDS | partial | The gateway is its own Go process ([internal/gateway](../internal/gateway/), `cmd/stit-gateway`) and serves as Envoy's ext_authz service over HTTP (`extAuthz: true`, contracts §11a) and over gRPC (`stit-extauthz`, [extauthz/](../extauthz/), a separate module); both are tested against a real Envoy in CI. xDS is not implemented |
 | Private access: HTTP/2 CONNECT over TLS 1.3 with mTLS | partial | Connector → relay is TLS 1.3, mTLS and HTTP/2 CONNECT ([internal/relay](../internal/relay/relay.go)). Client → relay is TLS 1.3 and HTTP/1.1 `CONNECT`, without a client certificate; the client is proven by the grant and the proof of possession ([internal/tunnel](../internal/tunnel/tunnel.go)) |
 | Agent and connector in Rust, unprivileged process | implemented | [agent/crates](../agent/crates/); the agent has `#![forbid(unsafe_code)]` and opens only the connection to the control plane |
 | A separate minimal privileged helper | partial | `stit-sandbox` is a separate binary that changes uid/gid when started as root. A helper that verifies the identity of the local caller does not exist |

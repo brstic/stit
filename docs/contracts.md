@@ -1017,6 +1017,12 @@ signature.
   must pass upstream only the gateway's headers (`allowed_upstream_headers`).
 - **Refused:** the same status and error body (`{"error":{"code",…}}`) as in
   proxy mode; Envoy returns them to the client.
+- **Over gRPC:** `stit-extauthz` ([`extauthz/`](../extauthz/)) serves
+  `envoy.service.auth.v3.Authorization` with the same pipeline: `OkHttpResponse`
+  carries the headers to set (overwriting) and `headers_to_remove`; a refusal
+  is a `DeniedHttpResponse` with the gateway's status and error body. The
+  client address is the one Envoy reports in the check's source, never a
+  header.
 - **Not available in this mode:** upload routes (`501 upload_needs_gateway`;
   they need the gateway's quarantine), response schema and size limits, and
   WebSocket limits after the upgrade.

@@ -62,24 +62,42 @@ func backendTransport(tlsConfig *tls.Config) *http.Transport {
 	}
 }
 
-// Gateway runs the public HTTP gateway until ctx ends.
-func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *slog.Logger) error {
+// GatewayInstance is a configured gateway and the enforcement point that
+// keeps its policy current.
+type GatewayInstance struct {
+	Gateway *gateway.Gateway
+	point   *point
+	ID      identity.ID
+}
+
+// Sync runs the policy sync in g.
+func (gi *GatewayInstance) Sync(g *Group) { gi.point.sync(g) }
+
+// Ready is the readiness of the gateway's enforcement point.
+func (gi *GatewayInstance) Ready(ctx context.Context) (bool, map[string]any) {
+	return gi.point.ready(ctx)
+}
+
+// BuildGateway prepares a gateway from its configuration without serving it:
+// stit-gateway serves it as HTTP, the gRPC ext_authz service as Envoy's
+// authorization service.
+func BuildGateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *slog.Logger) (*GatewayInstance, error) {
 	if err := cfg.Validate(); err != nil {
-		return err
+		return nil, err
 	}
 	id := identity.Gateway(cfg.TrustDomain, cfg.Tenant, cfg.Environment, cfg.Name)
 	// Budgets of public routes are kept per gateway instance.
 	pt, err := newPoint(&cfg.Point, id, true, budget.NewMemory(), log)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	secrets, err := loadSecrets(cfg.Secrets, env)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	proxies, err := cfg.Proxies()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	gw := &gateway.Gateway{
 		Source: pt.Runner, Backends: map[string]gateway.Backend{}, Static: map[string]fs.FS{},
@@ -95,7 +113,7 @@ func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *s
 	if cfg.Auth.OIDC != nil {
 		v, err := oidcAuth(ctx, *cfg.Auth.OIDC, log)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		gw.Auth = v
 	} else {
@@ -104,7 +122,7 @@ func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *s
 	for name, b := range cfg.Backends {
 		u, err := url.Parse(b.URL)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		be := gateway.Backend{URL: strings.TrimSuffix(b.URL, "/")}
 		switch {
@@ -132,19 +150,28 @@ func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *s
 	for name, dir := range cfg.Static {
 		st, err := os.Stat(dir)
 		if err != nil || !st.IsDir() {
-			return fmt.Errorf("static.%s: %s is not a directory", name, dir)
+			return nil, fmt.Errorf("static.%s: %s is not a directory", name, dir)
 		}
 		gw.Static[name] = os.DirFS(dir)
 	}
 	if cfg.Quarantine.Dir != "" {
 		for _, d := range []string{cfg.Quarantine.Dir, cfg.Quarantine.Published} {
 			if err := os.MkdirAll(d, 0o700); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		gw.Quarantine = &gateway.Quarantine{Dir: cfg.Quarantine.Dir, Published: cfg.Quarantine.Published}
 	}
+	return &GatewayInstance{Gateway: gw, point: pt, ID: id}, nil
+}
 
+// Gateway runs the public HTTP gateway until ctx ends.
+func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *slog.Logger) error {
+	gi, err := BuildGateway(ctx, cfg, env, log)
+	if err != nil {
+		return err
+	}
+	gw, pt, id := gi.Gateway, gi.point, gi.ID
 	raw, err := Listen(cfg.Listen)
 	if err != nil {
 		return err
@@ -161,7 +188,7 @@ func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *s
 		// request starts and ends, and it judges HTTP/1.1 bytes.
 		ln = tls.NewListener(raw, &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"},
 			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cert.Get(), nil }})
-	} else if len(proxies) == 0 && !config.IsLoopback(cfg.Listen) {
+	} else if len(gw.TrustedProxies) == 0 && !config.IsLoopback(cfg.Listen) {
 		return errors.New("listen: without tls the gateway must sit behind a TLS terminating proxy listed in trustedProxies")
 	}
 
