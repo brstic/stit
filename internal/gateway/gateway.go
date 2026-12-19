@@ -611,24 +611,31 @@ func (g *Gateway) decide(x *exchange) {
 			return
 		}
 	}
-	var remove []string
-	for name := range x.r.Header {
-		if internalHeader(strings.ToLower(name)) {
-			remove = append(remove, strings.ToLower(name))
-		}
-	}
-	sort.Strings(remove)
 	h := x.w.Header()
+	set := map[string]bool{}
 	for name, values := range x.forwardHeaders() {
 		lower := strings.ToLower(name)
 		if internalHeader(lower) || lower == "authorization" {
 			h[name] = values
+			set[lower] = true
 		}
 	}
 	if span := trace.FromContext(x.r.Context()); span != nil {
 		span.Set("stit.route", x.route.ID)
 		h.Set("traceparent", span.Traceparent())
+		set["traceparent"] = true
 	}
+	// Client-supplied headers only the gateway may create are removed;
+	// those the gateway sets itself are replaced by Envoy instead (it
+	// removes after setting, so listing them would drop the gateway's own).
+	var remove []string
+	for name := range x.r.Header {
+		lower := strings.ToLower(name)
+		if internalHeader(lower) && !set[lower] {
+			remove = append(remove, lower)
+		}
+	}
+	sort.Strings(remove)
 	if len(remove) > 0 {
 		h.Set("X-Envoy-Auth-Headers-To-Remove", strings.Join(remove, ","))
 	}

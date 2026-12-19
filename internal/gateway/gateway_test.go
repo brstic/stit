@@ -1044,8 +1044,13 @@ func TestDecideOnlyAnswersEnvoyChecks(t *testing.T) {
 		t.Fatalf("allowed check: %d %v", r.Status, r.Header)
 	}
 	remove := r.Header.Get("X-Envoy-Auth-Headers-To-Remove")
-	if !strings.Contains(remove, "stit-subject") || !strings.Contains(remove, "x-forwarded-for") {
-		t.Fatalf("forged headers are not removed: %q", remove)
+	if !strings.Contains(remove, "stit-subject") {
+		t.Fatalf("a forged subject is not removed: %q", remove)
+	}
+	// X-Forwarded-For is set by the gateway (Envoy replaces it), so it must
+	// not be on the removal list: Envoy removes after setting.
+	if strings.Contains(remove, "x-forwarded-for") || r.Header.Get("X-Forwarded-For") == "" {
+		t.Fatalf("x-forwarded-for: remove=%q set=%q", remove, r.Header.Get("X-Forwarded-For"))
 	}
 	if r.Header.Get("Stit-Subject") != "" {
 		t.Fatalf("an anonymous request got a subject: %v", r.Header)
