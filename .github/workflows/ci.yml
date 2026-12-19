@@ -137,7 +137,8 @@ jobs:
       - name: TypeScript
         run: |
           cd clients/typescript
-          npx -y -p typescript@5 -p @types/node@22 tsc -p tsconfig.json
+          npm install --no-save --no-package-lock typescript@5 @types/node@22
+          npx tsc -p tsconfig.json
           node --experimental-strip-types --test test/*.test.ts
 
   terraform:
