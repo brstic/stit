@@ -593,6 +593,27 @@ with reason `chain_not_owned`, `nft_failed`, `nft_timeout` or
 `nft_spawn_failed`. Host rules of an EgressPolicy (names, not addresses) are
 not in the chain; the egress proxy enforces them.
 
+### 7.4 Offline packages
+
+For a site without a path to the control plane, an operator writes an
+offline package (`stit instances offline-package -o x.stit-offline.json NAME`,
+or `POST /v1/instances/{name}/offline-package`, privileged) and carries it
+there:
+
+```json
+{"instance": "connector-1", "bundle": <DSSE bundle>, "revocations": <DSSE revocation notice>}
+```
+
+A connector with `"offline": {"inbox": DIR, "maxAgeSeconds": N}` (default
+86,400) imports every `*.stit-offline.json` in DIR and renames it to
+`.applied` or `.rejected`. The bundle is verified exactly as from a sync
+(two signatures, target, revision, expiry); the notice must be signed, not
+older than N seconds and not older than what the instance knows. A package
+for another instance is refused. A successful import counts as the
+confirmation a sync gives after a start, and is recorded as `offline.import`;
+refusals as `offline.refused`. A package never carries a lease: critical
+services stay suspended until the control link returns.
+
 ## 8. Events
 
 Every instance numbers its events with a gap free, monotonically increasing

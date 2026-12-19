@@ -587,6 +587,7 @@ func (s *Server) Handler() http.Handler {
 	h("GET /v1/sessions", s.listSessions)
 	h("POST /v1/sessions/{id}/revoke", s.revokeSession)
 	h("POST /v1/subjects/{subject}/revoke", s.revokeSubject)
+	h("POST /v1/instances/{name}/offline-package", s.offlinePackage)
 	h("GET /v1/revocations", s.revocationStatus)
 	h("GET /v1/recovery", s.getRecovery)
 	h("POST /v1/recovery/reconcile", s.reconcile)

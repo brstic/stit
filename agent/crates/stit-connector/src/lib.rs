@@ -116,6 +116,9 @@ impl Connector {
             ),
         };
         let sync = tokio::spawn(sync::run(node.clone(), control, opts, sync_shutdown));
+        if let Some(off) = cfg.offline.clone() {
+            tokio::spawn(offline_inbox(node.clone(), off));
+        }
         let supervisor = tokio::spawn(supervise(
             node.clone(),
             flows.clone(),
@@ -227,4 +230,66 @@ async fn supervise(node: Arc<Node>, flows: Arc<Flows>, every: Duration, mut shut
         }
         flows.evaluate(&node);
     }
+}
+
+/// Watches the offline inbox: each `*.stit-offline.json` file is imported
+/// once and renamed to `.applied` or `.rejected`, so that an operator sees
+/// what happened to it.
+async fn offline_inbox(node: Arc<Node>, cfg: config::OfflineConfig) {
+    loop {
+        if let Ok(entries) = std::fs::read_dir(&cfg.inbox) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_owned();
+                if !name.ends_with(".stit-offline.json") {
+                    continue;
+                }
+                let outcome = import_file(&node, &path, cfg.max_age_seconds);
+                let suffix = match &outcome {
+                    Ok(()) => "applied",
+                    Err(reason) => {
+                        stit_runtime::warn!(
+                            "offline package refused",
+                            file = name,
+                            reason = reason
+                        );
+                        node.emit(stit_core::event::Event {
+                            kind: "offline.refused".into(),
+                            reason: reason.split(':').next().unwrap_or("invalid").to_owned(),
+                            ..Default::default()
+                        });
+                        "rejected"
+                    }
+                };
+                let _ = std::fs::rename(&path, path.with_extension(format!("json.{suffix}")));
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+fn import_file(node: &Node, path: &std::path::Path, max_age: i64) -> Result<(), String> {
+    #[derive(serde::Deserialize)]
+    struct Package {
+        instance: String,
+        bundle: serde_json::Value,
+        revocations: serde_json::Value,
+    }
+    let raw = std::fs::read(path).map_err(|e| format!("unreadable: {e}"))?;
+    if raw.len() > 16 << 20 {
+        return Err("too_large".into());
+    }
+    let pkg: Package = serde_json::from_slice(&raw).map_err(|_| "malformed".to_owned())?;
+    if pkg.instance != node.config().instance {
+        return Err("for_another_instance".into());
+    }
+    let bundle = stit_core::dsse::Envelope::parse(pkg.bundle.to_string().as_bytes())
+        .map_err(|_| "bundle_malformed".to_owned())?;
+    let notice = stit_core::dsse::Envelope::parse(pkg.revocations.to_string().as_bytes())
+        .map_err(|_| "revocations_malformed".to_owned())?;
+    node.import_offline(&bundle, &notice, max_age)
 }

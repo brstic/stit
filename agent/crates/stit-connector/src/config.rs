@@ -46,9 +46,29 @@ pub struct Config {
     pub sync_wait_seconds: u64,
     #[serde(rename = "proofMaxAgeSeconds", default = "default_proof_max_age")]
     pub proof_max_age_seconds: i64,
+    /// Offline packages: an operator may drop signed packages into a
+    /// directory for a site without a path to the control plane. Off unless
+    /// configured.
+    #[serde(default)]
+    pub offline: Option<OfflineConfig>,
     /// Optional operational knobs; every member has a default.
     #[serde(default)]
     pub tuning: Tuning,
+}
+
+/// Offline operation (contracts §7.4).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfflineConfig {
+    /// Directory watched for `*.stit-offline.json` files.
+    pub inbox: PathBuf,
+    /// A package whose revocation notice is older than this is refused.
+    #[serde(rename = "maxAgeSeconds", default = "default_offline_max_age")]
+    pub max_age_seconds: i64,
+}
+
+fn default_offline_max_age() -> i64 {
+    86_400
 }
 
 /// Operational knobs. None of them changes what is authorised, only how

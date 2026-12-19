@@ -463,6 +463,77 @@ impl Node {
         Ok(changed)
     }
 
+    // ---- offline packages -------------------------------------------------
+
+    /// Takes an offline package in place of a sync: a signed revocation
+    /// notice no older than `max_age_seconds` and a signed bundle for this
+    /// instance. Both are verified exactly as from the control plane; the
+    /// notice must not be older than what the instance already knows. On
+    /// success the state counts as confirmed - the property a sync gives
+    /// after a start (nothing restored from a backup is used unless fresher
+    /// signed state arrived) - and `offline.import` is recorded. A package
+    /// never carries a lease: critical services stay suspended.
+    pub fn import_offline(
+        &self,
+        bundle: &Envelope,
+        notice: &Envelope,
+        max_age_seconds: i64,
+    ) -> Result<(), String> {
+        let opened = revocation::open_notice(
+            notice,
+            &self.cfg.trust.revocation_signers,
+            &self.cfg.tenant,
+            &self.cfg.environment,
+        )
+        .map_err(|e| format!("revocations_invalid: {e}"))?;
+        let now = self.now();
+        if opened.issued_at + max_age_seconds < now || opened.issued_at > now + 60 {
+            return Err("offline_package_stale".into());
+        }
+        if opened.set.epoch < self.revocations.epoch() {
+            return Err("revocations_regress".into());
+        }
+        let ack = self.apply_bundle(bundle);
+        let same = ack.reason == "bundle_stale_revision" && bundle.hash() == self.bundle_hash();
+        if ack.status != bundle::STATUS_ACTIVE && !same {
+            return Err(format!(
+                "bundle_{}",
+                ack.reason.trim_start_matches("bundle_")
+            ));
+        }
+        self.apply_notice(notice)
+            .map_err(|e| format!("revocations_invalid: {e}"))?;
+        let first = {
+            let mut inner = self.lock();
+            let first = !inner.confirmed;
+            inner.confirmed = true;
+            let revision = inner.revision;
+            self.emit_locked(
+                &mut inner,
+                Event {
+                    kind: "offline.import".into(),
+                    reason: "ok".into(),
+                    detail: [
+                        ("revision".to_owned(), Json::from(revision)),
+                        ("revocationEpoch".to_owned(), Json::from(opened.set.epoch)),
+                    ]
+                    .into(),
+                    ..Default::default()
+                },
+            );
+            first
+        };
+        info!(
+            "offline package imported",
+            revision = self.revision(),
+            epoch = opened.set.epoch
+        );
+        if first {
+            self.bump();
+        }
+        Ok(())
+    }
+
     // ---- lease ------------------------------------------------------------
 
     /// Verifies and stores a lease. An older lease never replaces a newer one.

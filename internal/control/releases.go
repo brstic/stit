@@ -582,6 +582,12 @@ func desired(ro *Rollout, rel *Release, insts []Instance, name string) *PolicyRe
 // already runs the right one. A new bundle is minted when the policy for the
 // instance changed or the one it holds is past half of its lifetime.
 func (s *Server) bundleFor(ctx context.Context, tenant, env, name string) (*dsse.Envelope, error) {
+	return s.mintBundle(ctx, tenant, env, name, false)
+}
+
+// mintBundle is bundleFor; force mints a new bundle even when the instance
+// already runs the right one (an offline package carries its own).
+func (s *Server) mintBundle(ctx context.Context, tenant, env, name string, force bool) (*dsse.Envelope, error) {
 	s.mintMu.Lock()
 	defer s.mintMu.Unlock()
 
@@ -630,11 +636,11 @@ func (s *Server) bundleFor(ctx context.Context, tenant, env, name string) (*dsse
 		epochNow := cur.Epoch
 		is := inst.Issued
 		fresh := is != nil && is.Policy.Hash == want.Hash && is.NotAfter.Sub(now) > s.Config.BundleTTL/2
-		if fresh && inst.Revision == is.Revision {
+		if fresh && inst.Revision == is.Revision && !force {
 			want = nil // the instance confirmed the bundle it should have
 			return nil
 		}
-		if fresh && inst.Revision < is.Revision && is.Epoch == epochNow && !(inst.Ack != nil && inst.Ack.Status == "rejected" && inst.Ack.Revision == is.Revision) {
+		if !force && fresh && inst.Revision < is.Revision && is.Epoch == epochNow && !(inst.Ack != nil && inst.Ack.Status == "rejected" && inst.Ack.Revision == is.Revision) {
 			// Issued but not yet active (the answer may have been lost):
 			// send the same bundle again instead of burning revisions.
 			var sb storedBundle

@@ -681,6 +681,41 @@ func revokeSubject(e *Env, args []string) error {
 
 // ---- stit instances ----------------------------------------------------------
 
+// instancesOfflinePackage writes what a sync would have brought to an
+// instance that has no path to the control plane: a fresh bundle and the
+// current revocation list. The operator carries the file to the site and
+// drops it into the connector's offline inbox; it is refused there once
+// older than the connector allows.
+func instancesOfflinePackage(e *Env, args []string) error {
+	fs := e.flagSet("instances offline-package", "instances offline-package -o FILE INSTANCE")
+	var u userFlags
+	u.register(e, fs)
+	out := fs.String("o", "", "file to write (name it <anything>.stit-offline.json)")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if err := want(fs, pos, 1, 1); err != nil {
+		return err
+	}
+	if *out == "" || !strings.HasSuffix(*out, ".stit-offline.json") {
+		return usagef("-o must name a file ending in .stit-offline.json")
+	}
+	s, err := open(e, &u)
+	if err != nil {
+		return err
+	}
+	raw, _, err := s.call(http.MethodPost, "/v1/instances/"+url.PathEscape(pos[0])+"/offline-package", nil, false, nil)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(*out, raw, 0o600); err != nil {
+		return err
+	}
+	e.outf("offline package for %s written to %s\n", pos[0], *out)
+	return nil
+}
+
 // instancesList shows the enforcement points of an environment. A release
 // is rolled out to the instances known when it starts, so this is what to
 // look at before `stit policy release`; --wait blocks until enough of them

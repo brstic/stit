@@ -60,7 +60,6 @@ receives only the `refused` metric. The egress proxy runs as
 - UDP, multicast and industrial protocols.
 - The right to send email by a named template.
 - Kubernetes admission checks and CNI integration.
-- Import of signed bundles without a network connection (offline).
 - A data export operation with time-limited access.
 - Multi-region PostgreSQL replication and regional recovery with measured
   RTO/RPO.
@@ -466,7 +465,7 @@ They are skipped if the binary has not been built (`cargo build -p stit-connecto
 | T07 | implemented | `TestT07ApprovalIsBoundToWhatWasApproved` |
 | T08 | implemented | `TestT08SharedCeilingsHoldForAThousandClients`; the clients are synthetic, in one process |
 | T09 | implemented | `TestT09RevokingAParentEndsEveryDescendant` |
-| T10 | implemented | `TestT10ControlLinkLost`, `TestT10OldAndUnsignedPoliciesAreNotTaken`; the lease is 4 s except with `STIT_ACCEPTANCE_FULL`, when it is 60 s |
+| T10 | implemented | `TestT10ControlLinkLost`, `TestT10OldAndUnsignedPoliciesAreNotTaken`, `TestT10OfflinePackagesStandInForTheControlLink` (signed offline packages for sites without a control link, contracts §7.4); the lease is 4 s except with `STIT_ACCEPTANCE_FULL`, when it is 60 s |
 | T11 | implemented | `TestT11PolicyThatCutsManagementDoesNotSpread` |
 | T12 | implemented | `TestT12RestoredConnectorDoesNoWorkUntilConfirmed`, `TestT12RestoredControlPlaneIssuesNothingUntilReconciled` |
 | T13 | implemented | `TestT13NoPrivilegedChangeWithoutARecord` ([t13_test.go](../internal/control/t13_test.go)), `TestT13NoBindingEffectWithoutARecord` |
