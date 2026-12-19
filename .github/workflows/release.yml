@@ -1,0 +1,82 @@
+name: release
+
+# Builds the release binaries for linux/amd64, writes an SBOM, and signs
+# every artifact with Sigstore (keyless: the signing certificate names this
+# workflow, and the signature is recorded in Sigstore's public transparency
+# log). A tag v* also publishes a GitHub release; a manual run only uploads
+# the signed artifacts.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # create the release
+  id-token: write   # keyless Sigstore signing
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+      - name: Build
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          version="${GITHUB_REF_NAME}"
+          for c in stit stit-control stit-signer stit-relay stit-gateway stit-broker stit-egress stit-license-signer; do
+            CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/brstic/stit/internal/run.Version=${version}" -o "dist/$c" "./cmd/$c"
+          done
+          (cd extauthz && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/stit-extauthz ./cmd/stit-extauthz)
+          (cd terraform && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/terraform-provider-stit .)
+          (cd agent && cargo build --release --locked -p stit-connector -p stit-agent -p stit-sandbox)
+          cp agent/target/release/stit-connector agent/target/release/stit-agent agent/target/release/stit-sandbox dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+      - name: SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: dist/stit.spdx.json
+          upload-artifact: false
+      - uses: sigstore/cosign-installer@v3
+      - name: Sign (Sigstore, keyless)
+        run: |
+          set -euo pipefail
+          cd dist
+          for f in *; do
+            case "$f" in *.sigstore.json) continue;; esac
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f" >/dev/null
+          done
+      - name: Verify the signatures just made
+        run: |
+          set -euo pipefail
+          cd dist
+          id="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}"
+          for f in $(ls | grep -v '\.sigstore\.json$'); do
+            cosign verify-blob --bundle "$f.sigstore.json" \
+              --certificate-identity "$id" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$f"
+          done
+          {
+            echo "### Signed artifacts"
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stit-${{ github.ref_name }}-linux-amd64
+          path: dist
+      - name: GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file docs/RELEASE-VERIFY.md
