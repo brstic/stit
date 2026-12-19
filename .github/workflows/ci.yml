@@ -136,6 +136,30 @@ jobs:
           go vet ./...
           TF_ACC=1 go test -count=1 -v ./...
 
+  vault:
+    name: Keys in HashiCorp Vault (transit)
+    runs-on: ubuntu-24.04
+    services:
+      vault:
+        image: hashicorp/vault:1.18
+        env:
+          VAULT_DEV_ROOT_TOKEN_ID: stit-ci-root
+          VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+        ports: ["8200:8200"]
+        options: --cap-add=IPC_LOCK
+    env:
+      STIT_VAULT_ADDR: http://127.0.0.1:8200
+      STIT_VAULT_TOKEN: stit-ci-root
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Wait for Vault
+        run: for i in $(seq 1 30); do curl -sf http://127.0.0.1:8200/v1/sys/health && break; sleep 1; done
+      - name: Vault integration
+        run: go test -count=1 -v ./test/vault/ ./internal/keys/
+
   envoy:
     name: Envoy with the gateway as ext_authz
     runs-on: ubuntu-24.04

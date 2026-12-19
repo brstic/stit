@@ -17,6 +17,7 @@
 package signer
 
 import (
+	"crypto"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -53,8 +54,12 @@ func ApprovalMessage(tenant, environment, hash string) []byte {
 }
 
 // SignApproval signs an approval with the approver's key.
-func SignApproval(tenant, environment, hash string, key ed25519.PrivateKey) string {
-	return jose.B64(ed25519.Sign(key, ApprovalMessage(tenant, environment, hash)))
+func SignApproval(tenant, environment, hash string, key crypto.Signer) string {
+	sig, err := jose.SignBytes(key, ApprovalMessage(tenant, environment, hash))
+	if err != nil {
+		return ""
+	}
+	return jose.B64(sig)
 }
 
 // Request asks for a second signature.
@@ -303,7 +308,7 @@ func (s *Signer) Cosign(_ context.Context, req Request) (*dsse.Envelope, error) 
 		s.state[key] = prev
 		return nil, refuse(CodeState, "%v", err)
 	}
-	if err := env.Sign(s.Key.ID, s.Key.Private); err != nil {
+	if err := env.Sign(s.Key.ID, s.Key.Signer()); err != nil {
 		return nil, refuse(CodeMalformed, "%v", err)
 	}
 	return env, nil

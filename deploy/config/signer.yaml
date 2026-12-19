@@ -18,6 +18,10 @@ tls:
 
 # Holds cosign.key (mode 0600, owned by the service user).
 keyDir: /etc/stit/keys
+# Or keep the key in HashiCorp Vault transit (token from STIT_VAULT_TOKEN):
+# vault:
+#   address: https://vault.example.internal:8200
+#   keys: {cosign: stit-cosign}
 
 # Release keys of the control plane: key id -> public key (base64url).
 # `stit keys generate` writes the file (signer/control-keys.json).

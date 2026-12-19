@@ -647,7 +647,7 @@ func (s *Server) bundleFor(ctx context.Context, tenant, env, name string) (*dsse
 	if err != nil {
 		return nil, err
 	}
-	if err := env0.Sign(s.Keys.Bundle.ID, s.Keys.Bundle.Private); err != nil {
+	if err := env0.Sign(s.Keys.Bundle.ID, s.Keys.Bundle.Signer()); err != nil {
 		return nil, err
 	}
 	signed := env0

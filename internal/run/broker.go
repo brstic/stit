@@ -115,7 +115,7 @@ func ledger(ctx context.Context, cfg *config.Broker, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	l := &broker.Ledger{Store: st, Key: key.Private, Kid: key.ID, ProviderSecret: []byte(cfg.Ledger.ProviderSecret)}
+	l := &broker.Ledger{Store: st, Key: key.Signer(), Kid: key.ID, ProviderSecret: []byte(cfg.Ledger.ProviderSecret)}
 	ln, err := Listen(cfg.Listen)
 	if err != nil {
 		st.Close()

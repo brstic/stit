@@ -757,6 +757,6 @@ func (s *Server) Checkpoint(ctx context.Context, tenant string) (*audit.Checkpoi
 	if s.Anchor == nil || s.Keys.Audit == nil {
 		return nil, errors.New("control: no audit anchor configured")
 	}
-	cp := &audit.Checkpointer{Store: s.Store, Anchor: s.Anchor, KeyID: s.Keys.Audit.ID, Key: s.Keys.Audit.Private, Clock: s.Clock}
+	cp := &audit.Checkpointer{Store: s.Store, Anchor: s.Anchor, KeyID: s.Keys.Audit.ID, Key: s.Keys.Audit.Signer(), Clock: s.Clock}
 	return cp.Run(ctx, tenant)
 }

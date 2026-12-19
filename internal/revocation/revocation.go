@@ -6,7 +6,7 @@
 package revocation
 
 import (
-	"crypto/ed25519"
+	"crypto"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -183,7 +183,7 @@ type Notice struct {
 }
 
 // SealNotice wraps and signs a notice.
-func SealNotice(n Notice, keyID string, key ed25519.PrivateKey) (*dsse.Envelope, error) {
+func SealNotice(n Notice, keyID string, key crypto.Signer) (*dsse.Envelope, error) {
 	payload, err := json.Marshal(n)
 	if err != nil {
 		return nil, err

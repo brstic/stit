@@ -53,7 +53,7 @@ receives only the `refused` metric. The egress proxy runs as
 - A WebAuthn/passkey ceremony in STIT itself. Strong login is read from the
   `amr` claim sent by the IdP.
 - Hardware keys for recovery.
-- HSM or KMS. Private keys are files with mode 0600.
+- A PKCS#11 HSM. Keys are files with mode 0600 or keys in HashiCorp Vault's transit engine.
 - A dedicated SIEM connector. There is only a signed webhook from the outbox.
 - The "ephemeral" profile (microVM, Firecracker), gVisor, rootless containers.
   For a `microvm` requirement the launcher always reports that the mechanism is
@@ -240,7 +240,7 @@ given here.
 | The same rule for export and asynchronous jobs | partial | `report.generate` exists. Export and an asynchronous job queue do not exist |
 | Example B — license: one entitlement per confirmed purchase | implemented | [internal/broker/licensing.go](../internal/broker/licensing.go); `TestT14InterruptedIssuanceYieldsOneLicense`, `TestT14OnlyAConfirmedPurchaseEarnsALicense` |
 | The signer itself checks the entitlement from an independent confirmation | implemented | [internal/broker/licsigner.go](../internal/broker/licsigner.go), `cmd/stit-license-signer`; payment confirmation of type `stit-payment+jwt` |
-| An HSM keeps the key | not implemented | The license signer's key is a file ([internal/keys](../internal/keys/keys.go)) |
+| An HSM keeps the key | partial | The licence signer's key (and the control plane's and cosigner's keys) can be kept in HashiCorp Vault's transit engine and never leave it ([internal/keys/vault.go](../internal/keys/vault.go), `vault` in each configuration; tested against a real Vault in CI, `TestControlPlaneKeysInVault`). A PKCS#11 HSM is not supported |
 | Interruption between signing and writing: reconciliation by stable ID | implemented | `TestT14ReconciliationFinishesWithoutSigning` |
 | A refund opens a revocation procedure | partial | The message `license.revocation_opened` goes to the outbox. The rest of the procedure is not implemented |
 | Databases, level 1: TCP tunnel and the existing DB role | implemented | `TestT16NormalFlows` (PostgreSQL through the tunnel when the database is available) |
@@ -350,7 +350,7 @@ Most control plane entities are JSON documents in the `documents` table
 | Separate DB roles | implemented | Role `stit_app` (`NOBYPASSRLS`), `FORCE ROW LEVEL SECURITY`; `TestRowLevelSecurity`, `TestAppendOnly` |
 | Separation of cache, queues and search per organisation | partial | The broker cache and the pool are tested. Search and object storage do not exist as components |
 | Separation of backups and exports | not implemented | Backups are a deployment matter; export does not exist |
-| A separate database, KMS key and instance for stricter customers | not implemented | A separate installation is possible; KMS does not exist |
+| A separate database, KMS key and instance for stricter customers | partial | A separate installation is possible, with its own keys in its own Vault transit mount |
 
 ### §8.2 API v1
 

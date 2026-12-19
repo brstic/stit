@@ -391,9 +391,13 @@ chapter 3.
 | Identity provider | Arbitrary users, roles and organisations in tokens, including the strong-login claim that is a condition for device registration. |
 | Host kernel | The sandbox, inventory and evidence from that host have no value. |
 
-Keys are stored as files with mode 0600; a file readable by others is refused
-([`internal/keys/keys.go`](../internal/keys/keys.go)). The code has no HSM or
-KMS support.
+Keys are stored as files with mode 0600 (a file readable by others is
+refused, [`internal/keys/keys.go`](../internal/keys/keys.go)) or in HashiCorp
+Vault's transit engine, where the private key never leaves Vault and the
+process holds only a token allowed to sign
+([`internal/keys/vault.go`](../internal/keys/vault.go)). A key rotated in Vault
+behind the process's back is refused rather than used. Whoever holds that
+token can still sign while it is valid. A PKCS#11 HSM is not supported.
 
 ## 6. Residual risks
 

@@ -6,6 +6,7 @@
 package jose
 
 import (
+	"crypto"
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -114,15 +115,16 @@ type Token struct {
 	signingInput string
 }
 
-// Sign produces a compact JWS over payload.
-func Sign(h Header, payload []byte, priv ed25519.PrivateKey) (string, error) {
+// Sign produces a compact JWS over payload. priv is an Ed25519 key held in
+// memory (ed25519.PrivateKey) or elsewhere (a key management service).
+func Sign(h Header, payload []byte, priv crypto.Signer) (string, error) {
 	if h.Alg == "" {
 		h.Alg = AlgEdDSA
 	}
 	if h.Alg != AlgEdDSA {
 		return "", ErrAlgorithm
 	}
-	if len(priv) != ed25519.PrivateKeySize {
+	if !IsEd25519(priv) {
 		return "", ErrKey
 	}
 	hb, err := json.Marshal(h)
@@ -130,8 +132,43 @@ func Sign(h Header, payload []byte, priv ed25519.PrivateKey) (string, error) {
 		return "", err
 	}
 	input := B64(hb) + "." + B64(payload)
-	sig := ed25519.Sign(priv, []byte(input))
+	sig, err := SignBytes(priv, []byte(input))
+	if err != nil {
+		return "", err
+	}
 	return input + "." + B64(sig), nil
+}
+
+// IsEd25519 reports whether s signs with an Ed25519 key.
+func IsEd25519(s crypto.Signer) bool {
+	if s == nil {
+		return false
+	}
+	if k, ok := s.(ed25519.PrivateKey); ok {
+		return len(k) == ed25519.PrivateKeySize
+	}
+	pub, ok := s.Public().(ed25519.PublicKey)
+	return ok && len(pub) == ed25519.PublicKeySize
+}
+
+// SignBytes signs msg with an Ed25519 signer (pure Ed25519, no prehash) and
+// checks the signature against the signer's public key, so a remote signer
+// that answers with something else is caught here, not at the verifier.
+func SignBytes(s crypto.Signer, msg []byte) ([]byte, error) {
+	if !IsEd25519(s) {
+		return nil, ErrKey
+	}
+	if k, ok := s.(ed25519.PrivateKey); ok {
+		return ed25519.Sign(k, msg), nil
+	}
+	sig, err := s.Sign(nil, msg, crypto.Hash(0))
+	if err != nil {
+		return nil, err
+	}
+	if !ed25519.Verify(s.Public().(ed25519.PublicKey), msg, sig) {
+		return nil, ErrKey
+	}
+	return sig, nil
 }
 
 // Parse splits and strictly decodes a compact JWS without verifying it.

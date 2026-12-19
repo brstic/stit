@@ -9,6 +9,7 @@
 package grant
 
 import (
+	"crypto"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -153,7 +154,7 @@ type ProofClaims struct {
 type Issuer struct {
 	ID    string
 	KeyID string
-	Key   ed25519.PrivateKey
+	Key   crypto.Signer
 	Clock func() time.Time
 }
 

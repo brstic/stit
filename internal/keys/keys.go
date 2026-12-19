@@ -5,6 +5,7 @@
 package keys
 
 import (
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
@@ -33,11 +34,14 @@ const (
 type Key struct {
 	ID      string
 	Purpose string
+	// Private is the key held in this process. Remote, when set, signs
+	// instead (a key management service) and Private is empty.
 	Private ed25519.PrivateKey
+	Remote  crypto.Signer
 }
 
 // Public returns the public half.
-func (k *Key) Public() ed25519.PublicKey { return k.Private.Public().(ed25519.PublicKey) }
+func (k *Key) Public() ed25519.PublicKey { return k.Signer().Public().(ed25519.PublicKey) }
 
 // Generate creates a key. The id carries the purpose and a short fingerprint
 // so rotated keys never share an id.

@@ -46,15 +46,19 @@ type ControlOptions struct {
 }
 
 // LoadControlKeys reads the five signing keys of the control plane.
-func LoadControlKeys(dir string) (control.Keys, error) {
+func LoadControlKeys(dir string, vault ...*config.Vault) (control.Keys, error) {
+	var v *config.Vault
+	if len(vault) > 0 {
+		v = vault[0]
+	}
 	var k control.Keys
 	for _, e := range []struct {
 		purpose string
 		into    **keys.Key
 	}{{keys.Grant, &k.Grant}, {keys.Lease, &k.Lease}, {keys.Revocation, &k.Revocation}, {keys.Bundle, &k.Bundle}, {keys.Audit, &k.Audit}} {
-		key, err := keys.Load(dir, e.purpose)
+		key, err := loadKey(v, dir, e.purpose)
 		if err != nil {
-			return k, fmt.Errorf("key %q: %w (create the key set with `stit keys generate`)", e.purpose, err)
+			return k, fmt.Errorf("key %q: %w (create the key set with `stit keys generate`, or name it under keys.vault)", e.purpose, err)
 		}
 		*e.into = key
 	}
@@ -208,7 +212,7 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 	if err := cfg.Validate(opt.Dev); err != nil {
 		return err
 	}
-	k, err := LoadControlKeys(cfg.Keys.Dir)
+	k, err := LoadControlKeys(cfg.Keys.Dir, cfg.Keys.Vault)
 	if err != nil {
 		return err
 	}

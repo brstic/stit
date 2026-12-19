@@ -5,6 +5,7 @@
 package dsse
 
 import (
+	"crypto"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
@@ -53,7 +54,7 @@ func New(payloadType string, payload []byte) *Envelope {
 }
 
 // Sign appends one signature; a key id may sign only once.
-func (e *Envelope) Sign(keyID string, key ed25519.PrivateKey) error {
+func (e *Envelope) Sign(keyID string, key crypto.Signer) error {
 	payload, err := jose.UnB64(e.Payload)
 	if err != nil {
 		return ErrMalformed
@@ -63,7 +64,11 @@ func (e *Envelope) Sign(keyID string, key ed25519.PrivateKey) error {
 			return fmt.Errorf("dsse: %s already signed", keyID)
 		}
 	}
-	e.Signatures = append(e.Signatures, Signature{KeyID: keyID, Sig: jose.B64(ed25519.Sign(key, PAE(e.PayloadType, payload)))})
+	sig, err := jose.SignBytes(key, PAE(e.PayloadType, payload))
+	if err != nil {
+		return err
+	}
+	e.Signatures = append(e.Signatures, Signature{KeyID: keyID, Sig: jose.B64(sig)})
 	return nil
 }
 

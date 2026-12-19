@@ -1,9 +1,9 @@
 package broker
 
 import (
+	"crypto"
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -56,7 +56,7 @@ func SeedPurchase(tx store.Tx, p Purchase) error {
 // signer can verify on its own.
 type Ledger struct {
 	Store store.Store
-	Key   ed25519.PrivateKey
+	Key   crypto.Signer
 	Kid   string
 	// ProviderSecret verifies notifications of the payment provider.
 	ProviderSecret []byte

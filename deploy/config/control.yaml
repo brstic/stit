@@ -35,6 +35,14 @@ keys:
   # grant.key, lease.key, revocation.key, bundle.key, audit.key - mode 0600,
   # owned by the service user (`stit keys generate`, directory "control").
   dir: /etc/stit/keys
+    # Keep the keys in HashiCorp Vault (or OpenBao) transit instead of files:
+    # the private keys never leave Vault. The token comes from
+    # STIT_VAULT_TOKEN and needs only update on <mount>/sign/<name> and read
+    # on <mount>/keys/<name>. A purpose not listed is read from dir.
+    # vault:
+    #   address: https://vault.example.internal:8200
+    #   mount: transit
+    #   keys: {grant: stit-grant, lease: stit-lease, revocation: stit-revocation, bundle: stit-bundle, audit: stit-audit}
 
 # User API: bearer tokens of the identity provider, served with TLS. Use the
 # certificate browsers and the CLI should trust (a public CA, or the

@@ -18,6 +18,10 @@ tls:
 # Holds entitle.key (mode 0600; `stit keys generate --licensing`, directory
 # "license-signer").
 keyDir: /etc/stit/keys
+# Or keep the key in HashiCorp Vault transit (token from STIT_VAULT_TOKEN):
+# vault:
+#   address: https://vault.example.internal:8200
+#   keys: {entitle: stit-entitle}
 
 # Pinned keys of the payment ledger: key id -> public key (base64url).
 # `stit keys generate --licensing` writes the file (license-signer/ledger-keys.json).

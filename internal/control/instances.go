@@ -275,7 +275,7 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 		})
 		epoch = rset.Epoch
 		if rset.Epoch > req.RevocationEpoch {
-			n, err := revocation.SealNotice(revocation.Notice{Tenant: tenant, Environment: env, IssuedAt: s.now().Unix(), Set: rset}, s.Keys.Revocation.ID, s.Keys.Revocation.Private)
+			n, err := revocation.SealNotice(revocation.Notice{Tenant: tenant, Environment: env, IssuedAt: s.now().Unix(), Set: rset}, s.Keys.Revocation.ID, s.Keys.Revocation.Signer())
 			if err == nil {
 				resp.Revocations = n.Marshal()
 				something = true
@@ -307,7 +307,7 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	resp.Lease, err = lease.Issue(lease.Claims{Issuer: s.Config.Issuer, Instance: peer.Name, Tenant: tenant, Environment: env, Revision: issuedRev, RevocationEpoch: epoch},
-		s.Config.LeaseTTL, s.now(), s.Keys.Lease.ID, s.Keys.Lease.Private)
+		s.Config.LeaseTTL, s.now(), s.Keys.Lease.ID, s.Keys.Lease.Signer())
 	if err != nil {
 		instanceError(w, http.StatusServiceUnavailable, "control_unavailable")
 		return

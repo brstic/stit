@@ -159,7 +159,7 @@ func (s *Server) now() time.Time {
 }
 
 func (s *Server) issuer() *grant.Issuer {
-	return &grant.Issuer{ID: s.Config.Issuer, KeyID: s.Keys.Grant.ID, Key: s.Keys.Grant.Private, Clock: s.now}
+	return &grant.Issuer{ID: s.Config.Issuer, KeyID: s.Keys.Grant.ID, Key: s.Keys.Grant.Signer(), Clock: s.now}
 }
 
 // ---- errors ----------------------------------------------------------------

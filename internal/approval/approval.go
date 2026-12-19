@@ -6,6 +6,7 @@
 package approval
 
 import (
+	"crypto"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -49,7 +50,7 @@ var (
 )
 
 // Issue signs an approval.
-func Issue(c Claims, kid string, key ed25519.PrivateKey) (string, error) {
+func Issue(c Claims, kid string, key crypto.Signer) (string, error) {
 	if c.ID == "" || c.Tenant == "" || c.Operation == "" || c.Resource == "" || c.Requester == "" || c.Approver == "" || c.Intent == "" || c.Audience == "" {
 		return "", ErrInvalid
 	}

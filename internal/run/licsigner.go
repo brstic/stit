@@ -20,7 +20,7 @@ func LicenseSigner(ctx context.Context, cfg *config.LicenseSigner, log *slog.Log
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	key, err := keys.Load(cfg.KeyDir, keys.Entitle)
+	key, err := loadKey(cfg.Vault, cfg.KeyDir, keys.Entitle)
 	if err != nil {
 		return fmt.Errorf("entitlement key: %w (create it with `stit keys generate --licensing`)", err)
 	}
@@ -57,7 +57,7 @@ func LicenseSigner(ctx context.Context, cfg *config.LicenseSigner, log *slog.Log
 	if err != nil {
 		return err
 	}
-	s := &broker.Signer{Key: &key.Private, Kid: key.ID, Ledger: ledgerKeys, Catalog: cfg.Catalog, Journal: journal}
+	s := &broker.Signer{Key: key.Signer(), Kid: key.ID, Ledger: ledgerKeys, Catalog: cfg.Catalog, Journal: journal}
 	ln, err := Listen(cfg.Listen)
 	if err != nil {
 		journal.Close()

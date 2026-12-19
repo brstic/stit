@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"crypto"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -84,7 +85,7 @@ var (
 // organisation, purchase item and right. A broker that has been taken over
 // can ask as often as it likes; it gets the same licence back.
 type Signer struct {
-	Key *ed25519.PrivateKey
+	Key crypto.Signer
 	Kid string
 	// Ledger are the pinned keys of the payment ledger.
 	Ledger map[string]ed25519.PublicKey
@@ -142,7 +143,7 @@ func (s *Signer) Issue(ctx context.Context, payment, right string) (*Issued, err
 		}
 		ent := Entitlement{ID: id, Tenant: p.Tenant, Purchase: p.Purchase, Product: p.Product, Owner: p.Owner, Right: right, IssuedAt: s.now().Unix()}
 		payload, _ := json.Marshal(ent)
-		lic, err := jose.Sign(jose.Header{Alg: jose.AlgEdDSA, Typ: TypEntitlement, Kid: s.Kid}, payload, *s.Key)
+		lic, err := jose.Sign(jose.Header{Alg: jose.AlgEdDSA, Typ: TypEntitlement, Kid: s.Kid}, payload, s.Key)
 		if err != nil {
 			return err
 		}

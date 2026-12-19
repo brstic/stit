@@ -9,6 +9,7 @@
 package lease
 
 import (
+	"crypto"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -51,7 +52,7 @@ type Claims struct {
 }
 
 // Issue signs a lease.
-func Issue(c Claims, ttl time.Duration, now time.Time, keyID string, key ed25519.PrivateKey) (string, error) {
+func Issue(c Claims, ttl time.Duration, now time.Time, keyID string, key crypto.Signer) (string, error) {
 	if ttl <= 0 {
 		return "", errors.New("lease: ttl must be positive")
 	}

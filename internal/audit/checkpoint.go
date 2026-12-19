@@ -10,9 +10,9 @@
 package audit
 
 import (
+	"crypto"
 	"bufio"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,7 +45,7 @@ type Anchor interface {
 }
 
 // Seal signs a checkpoint.
-func Seal(c Checkpoint, keyID string, key ed25519.PrivateKey) ([]byte, error) {
+func Seal(c Checkpoint, keyID string, key crypto.Signer) ([]byte, error) {
 	payload, err := json.Marshal(c)
 	if err != nil {
 		return nil, err
@@ -135,7 +135,7 @@ type Checkpointer struct {
 	Store  store.Store
 	Anchor Anchor
 	KeyID  string
-	Key    ed25519.PrivateKey
+	Key    crypto.Signer
 	Clock  func() time.Time
 }
 

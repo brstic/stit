@@ -160,6 +160,50 @@ func (s *Store) check(p *problems, key, envVar string) {
 	}
 }
 
+// Vault keeps signing keys in HashiCorp Vault's (or OpenBao's) transit
+// engine instead of files: the private keys never leave Vault. The token
+// comes from STIT_VAULT_TOKEN only.
+type Vault struct {
+	Address string `yaml:"address"`
+	// Mount is the transit mount (default "transit").
+	Mount string `yaml:"mount"`
+	// Keys maps a key purpose (grant, lease, revocation, bundle, audit,
+	// cosign, entitle) to the transit key name. A purpose not listed is
+	// read from the key directory.
+	Keys  map[string]string `yaml:"keys"`
+	Token string            `yaml:"-"`
+}
+
+// holds reports whether every purpose is kept in Vault.
+func (v *Vault) holds(purposes ...string) bool {
+	if v == nil {
+		return false
+	}
+	for _, p := range purposes {
+		if v.Keys[p] == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (v *Vault) check(p *problems, key string) {
+	if v == nil {
+		return
+	}
+	if u, err := url.Parse(v.Address); err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		p.add("%s.address must be an http(s) URL", key)
+	}
+	if v.Token == "" {
+		p.add("%s needs STIT_VAULT_TOKEN", key)
+	}
+	for purpose, name := range v.Keys {
+		if name == "" {
+			p.add("%s.keys.%s names no key", key, purpose)
+		}
+	}
+}
+
 // Tracing configures OpenTelemetry trace export (OTLP over HTTP, JSON).
 // Empty OTLPEndpoint turns it off.
 type Tracing struct {
@@ -323,6 +367,8 @@ type Control struct {
 		// Dir holds grant.key, lease.key, revocation.key, bundle.key and
 		// audit.key (mode 0600), as written by `stit keys generate`.
 		Dir string `yaml:"dir"`
+		// Vault, when set, holds the keys it names instead of Dir.
+		Vault *Vault `yaml:"vault"`
 	} `yaml:"keys"`
 	// API is the user API: bearer authenticated, served with TLS. The
 	// certificate is whatever browsers and the CLI should trust; the CA
@@ -392,6 +438,9 @@ func (c *Control) ApplyEnv(env Getenv) {
 		c.Store.URL = v
 	}
 	c.Outbox.WebhookSecret = env("STIT_OUTBOX_WEBHOOK_SECRET")
+	if c.Keys.Vault != nil {
+		c.Keys.Vault.Token = env("STIT_VAULT_TOKEN")
+	}
 }
 
 // Validate checks the configuration. dev is true when the binary was started
@@ -400,8 +449,11 @@ func (c *Control) Validate(dev bool) error {
 	var p problems
 	checkName(&p, "trustDomain", c.TrustDomain)
 	c.Tracing.check(&p)
+	c.Keys.Vault.check(&p, "keys.vault")
 	c.Store.check(&p, "store", "STIT_DATABASE_URL")
-	p.require("keys.dir", c.Keys.Dir)
+	if !c.Keys.Vault.holds("grant", "lease", "revocation", "bundle", "audit") {
+		p.require("keys.dir", c.Keys.Dir)
+	}
 	checkListen(&p, "api.listen", c.API.Listen)
 	checkListen(&p, "instance.listen", c.Instance.Listen)
 	c.Instance.TLS.check(&p, "instance.tls", true)
@@ -489,6 +541,8 @@ type Signer struct {
 	TLS    TLSFiles `yaml:"tls"`
 	// KeyDir holds cosign.key (mode 0600).
 	KeyDir string `yaml:"keyDir"`
+	// Vault, when it names "cosign", holds the key instead of KeyDir.
+	Vault *Vault `yaml:"vault"`
 	// ControlKeys are the release keys of the control plane: key id to
 	// public key (base64url). ControlKeysFile is a JSON file with the same
 	// map, as written by `stit keys generate`.
@@ -511,7 +565,11 @@ type Signer struct {
 }
 
 // ApplyEnv applies the environment overrides (none).
-func (c *Signer) ApplyEnv(Getenv) {}
+func (c *Signer) ApplyEnv(env Getenv) {
+	if c.Vault != nil {
+		c.Vault.Token = env("STIT_VAULT_TOKEN")
+	}
+}
 
 // Approvals returns the effective minimum number of approvals.
 func (c *Signer) Approvals() int {
@@ -525,9 +583,12 @@ func (c *Signer) Approvals() int {
 func (c *Signer) Validate(dev bool) error {
 	var p problems
 	checkName(&p, "trustDomain", c.TrustDomain)
+	c.Vault.check(&p, "vault")
 	checkListen(&p, "listen", c.Listen)
 	c.TLS.check(&p, "tls", true)
-	p.require("keyDir", c.KeyDir)
+	if !c.Vault.holds("cosign") {
+		p.require("keyDir", c.KeyDir)
+	}
 	if len(c.ControlKeys) == 0 && c.ControlKeysFile == "" {
 		p.add("controlKeys or controlKeysFile is required")
 	}
@@ -964,6 +1025,8 @@ type LicenseSigner struct {
 	TLS    TLSFiles `yaml:"tls"`
 	// KeyDir holds entitle.key (mode 0600).
 	KeyDir string `yaml:"keyDir"`
+	// Vault, when it names "entitle", holds the key instead of KeyDir.
+	Vault *Vault `yaml:"vault"`
 	// LedgerKeys are the pinned keys of the payment ledger: key id to
 	// public key (base64url). LedgerKeysFile is a JSON file with that map.
 	LedgerKeys     map[string]string `yaml:"ledgerKeys"`
@@ -982,15 +1045,21 @@ func (c *LicenseSigner) ApplyEnv(env Getenv) {
 	if v := env("STIT_LICENSE_DATABASE_URL"); v != "" {
 		c.Journal.URL = v
 	}
+	if c.Vault != nil {
+		c.Vault.Token = env("STIT_VAULT_TOKEN")
+	}
 }
 
 // Validate checks the configuration.
 func (c *LicenseSigner) Validate() error {
 	var p problems
 	checkName(&p, "trustDomain", c.TrustDomain)
+	c.Vault.check(&p, "vault")
 	checkListen(&p, "listen", c.Listen)
 	c.TLS.check(&p, "tls", true)
-	p.require("keyDir", c.KeyDir)
+	if !c.Vault.holds("entitle") {
+		p.require("keyDir", c.KeyDir)
+	}
 	if len(c.LedgerKeys) == 0 && c.LedgerKeysFile == "" {
 		p.add("ledgerKeys or ledgerKeysFile is required")
 	}

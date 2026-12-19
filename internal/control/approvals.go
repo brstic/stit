@@ -107,7 +107,7 @@ func (s *Server) approveOperation(c *reqCtx) (*response, error) {
 		claims = approval.Claims{ID: grant.NewID(), Issuer: s.Config.Issuer, Audience: audience, Tenant: c.p.Tenant, Environment: env, Workload: b.Workload, Operation: op,
 			Resource: b.Resource.ID, ParamsHash: phash, Amount: b.Amount, Intent: b.Intent, Requester: b.Requester, Approver: c.p.Subject,
 			IssuedAt: now.Unix(), Expires: now.Add(10 * time.Minute).Unix()}
-		token, err = approval.Issue(claims, s.Keys.Grant.ID, s.Keys.Grant.Private)
+		token, err = approval.Issue(claims, s.Keys.Grant.ID, s.Keys.Grant.Signer())
 		if err != nil {
 			return err
 		}

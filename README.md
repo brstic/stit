@@ -264,7 +264,7 @@ parts that do not exist here or exist only in part. The full chapter-by-chapter
 account is in [docs/status.md](docs/status.md); the most important:
 
 - Envoy integration is HTTP ext_authz only (no gRPC ext_authz, no xDS);
-- keys are kept in files, not in an HSM/KMS;
+- signing keys live in files or in HashiCorp Vault (transit); a PKCS#11 HSM is not supported;
 - no two-hour or 24-hour soak run (the reference load runs for 60 s).
 
 ## Documentation
