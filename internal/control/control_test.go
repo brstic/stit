@@ -326,6 +326,51 @@ func TestReleaseThatBreaksManagementIsRefused(t *testing.T) {
 	want(t, h.Do("oto", "PUT", "/v1/management", map[string]any{"invariants": []any{}}, Header("If-Match", `"1"`)), 403, "forbidden")
 }
 
+// What nobody else may be given is declared outside the policy: a revision
+// that gives it is refused even when it was approved.
+func TestReleaseThatExceedsTheLimitsIsRefused(t *testing.T) {
+	h, _ := released(t)
+	limits := []map[string]any{
+		{"service": "orders-db", "only": []string{"group:dba", "workload:orders-api"}},
+		{"operation": "order.refund", "only": []string{"role:support"}},
+	}
+	want(t, h.Do("vera", "PUT", "/v1/management", map[string]any{"invariants": []any{}, "limits": limits}, Header("If-None-Match", "*")), 200, "")
+	for name, bad := range map[string]any{
+		"both":      map[string]any{"service": "a", "operation": "b", "only": []string{"group:dba"}},
+		"neither":   map[string]any{"only": []string{"group:dba"}},
+		"principal": map[string]any{"service": "a", "only": []string{"everybody?"}},
+	} {
+		if r := h.Do("vera", "PUT", "/v1/management", map[string]any{"limits": []any{bad}}, Header("If-Match", `"1"`)); r.Status != 400 || r.Code() != "invalid_limit" {
+			t.Errorf("%s: %d %s", name, r.Status, r.Raw)
+		}
+	}
+	src := string(examples.Workshop("target"))
+	for _, c := range []struct{ name, src, want string }{
+		{"a person", src + "\n---\napiVersion: stit/v1\nkind: AccessPolicy\nmetadata: {tenant: workshop, environment: production, name: orders-db-everyone}\nspec: {service: orders-db, principals: [\"group:ops\"], purposes: [maintenance], maxSessionSeconds: 600, requireDevice: true, onDependencyFailure: deny}\n", "group:ops would be given service orders-db"},
+		{"a workload", strings.Replace(src, "    - {service: license-broker, purpose: \"licence issuance\"}", "    - {service: license-broker, purpose: \"licence issuance\"}\n    - {service: orders-db}", 1), "workload:shop-web would be given service orders-db"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			number, hash, r := h.Propose([]byte(c.src))
+			want(t, r, 201, "")
+			want(t, h.Approve("vera", number, hash), 201, "")
+			sim := h.Do("oto", "POST", "/v1/simulations", map[string]any{"revision": number})
+			if got := fmt.Sprint(sim.Body["report"].(map[string]any)["exceedsLimits"]); !strings.Contains(got, c.want) {
+				t.Fatalf("simulation: %s", got)
+			}
+			rel := h.Do("oto", "POST", "/v1/releases", map[string]any{"revision": number, "hash": hash})
+			want(t, rel, 422, "release_exceeds_limits")
+			if !strings.Contains(string(rel.Raw), c.want) {
+				t.Fatalf("%s", rel.Raw)
+			}
+		})
+	}
+	// A client that does not know the limits does not remove them.
+	want(t, h.Do("vera", "PUT", "/v1/management", map[string]any{"invariants": []any{}}, Header("If-Match", `"1"`)), 200, "")
+	if got := h.Do("vera", "GET", "/v1/management", nil); len(got.Body["limits"].([]any)) != 2 {
+		t.Fatalf("limits lost: %s", got.Raw)
+	}
+}
+
 func verifier(t *testing.T, h *Harness, audience string, list *revocation.List) *grant.Verifier {
 	t.Helper()
 	trusted, err := h.Trust.GrantKeys()
@@ -1011,7 +1056,7 @@ func TestRolloutHaltsWhenTheCandidateRefusesMore(t *testing.T) {
 			if halted != c.halt {
 				t.Fatalf("halted=%v, want %v: %s", halted, c.halt, view.Raw)
 			}
-			if c.halt && !strings.Contains(relView["reason"].(string), "refused 60%") {
+			if c.halt && !strings.Contains(relView["reason"].(string), "refused 60.0%") {
 				t.Fatalf("reason: %v", relView["reason"])
 			}
 		})

@@ -704,7 +704,8 @@ Errors of the administrative API and of the workload calls of the instance API
 ```
 
 Some codes add members (`stage` and `revision` on a denied decision, `active`
-on `stale_revision`, `broken` on `release_breaks_management`). `Retry-After`
+on `stale_revision`, `broken` on `release_breaks_management` and
+`release_exceeds_limits`). `Retry-After`
 is set when a budget refusal knows when to retry. `/agent/v1/sync` uses the
 shorter form of §7.
 
@@ -858,7 +859,10 @@ has passed. It halts, and the candidate is withdrawn, when
 - an instance that was given the candidate stops syncing for longer than the
   silence limit (default 45 s; reason `instance_silent`), or
 - instances on the candidate refuse markedly more than those on the stable
-  policy (reason `refusals_rose`), or
+  policy (reason `refusals_rose`): at least 200 events, above 10 % and more
+  than three times the stable share; or a rise of half a percentage point over
+  both the same instances before and the stable ones, from 2,000 events on each
+  side and only when it exceeds four standard errors, or
 - decisions on the candidate take longer: with at least 2,000 of them, a p99
   above 5 ms and more than 20 % above both what the same instances had before
   and what the instances on the stable policy have (reason `latency_rose`), or
@@ -869,8 +873,19 @@ back as a new signed bundle with a higher revision and the current revocation
 set. `POST /v1/releases` itself refuses with `approval_required` (no approval
 by somebody other than the author), `release_in_progress`, `stale_revision`
 (412, when `expectedStable` does not match), `already_active`, `hash_mismatch`,
-`policy_invalid` and `release_breaks_management` (422, the revision removes
-access declared necessary to manage the system).
+`policy_invalid`, `release_breaks_management` (422, the revision removes
+access declared necessary to manage the system) and `release_exceeds_limits`
+(422, the revision gives a right that is declared off limits). Both lists are
+kept outside the policy, in `PUT /v1/management` (security reviewer):
+
+```json
+{"invariants": [{"service": "admin-ssh", "principal": "group:ops"}],
+ "limits": [{"service": "orders-db", "only": ["group:dba", "workload:orders-api"]},
+            {"operation": "order.refund", "only": ["role:support"]}]}
+```
+
+A limit names a service or an operation and everybody who may have it. A body
+without `limits` leaves them as they are; `"limits": []` removes them.
 
 ### 10.6 Anomalies
 

@@ -213,7 +213,7 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 			policyNow = inst.Active.Hash
 		}
 		if inst.Outcomes.Policy != policyNow {
-			inst.Outcomes = Outcomes{Policy: policyNow}
+			inst.OutcomesBefore, inst.Outcomes = inst.Outcomes, Outcomes{Policy: policyNow}
 			inst.LatencyBefore, inst.Latency = inst.Latency, nil
 		}
 		// The counts are totals, so a repeated report changes nothing.

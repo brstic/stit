@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -147,6 +148,7 @@ func (s *Server) simulate(c *reqCtx) (*response, error) {
 			return err
 		}
 		report = simulate.Run(cur, cand, samples, m.Invariants)
+		report.ExceedsLimits = simulate.CheckLimits(cand.Set, m.Limits)
 		return nil
 	})
 	if err != nil {
@@ -251,6 +253,11 @@ func (s *Server) createRelease(c *reqCtx) (*response, error) {
 			e.Extra = map[string]any{"broken": broken}
 			return e
 		}
+		if beyond := simulate.CheckLimits(cand.Set, m.Limits); len(beyond) > 0 {
+			e := fail(http.StatusUnprocessableEntity, "release_exceeds_limits", "the revision gives rights that are declared off limits")
+			e.Extra = map[string]any{"broken": beyond}
+			return e
+		}
 		rel = Release{
 			ID: "rel-" + grant.NewID()[:16], Environment: env, Policy: PolicyRef{Number: rev.Number, Hash: rev.Hash}, Previous: ro.Stable,
 			RollbackOf: b.RollbackOf, State: StateRolling, Stages: stages, StageSince: s.now(), Note: b.Note, CreatedBy: c.p.Subject, CreatedAt: s.now(),
@@ -267,7 +274,7 @@ func (s *Server) createRelease(c *reqCtx) (*response, error) {
 	if err != nil {
 		// A refused release is itself worth a record.
 		var ae *apiError
-		if errors.As(err, &ae) && (ae.Code == "release_breaks_management" || ae.Code == "approval_required") {
+		if errors.As(err, &ae) && (ae.Code == "release_breaks_management" || ae.Code == "release_exceeds_limits" || ae.Code == "approval_required") {
 			s.tx(c, func(tx store.Tx) error {
 				return tx.AppendAudit(c.audit("release.refuse", "policy/"+env+"/"+strconv.FormatInt(b.Revision, 10), "deny", ae.Code, ae.Extra))
 			})
@@ -517,12 +524,19 @@ type refusalRise struct {
 	CandidateShare  float64 `json:"candidateShare"`
 	StableEvents    int64   `json:"stableEvents"`
 	StableShare     float64 `json:"stableShare"`
+	BeforeEvents    int64   `json:"beforeEvents"`
+	BeforeShare     float64 `json:"beforeShare"`
 }
 
 // refusalsRose compares the refusal share of instances that apply the
 // candidate with that of instances still on the stable policy. A candidate
 // that suddenly refuses what used to be allowed - a rule that cuts off
 // legitimate work - stops its own rollout like a rejected bundle does.
+//
+// Two rules apply. A coarse one needs few events. A fine one catches a rise of
+// half a percentage point, but only when it is too large to be chance and
+// holds against both what the same instances refused before and what the
+// stable ones refuse: instances differ from each other, and so do hours.
 func (s *Server) refusalsRose(insts []Instance, candidate string, stable *PolicyRef) *refusalRise {
 	cfg := s.Config.RefusalHalt
 	if cfg.MinEvents < 0 {
@@ -539,12 +553,14 @@ func (s *Server) refusalsRose(insts []Instance, candidate string, stable *Policy
 		factor = 3
 	}
 	var r refusalRise
-	var cDenied, sDenied int64
+	var cDenied, sDenied, bDenied int64
 	for _, i := range insts {
 		switch {
 		case i.Outcomes.Policy == candidate:
 			r.CandidateEvents += i.Outcomes.Events
 			cDenied += i.Outcomes.Denied
+			r.BeforeEvents += i.OutcomesBefore.Events
+			bDenied += i.OutcomesBefore.Denied
 		case stable != nil && i.Outcomes.Policy == stable.Hash:
 			r.StableEvents += i.Outcomes.Events
 			sDenied += i.Outcomes.Denied
@@ -557,11 +573,35 @@ func (s *Server) refusalsRose(insts []Instance, candidate string, stable *Policy
 	if r.StableEvents > 0 {
 		r.StableShare = float64(sDenied) / float64(r.StableEvents)
 	}
-	if r.CandidateShare <= floor || r.CandidateShare <= factor*r.StableShare {
+	if r.BeforeEvents > 0 {
+		r.BeforeShare = float64(bDenied) / float64(r.BeforeEvents)
+	}
+	coarse := r.CandidateShare > floor && r.CandidateShare > factor*r.StableShare
+	rise, riseEvents := cfg.Rise, cfg.RiseMinEvents
+	if rise == 0 {
+		rise = 0.005
+	}
+	if riseEvents == 0 {
+		riseEvents = 2000
+	}
+	fine := rise > 0 && min(r.CandidateEvents, r.BeforeEvents) >= riseEvents &&
+		roseBy(rise, cDenied, r.CandidateEvents, bDenied, r.BeforeEvents) &&
+		(r.StableEvents < riseEvents || roseBy(rise, cDenied, r.CandidateEvents, sDenied, r.StableEvents))
+	if !coarse && !fine {
 		return nil
 	}
-	r.reason = fmt.Sprintf("instances on the candidate refused %.0f%% of %d events, against %.0f%% on the stable policy", 100*r.CandidateShare, r.CandidateEvents, 100*r.StableShare)
+	r.reason = fmt.Sprintf("instances on the candidate refused %.1f%% of %d events, against %.1f%% on the stable policy and %.1f%% on the same instances before", 100*r.CandidateShare, r.CandidateEvents, 100*r.StableShare, 100*r.BeforeShare)
 	return &r
+}
+
+// roseBy reports whether the share a/n is at least rise above b/m, and the
+// difference is more than four standard errors: a rollout is checked on
+// every sync, so a weaker test would halt good releases by chance.
+func roseBy(rise float64, a, n, b, m int64) bool {
+	p, q := float64(a)/float64(n), float64(b)/float64(m)
+	pool := float64(a+b) / float64(n+m)
+	se := math.Sqrt(pool * (1 - pool) * (1/float64(n) + 1/float64(m)))
+	return p-q >= rise && p-q > 4*se
 }
 
 type latencyRise struct {

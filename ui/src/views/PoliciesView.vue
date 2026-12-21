@@ -26,16 +26,19 @@ const rollout = computed(() => releases.data.value?.rollout)
 // Editing the list of access that must survive every release.
 const editing = ref(false)
 const draft = ref<Invariant[]>([])
+const limits = ref<{ kind: 'service' | 'operation'; name: string; only: string }[]>([])
 const saving = useAction()
 function startEdit() {
   draft.value = (management.data.value?.invariants ?? []).map((i) => ({ ...i }))
+  limits.value = (management.data.value?.limits ?? []).map((l) => ({ kind: l.operation ? 'operation' : 'service', name: l.operation || l.service || '', only: (l.only ?? []).join(', ') }))
   saving.reset()
   editing.value = true
 }
 async function saveManagement() {
   const rows = draft.value.map((i) => ({ service: i.service.trim(), principal: i.principal.trim() })).filter((i) => i.service || i.principal)
+  const caps = limits.value.filter((l) => l.name.trim()).map((l) => ({ [l.kind]: l.name.trim(), only: l.only.split(/[\s,]+/).filter(Boolean) }))
   const version = management.data.value?.version
-  const r = await saving.run(() => api.saveManagement(rows, version && version > 0 ? version : 'create'))
+  const r = await saving.run(() => api.saveManagement(rows, caps, version && version > 0 ? version : 'create'))
   if (r) {
     editing.value = false
     toast.ok('Management access saved')
@@ -141,7 +144,7 @@ async function saveManagement() {
         <header class="card-head">
           <div>
             <h2>Management access</h2>
-            <div class="sub">Access that no release may remove.</div>
+            <div class="sub">Access that no release may remove, and rights that none may give.</div>
           </div>
           <button v-if="canManage && !editing && management.data.value" type="button" class="btn btn-sm" @click="startEdit">Edit</button>
         </header>
@@ -159,6 +162,25 @@ async function saveManagement() {
               <button type="button" class="btn btn-ghost btn-icon btn-sm" :aria-label="`Remove entry ${i + 1}`" @click="draft.splice(i, 1)"><Icon name="x" /></button>
             </div>
             <div><button type="button" class="btn btn-ghost btn-sm" @click="draft.push({ service: '', principal: '' })"><Icon name="plus" />Add entry</button></div>
+            <div v-for="(row, i) in limits" :key="`limit-${i}`" class="inv-row limit-row">
+              <label class="field">
+                <span class="label" :class="{ 'sr-only': i > 0 }">Off limits</span>
+                <select v-model="row.kind" class="input input-sm">
+                  <option value="service">Service</option>
+                  <option value="operation">Operation</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="label" :class="{ 'sr-only': i > 0 }">Name</span>
+                <input v-model="row.name" class="input input-sm" placeholder="orders-db" required spellcheck="false" />
+              </label>
+              <label class="field">
+                <span class="label" :class="{ 'sr-only': i > 0 }">Except for</span>
+                <input v-model="row.only" class="input input-sm" placeholder="group:dba, workload:orders-api" spellcheck="false" />
+              </label>
+              <button type="button" class="btn btn-ghost btn-icon btn-sm" :aria-label="`Remove limit ${i + 1}`" @click="limits.splice(i, 1)"><Icon name="x" /></button>
+            </div>
+            <div><button type="button" class="btn btn-ghost btn-sm" @click="limits.push({ kind: 'service', name: '', only: '' })"><Icon name="plus" />Add limit</button></div>
             <ErrorNote :error="saving.error.value" />
             <div class="row">
               <button type="submit" class="btn btn-primary btn-sm" :disabled="saving.busy.value"><span v-if="saving.busy.value" class="spinner" />Save</button>
@@ -175,6 +197,12 @@ async function saveManagement() {
             <div v-else class="state compact">
               <p>No access has been declared essential. A release that would lock you out will not be refused.</p>
             </div>
+            <ul v-if="management.data.value?.limits?.length" class="invariants">
+              <li v-for="(l, i) in management.data.value.limits" :key="i">
+                <Icon name="lock" />
+                <span>{{ l.operation ? 'Operation' : 'Service' }} <strong>{{ l.operation || l.service }}</strong> only for <code>{{ l.only?.join(', ') || 'nobody' }}</code></span>
+              </li>
+            </ul>
             <div class="card-foot">A release that would break any of these entries is refused before it reaches the instances. The list is changed by a security reviewer.</div>
           </template>
         </DataState>
@@ -192,6 +220,9 @@ async function saveManagement() {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px;
   gap: var(--s2);
   align-items: end;
+}
+.limit-row {
+  grid-template-columns: 104px minmax(0, 1fr) minmax(0, 1.4fr) 30px;
 }
 .invariants {
   display: flex;

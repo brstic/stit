@@ -12,6 +12,7 @@ const added = computed(() => props.report.rights.added ?? [])
 const removed = computed(() => props.report.rights.removed ?? [])
 const blind = computed(() => props.report.blindSpots ?? [])
 const breaks = computed(() => props.report.breaksManagement ?? [])
+const beyond = computed(() => props.report.exceedsLimits ?? [])
 </script>
 
 <template>
@@ -22,6 +23,16 @@ const breaks = computed(() => props.report.breaksManagement ?? [])
         <strong>The candidate breaks management access.</strong> The release would be refused:
         <ul class="bullets">
           <li v-for="b in breaks" :key="b">{{ b }}</li>
+        </ul>
+      </div>
+    </div>
+
+    <div v-if="beyond.length" class="callout is-danger" role="alert">
+      <Icon name="alert" />
+      <div>
+        <strong>The candidate gives rights that are off limits.</strong> The release would be refused:
+        <ul class="bullets">
+          <li v-for="b in beyond" :key="b">{{ b }}</li>
         </ul>
       </div>
     </div>

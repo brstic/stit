@@ -75,8 +75,8 @@ export function createEndpoints(c: ApiClient) {
     saveDraft: (environment: string, source: string, version: number | 'create') =>
       c.request<{ environment: string; version: number }>('PUT', `/v1/drafts/${enc(environment)}`, { body: { source }, ifMatch: version }),
     management: () => c.get<T.Management>('/v1/management'),
-    saveManagement: (invariants: T.Invariant[], version: number | 'create') =>
-      c.request<{ environment: string; version: number }>('PUT', '/v1/management', { body: { invariants }, ifMatch: version }),
+    saveManagement: (invariants: T.Invariant[], limits: T.Limit[], version: number | 'create') =>
+      c.request<{ environment: string; version: number }>('PUT', '/v1/management', { body: { invariants, limits }, ifMatch: version }),
 
     releases: () => c.get<T.ReleaseList>('/v1/releases'),
     release: (id: string) => c.get<T.ReleaseView>(`/v1/releases/${enc(id)}`),

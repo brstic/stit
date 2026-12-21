@@ -115,7 +115,9 @@ type Instance struct {
 	EventGaps int           `json:"eventGaps"`
 	// Outcomes counts the events the instance reported under the policy it
 	// applies now: the rollout compares candidate and stable instances.
-	Outcomes Outcomes `json:"outcomes"`
+	// OutcomesBefore are its counts under the policy before that.
+	Outcomes       Outcomes `json:"outcomes"`
+	OutcomesBefore Outcomes `json:"outcomesBefore"`
 	// Latency is how long the instance's decisions take under that policy,
 	// LatencyBefore how long they took under the one before it.
 	Latency       timing.Counts `json:"latency,omitempty"`
@@ -213,9 +215,11 @@ type Incident struct {
 	Recovered []string   `json:"recovered,omitempty"`
 }
 
-// Management lists access that every release must preserve.
+// Management lists access that every release must preserve and rights that
+// none may go beyond.
 type Management struct {
 	Invariants []simulate.Invariant `json:"invariants"`
+	Limits     []simulate.Limit     `json:"limits"`
 }
 
 type storedBundle struct {

@@ -57,6 +57,9 @@ type Report struct {
 	// BreaksManagement is set when the candidate removes access that is
 	// declared necessary to manage and recover the system.
 	BreaksManagement []string `json:"breaksManagement"`
+	// ExceedsLimits lists rights of the candidate that the organisation
+	// has declared nobody else may be given.
+	ExceedsLimits []string `json:"exceedsLimits"`
 }
 
 // RightsDiff is the static difference between two policy sets.
@@ -83,7 +86,7 @@ func outcome(d decision.Decision) string {
 // charged: quota stages run against throwaway ledgers supplied by the caller
 // or not at all.
 func Run(current, candidate *decision.Engine, samples []Sample, invariants []Invariant) *Report {
-	r := &Report{Samples: len(samples), Changes: []Change{}, Affected: []string{}, BlindSpots: []string{}, BreaksManagement: []string{}}
+	r := &Report{Samples: len(samples), Changes: []Change{}, Affected: []string{}, BlindSpots: []string{}, BreaksManagement: []string{}, ExceedsLimits: []string{}}
 	changes := map[string]*Change{}
 	affected := map[string]bool{}
 	hit := map[string]bool{}
@@ -236,6 +239,61 @@ func CheckInvariants(candidate *decision.Engine, invariants []Invariant) []strin
 			out = append(out, fmt.Sprintf("%s can no longer reach %s", inv.Principal, inv.Service))
 		}
 	}
+	return out
+}
+
+// Limit says who may be given a service or a business operation at all,
+// whatever a policy grants. It is kept outside the policy, so the revision
+// that widens a right cannot also remove what forbids it.
+type Limit struct {
+	Service   string `json:"service,omitempty"`
+	Operation string `json:"operation,omitempty"`
+	// Only are the principals that may have it; a workload that may open
+	// connections to the service is written workload:NAME.
+	Only []string `json:"only"`
+}
+
+// CheckLimits returns the rights of a policy that go beyond the limits. A
+// mandatory deny does not excuse a right: the next revision may drop it.
+func CheckLimits(set *policy.Set, limits []Limit) []string {
+	found := map[string]bool{}
+	for _, l := range limits {
+		only := map[string]bool{}
+		for _, p := range l.Only {
+			only[p] = true
+		}
+		check := func(who, what string) {
+			if !only[who] {
+				found[who+" would be given "+what] = true
+			}
+		}
+		if l.Service != "" {
+			for _, a := range set.AccessFor(l.Service) {
+				for _, p := range a.Spec.Principals {
+					check(p, "service "+l.Service)
+				}
+			}
+			for w, e := range set.Egress {
+				for _, r := range e.Spec.Allow {
+					if r.Service == l.Service {
+						check("workload:"+w, "service "+l.Service)
+					}
+				}
+			}
+		}
+		if l.Operation != "" {
+			for _, o := range set.Operations {
+				if o.Spec.Operation == l.Operation {
+					check(o.Spec.Principal, "operation "+l.Operation)
+				}
+			}
+		}
+	}
+	out := make([]string, 0, len(found))
+	for f := range found {
+		out = append(out, f)
+	}
+	sort.Strings(out)
 	return out
 }
 

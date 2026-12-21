@@ -254,6 +254,9 @@ release them.
   is refused with 422 `release_breaks_management`
   (`TestReleaseThatBreaksManagementIsRefused`,
   `TestT11PolicyThatCutsManagementDoesNotSpread`).
+- Limits: who may be given a service or an operation at all is declared outside
+  the policy; a release beyond that is refused with 422 `release_exceeds_limits`
+  even when it was approved (`TestReleaseThatExceedsTheLimitsIsRefused`).
 - The audit trail is append-only and chained with hashes; checkpoints are
   signed by a key the database does not hold (`TestAppendOnly`,
   `TestAuditChain`, `TestCheckpointsDetectRewriteAndTruncation`). Without a

@@ -212,6 +212,7 @@ export interface SimulationReport {
   blindSpots: string[] | null
   rights: { added: string[] | null; removed: string[] | null }
   breaksManagement: string[] | null
+  exceedsLimits?: string[] | null
 }
 
 export interface Simulation {
@@ -474,9 +475,17 @@ export interface Invariant {
   principal: string
 }
 
+/** Who may be given a service or an operation at all, whatever a policy grants. */
+export interface Limit {
+  service?: string
+  operation?: string
+  only: string[] | null
+}
+
 export interface Management {
   environment: string
   invariants: Invariant[] | null
+  limits?: Limit[] | null
   version: number
 }
 

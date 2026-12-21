@@ -97,7 +97,7 @@ const stagesValid = computed(() => {
   return s.length > 0 && s.every((n, i) => Number.isInteger(n) && n > 0 && n <= 100 && (i === 0 || n > s[i - 1]!)) && s[s.length - 1] === 100
 })
 const breaks = computed(() => {
-  const b = releasing.error.value?.extra.breaks ?? releasing.error.value?.extra.breaksManagement
+  const b = releasing.error.value?.extra.broken
   return Array.isArray(b) ? (b as string[]) : []
 })
 async function release() {

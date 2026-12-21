@@ -362,7 +362,7 @@ stateDiagram-v2
    not create a new revision. A revision by itself grants nothing.
 4. **Simulation.** The candidate and the active policy are run against recorded
    decisions from the audit trail. The report counts new allows and denies and
-   checks the management invariants.
+   checks the management invariants and limits.
 5. **Approval.** A security review, with a strong and fresh login, approves the
    exact hash. The author cannot approve their own revision: the API
    (`self_approval`) and a database trigger refuse it. An approval can carry a
@@ -371,7 +371,8 @@ stateDiagram-v2
    release is refused if there is no independent approval, if another release
    is in progress, if `expectedStable` does not match (412), or if the revision
    removes access declared necessary for management
-   (`release_breaks_management`).
+   (`release_breaks_management`) or gives a right declared off limits
+   (`release_exceeds_limits`).
 7. **Bundle.** For each instance the control plane builds a manifest with a
    per-target increasing revision, an expiry (15 min by default) and the
    current revocation list, signs it and requests the second signature. Without

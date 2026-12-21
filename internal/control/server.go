@@ -69,10 +69,16 @@ type Config struct {
 	// MinEvents on the candidate, a refusal share above Floor, and more than
 	// Factor times the stable share. Zero values take the defaults (200
 	// events, 10 %, 3x); MinEvents below zero turns the check off.
+	// Also a rise of the share by Rise (0.005: half a percentage point) stops
+	// it, once RiseMinEvents (2000) events on each side show it is no chance;
+	// Rise below zero turns this second rule off.
 	RefusalHalt struct {
 		MinEvents int64
 		Floor     float64
 		Factor    float64
+
+		Rise          float64
+		RiseMinEvents int64
 	}
 	// LatencyHalt stops a rollout when decisions on the candidate take
 	// longer: with at least MinSamples decisions, a p99 above Floor and more

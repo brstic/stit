@@ -362,14 +362,13 @@ func (s *Server) getManagement(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m.Invariants == nil {
-		m.Invariants = nil
-	}
-	return &response{Status: 200, Body: map[string]any{"environment": c.env, "invariants": m.Invariants, "version": ver}, Header: map[string]string{"ETag": etag(ver)}}, nil
+	return &response{Status: 200, Body: map[string]any{"environment": c.env, "invariants": m.Invariants, "limits": m.Limits, "version": ver}, Header: map[string]string{"ETag": etag(ver)}}, nil
 }
 
-// putManagement declares the access every release must preserve. Removing an
-// invariant is as sensitive as releasing a policy.
+// putManagement declares the access every release must preserve and the rights
+// none may go beyond. Removing an entry is as sensitive as releasing a policy.
+// A body without `limits` keeps the ones there are: a client that does not
+// know them must not remove them.
 func (s *Server) putManagement(c *reqCtx) (*response, error) {
 	if err := s.privileged(c, authn.RoleSecurityReviewer); err != nil {
 		return nil, err
@@ -387,8 +386,25 @@ func (s *Server) putManagement(c *reqCtx) (*response, error) {
 			return nil, fail(http.StatusBadRequest, "invalid_invariant", "an invariant needs a service name and a principal")
 		}
 	}
+	for _, l := range m.Limits {
+		valid := (l.Service == "") != (l.Operation == "") && len(l.Only) <= 100 && (l.Service == "" || nameRe.MatchString(l.Service)) && len(l.Operation) <= 128
+		for _, p := range l.Only {
+			w, isWorkload := strings.CutPrefix(p, "workload:")
+			valid = valid && (isWorkload && nameRe.MatchString(w) || policy.ValidPrincipal(p))
+		}
+		if !valid {
+			return nil, fail(http.StatusBadRequest, "invalid_limit", "a limit needs either a service or an operation, and the principals that may have it")
+		}
+	}
 	var ver int64
 	err = s.tx(c, func(tx store.Tx) error {
+		if m.Limits == nil {
+			var old Management
+			if _, err := tx.GetDoc(kindManagement, c.env, &old); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			m.Limits = old.Limits
+		}
 		var err error
 		if ver, err = tx.PutDoc(kindManagement, c.env, m, want); err != nil {
 			return stale(err)
