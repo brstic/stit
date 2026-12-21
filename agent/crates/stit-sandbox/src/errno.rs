@@ -3,7 +3,7 @@
 //! Classification works on names, not numbers, so the rules are identical and
 //! testable on every OS; only the number → name table is platform specific.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::profile::Expect;
 
@@ -44,7 +44,7 @@ pub enum Outcome {
     Unattempted(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Actual {
     Allowed,

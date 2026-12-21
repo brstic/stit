@@ -1,0 +1,10 @@
+{
+  "firecracker": "/usr/local/bin/firecracker",
+  "kernel": "/usr/lib/stit/vmlinux",
+  "init": "/usr/lib/stit/stit-sandbox",
+  "workDir": "/var/tmp",
+  "memoryMib": 512,
+  "scratchMib": 256,
+  "maxImageMib": 4096,
+  "maxSeconds": 3600
+}

@@ -94,6 +94,21 @@ and `tls/broker.key`) need different names in their configuration files.
 State directories (`/var/lib/stit/<service>`, mode 0700) are created and
 owned by systemd through `StateDirectory=`; do not create them by hand.
 
+### Jobs in their own virtual machine
+
+Only for workloads with the `ephemeral` profile. The host needs KVM,
+`mkfs.ext4`, Firecracker, an uncompressed guest kernel with Landlock, seccomp,
+ext4 and vsock built in, and the static launcher from the release:
+
+```sh
+install -D -m 0755 firecracker           /usr/local/bin/firecracker
+install -D -m 0644 vmlinux               /usr/lib/stit/vmlinux
+install -D -m 0755 stit-sandbox-static   /usr/lib/stit/stit-sandbox
+install -D -m 0644 ../config/microvm.json /etc/stit/microvm.json
+install -D -m 0644 stit-agent.service.d/microvm.conf /etc/systemd/system/stit-agent.service.d/microvm.conf
+stit-sandbox check --profile job.json    # boots a machine and asks it
+```
+
 ### Database
 
 The `migrate` subcommand (`stit-control`, `stit-broker`,

@@ -49,9 +49,7 @@ receives only the `refused` metric. The egress proxy runs as
   by the host agent; eBPF is only detected as a kernel capability.
 - Hardware keys for recovery.
 - A dedicated SIEM connector. There is only a signed webhook from the outbox.
-- The "ephemeral" profile (microVM, Firecracker), gVisor, rootless containers.
-  For a `microvm` requirement the launcher always reports that the mechanism is
-  missing.
+- gVisor and rootless containers.
 - eBPF monitoring of processes and network connections.
 - A protocol proxy for databases other than PostgreSQL.
 - UDP, multicast and industrial protocols.
@@ -190,7 +188,7 @@ given here.
 | Declaration of executables, paths, UID/GID, egress and budgets per service | implemented | `Workload.spec.sandbox` in [internal/policy/types.go](../internal/policy/types.go); the launcher profile in [internal/sandbox](../internal/sandbox/sandbox.go); `TestSandboxArtefacts` |
 | The "compatible" profile | partial | By default requires `no_new_privs` and `rlimits`. A systemd unit generator exists (`SystemdUnit`), but only a test calls it. A MAC profile (AppArmor/SELinux) does not exist. cgroups v2 is mentioned only in the generated unit |
 | The "isolated" profile | partial | Landlock (files and TCP ports), seccomp deny list, rlimits, dedicated user ([stit-sandbox](../agent/crates/stit-sandbox/)); `linux_enforcement.rs`, `t04_takeover.rs`. Rootless container, gVisor and a separate network do not exist |
-| The "ephemeral" profile (`ephemeral`) | not implemented | The policy accepts the name, but the launcher always reports a missing mechanism for `microvm` and does not start (test in [plan.rs](../agent/crates/stit-sandbox/src/plan.rs)) |
+| The "ephemeral" profile (`ephemeral`) | implemented | A Firecracker machine per job, without a network, with the rest of the profile applied inside ([vm.rs](../agent/crates/stit-sandbox/src/vm.rs), [ADR 0013](adr/0013-ephemeral-profile-in-a-microvm.md)); run with real KVM in CI ([microvm.rs](../agent/crates/stit-sandbox/tests/microvm.rs)). x86-64 only was tested; Firecracker's jailer is not used |
 | Limits on processes, memory, files | implemented | rlimits in the launcher; `no_new_privs_seccomp_and_rlimits_are_visible_to_the_workload` |
 | Limits on CPU, logs and disk space | partial | The fields `cpuPercent`, `logMiB`, `diskMiB` go only into the generated systemd unit |
 | If a required capability is not available, the profile is not active | implemented | Exit status 78 and `{"active": false, "missing": [...]}`; `contract_profile_is_refused_with_every_mechanism_missing`, `an_unknown_requirement_is_never_satisfied` |
@@ -470,7 +468,7 @@ They are skipped if the binary has not been built (`cargo build -p stit-connecto
 
 | Pre-production condition | Status | Evidence or reason |
 |---|---|---|
-| T01–T16 confirmed for every profile | partial | The tests exist and run on one machine over loopback. The "ephemeral" profile does not exist |
+| T01–T16 confirmed for every profile | partial | The tests exist and run on one machine over loopback. For the "ephemeral" profile its own tests cover what T04 asks (files, sockets, programs and network of others); the whole list is not repeated per profile |
 | Independent security review | not implemented | There is no record of a review |
 | Rollback to the previous version test | implemented | `TestRollback`, `TestRollbackKeepsRevocations` |
 | Zone loss drill | partial | `TestT15…` in the lab; not on separate hosts |
@@ -527,7 +525,7 @@ specification proposes:
 - **Public HTTP.** HTTP/1.1 only; an HTTP/2 attempt is refused with the code
   `unsupported_http_version`.
 - **The "ephemeral" profile.** In the policy it is called `ephemeral`. The
-  launcher cannot satisfy it and therefore does not start the workload.
+  machine has no network at all, so such a workload cannot list TCP ports.
 - **Field name at release.** The specification says "expected revision"; the
   field is `expectedStable`.
 - **Entities.** Sessions, instances, evidence, findings, incidents and

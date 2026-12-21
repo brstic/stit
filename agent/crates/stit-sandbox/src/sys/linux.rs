@@ -201,3 +201,99 @@ pub fn switch_user(uid: u32, gid: u32) -> io::Result<()> {
     }
     Ok(())
 }
+
+/// Makes the kernel kill the command's process when this thread ends, so a
+/// machine never outlives the launcher.
+pub fn die_with_parent(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    let parent = std::process::id();
+    // SAFETY: the closure runs between fork and exec and only makes
+    // async-signal-safe system calls with integer arguments.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::prctl(
+                libc::PR_SET_PDEATHSIG,
+                libc::SIGKILL as c_ulong,
+                ZERO,
+                ZERO,
+                ZERO,
+            ) != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            // The parent may have ended before the line above.
+            if libc::getppid() as u32 != parent {
+                return Err(io::Error::from_raw_os_error(libc::ESRCH));
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Mounts one of the guest's own file systems; one that the kernel already
+/// mounted is fine.
+pub fn mount_guest(kind: &str, at: &str) -> io::Result<()> {
+    let kind = std::ffi::CString::new(kind)?;
+    let at = std::ffi::CString::new(at)?;
+    // SAFETY: valid C strings that live across the call; no mount data.
+    let rc = unsafe {
+        libc::mount(
+            kind.as_ptr(),
+            at.as_ptr(),
+            kind.as_ptr(),
+            libc::MS_NOSUID | libc::MS_NOEXEC,
+            std::ptr::null(),
+        )
+    };
+    match io::Error::last_os_error() {
+        _ if rc == 0 => Ok(()),
+        e if e.raw_os_error() == Some(libc::EBUSY) => Ok(()),
+        e => Err(e),
+    }
+}
+
+/// Connects a vsock stream.
+pub fn vsock_connect(cid: u32, port: u32) -> io::Result<std::fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    // SAFETY: integer arguments only.
+    let fd = unsafe { libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a fresh descriptor that nothing else owns.
+    let file = unsafe { std::fs::File::from_raw_fd(fd) };
+    // SAFETY: sockaddr_vm is plain data for which all zeroes is valid.
+    let mut addr: libc::sockaddr_vm = unsafe { std::mem::zeroed() };
+    addr.svm_family = libc::AF_VSOCK as libc::sa_family_t;
+    addr.svm_cid = cid;
+    addr.svm_port = port;
+    // SAFETY: `addr` is a valid sockaddr_vm and the length is its size.
+    let rc = unsafe {
+        libc::connect(
+            file.as_raw_fd(),
+            (&raw const addr).cast(),
+            std::mem::size_of::<libc::sockaddr_vm>() as libc::socklen_t,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(file)
+}
+
+/// Kills every other process. Only for the init of a guest.
+pub fn kill_all() {
+    if std::process::id() == 1 {
+        // SAFETY: integer arguments; pid 1 itself is not signalled.
+        unsafe { libc::kill(-1, libc::SIGKILL) };
+    }
+}
+
+/// Ends the machine. Only for the init of a guest.
+pub fn restart() -> ! {
+    if std::process::id() == 1 {
+        // SAFETY: integer argument.
+        unsafe { libc::reboot(libc::RB_AUTOBOOT) };
+    }
+    std::process::exit(1)
+}

@@ -15,6 +15,7 @@ pub mod elf;
 pub mod errno;
 #[cfg(target_os = "linux")]
 pub mod landlock;
+pub mod microvm;
 pub mod plan;
 pub mod probe;
 pub mod profile;
@@ -22,6 +23,8 @@ pub mod strict;
 pub mod sys;
 mod syscall_tables;
 pub mod syscalls;
+#[cfg(target_os = "linux")]
+pub mod vm;
 
 #[cfg(test)]
 pub(crate) mod testdata;

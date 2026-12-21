@@ -13,19 +13,19 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::errno::{classify, outcome_of, Actual, Kind, Outcome};
 use crate::profile::{Expect, Probe};
 
 /// One entry of the `results` array.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProbeResult {
     pub id: String,
     pub kind: String,
     pub expect: Expect,
     pub actual: Actual,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub errno: Option<String>,
     pub ok: bool,
 }

@@ -68,6 +68,68 @@ jobs:
             agent/target/release/stit-sandbox
           if-no-files-found: error
 
+  microvm:
+    name: Jobs in their own virtual machine (Firecracker, KVM)
+    runs-on: ubuntu-24.04
+    env:
+      FIRECRACKER: v1.19.0
+      FIRECRACKER_SHA256: 400ed33374acad0ab938d0462bfcc4b86a972ea0ae36c8caaab2cf9dc9df5d4a
+      # A guest kernel built by the Firecracker project, with Landlock.
+      KERNEL: firecracker-ci/20261216-389b9d58e0cc-0/x86_64/vmlinux-6.18.65
+      KERNEL_SHA256: 7f8ba4d0787cdd4167530c686a041943b999afc1157eaf558240541a679f1030
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+      - uses: actions/cache@v4
+        with:
+          path: ~/vm
+          key: vm-${{ env.FIRECRACKER_SHA256 }}-${{ env.KERNEL_SHA256 }}
+      - name: Firecracker and the guest kernel
+        run: |
+          set -euo pipefail
+          mkdir -p ~/vm && cd ~/vm
+          [ -f fc.tgz ] || curl -sSfL -o fc.tgz "https://github.com/firecracker-microvm/firecracker/releases/download/$FIRECRACKER/firecracker-$FIRECRACKER-x86_64.tgz"
+          [ -f vmlinux ] || curl -sSfL -o vmlinux "https://s3.amazonaws.com/spec.ccfc.min/$KERNEL"
+          echo "$FIRECRACKER_SHA256  fc.tgz" | sha256sum -c
+          echo "$KERNEL_SHA256  vmlinux" | sha256sum -c
+          mkdir -p /tmp/fc && tar -xzf fc.tgz -C /tmp/fc
+          sudo install -D -m 0755 "/tmp/fc/release-$FIRECRACKER-x86_64/firecracker-$FIRECRACKER-x86_64" /usr/local/bin/firecracker
+          sudo install -D -m 0644 vmlinux /usr/lib/stit/vmlinux
+      - name: Static launcher (the guest's init)
+        working-directory: agent
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -y -q musl-tools
+          cargo build --release -p stit-sandbox --target x86_64-unknown-linux-musl
+          sudo install -m 0755 target/x86_64-unknown-linux-musl/release/stit-sandbox /usr/lib/stit/stit-sandbox
+          sudo mkdir -p /etc/stit
+          sudo cp ../deploy/config/microvm.json /etc/stit/microvm.json
+          sudo chmod 0644 /etc/stit/microvm.json
+          sudo chmod 0666 /dev/kvm
+      - name: Machines, as an ordinary user and as root with a dedicated one
+        working-directory: agent
+        env:
+          STIT_MICROVM_CONFIG: /etc/stit/microvm.json
+        run: |
+          set -o pipefail
+          cargo test -p stit-sandbox --test microvm -- --nocapture --test-threads=1 2>&1 | tee vm.log
+          bin=$(cargo test -p stit-sandbox --test microvm --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .target.name == "microvm") | .executable')
+          sudo -E "$bin" --nocapture --test-threads=1 2>&1 | tee -a vm.log
+          # As under the host agent's unit: umask 077 and few capabilities.
+          caps="$(sed -n 's/^CapabilityBoundingSet=//p' ../deploy/systemd/stit-agent.service ../deploy/systemd/stit-agent.service.d/microvm.conf | tr '\n' ' ')"
+          sudo systemd-run --wait --pipe --quiet -p UMask=0077 -p RestrictNamespaces=yes -p LockPersonality=yes \
+            -p RestrictRealtime=yes -p SystemCallArchitectures=native -p "CapabilityBoundingSet=$caps" \
+            -E STIT_MICROVM_CONFIG="$STIT_MICROVM_CONFIG" "$bin" --nocapture --test-threads=1 2>&1 | tee -a vm.log
+          [ "$(grep -c '^test result: ok. 7 passed' vm.log)" = 3 ]
+          if grep -q SKIP vm.log; then echo "the machines did not run"; exit 1; fi
+          grep "one job" vm.log >> "$GITHUB_STEP_SUMMARY"
+
   control:
     name: Go services and acceptance scenarios
     runs-on: ubuntu-24.04

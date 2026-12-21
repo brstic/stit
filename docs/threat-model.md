@@ -182,6 +182,13 @@ proxy and the control plane's instance API under its own identity.
   is missing, the process is not started (exit code 78). Proof:
   `t04_profile_alone_keeps_a_taken_over_process_inside_its_own_application`,
   `t04_dedicated_users_close_another_applications_unix_socket`.
+- A job with the `ephemeral` profile runs in a virtual machine that holds only
+  what it was granted and has no network, so a hole in the host's kernel is not
+  within its reach. Proof:
+  `a_job_runs_on_another_kernel_with_only_what_it_was_granted`,
+  `probes_read_the_machine_correctly`,
+  `without_a_working_machine_nothing_starts`. Residual: a hole in KVM or
+  Firecracker, which runs unprivileged but without its jailer.
 - Isolation evidence is collected from inside: the probe applies the profile to
   itself and attempts forbidden actions. The host agent sends the result to the
   control plane. A profile that is not active gives no protection level

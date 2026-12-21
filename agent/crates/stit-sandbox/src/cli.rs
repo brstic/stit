@@ -26,6 +26,10 @@ pub const EXIT_PROBE_FAILED: i32 = 1;
 /// The command could not be executed / was not found (shell conventions).
 pub const EXIT_CANNOT_EXEC: i32 = 126;
 pub const EXIT_NOT_FOUND: i32 = 127;
+/// The virtual machine ended without the command's status.
+pub const EXIT_MACHINE_LOST: i32 = 70;
+/// The virtual machine reached `maxSeconds`.
+pub const EXIT_TIMED_OUT: i32 = 124;
 
 const DEFAULT_CONNECT_TIMEOUT_MS: u64 = 1000;
 const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
@@ -38,12 +42,17 @@ USAGE:
     stit-sandbox check --profile <file>
     stit-sandbox probe --profile <file> --probes <file> [--connect-timeout-ms <n>]
 
+A profile that requires microvm runs in a virtual machine of its own; the
+host's part is configured in /etc/stit/microvm.json ($STIT_MICROVM_CONFIG).
+
 EXIT STATUS:
     0    ok (check: nothing required is missing; probe: every probe matched)
     1    probe: at least one result did not match its expectation
     2    usage error, unreadable or invalid profile / probes file
+    70   run: the virtual machine was lost while the command ran
     78   a required mechanism is unavailable; nothing was started
     126  run: the command could not be executed inside the sandbox
+    124  run: the virtual machine reached its time limit and was stopped
     127  run: command not found
 ";
 
@@ -317,6 +326,10 @@ pub fn probe_document(
 }
 
 fn check(profile: &Profile) -> i32 {
+    #[cfg(target_os = "linux")]
+    if let Some(host) = machine::host(profile) {
+        return machine::check(profile, host);
+    }
     let plan = plan::resolve(profile, &apply::detect());
     log_plan("check", profile, &plan);
     emit(&status_document(&plan));
@@ -328,6 +341,10 @@ fn check(profile: &Profile) -> i32 {
 }
 
 fn run(profile: &Profile, command: &[OsString]) -> i32 {
+    #[cfg(target_os = "linux")]
+    if let Some(host) = machine::host(profile) {
+        return machine::run(profile, command, host);
+    }
     let plan = plan::resolve(profile, &apply::detect());
     if plan.blocked() {
         log_plan("run refused", profile, &plan);
@@ -369,6 +386,10 @@ fn run(profile: &Profile, command: &[OsString]) -> i32 {
 }
 
 fn probe_cmd(profile: &Profile, probes: &[profile::Probe], connect_timeout: Duration) -> i32 {
+    #[cfg(target_os = "linux")]
+    if let Some(host) = machine::host(profile) {
+        return machine::probe(profile, probes, connect_timeout, host);
+    }
     let plan = plan::resolve(profile, &apply::detect());
     if plan.blocked() {
         log_plan("probe refused", profile, &plan);
@@ -403,6 +424,248 @@ fn probe_cmd(profile: &Profile, probes: &[profile::Probe], connect_timeout: Dura
         0
     } else {
         EXIT_PROBE_FAILED
+    }
+}
+
+/// The three commands for a profile that requires a machine of its own. The
+/// launcher inside the guest does the work; this side passes it on.
+#[cfg(target_os = "linux")]
+mod machine {
+    use super::*;
+    use crate::microvm::{refine, Message, DEFAULT_CONFIG, GUEST_DIR, MISSING_NET, REQ_MICROVM};
+    use crate::probe::ProbeResult;
+    use crate::vm::{End, Host};
+    use serde::Deserialize;
+    use std::io::{self, Write};
+
+    /// `None` when the profile needs no machine, or this host cannot start
+    /// one: resolution then reports `microvm` as missing and nothing starts.
+    pub fn host(profile: &Profile) -> Option<Result<Host, &'static str>> {
+        if !profile.requires(REQ_MICROVM) {
+            return None;
+        }
+        let ports = profile
+            .net
+            .as_ref()
+            .is_some_and(|n| !n.connect_tcp_ports.is_empty() || !n.bind_tcp_ports.is_empty());
+        if ports {
+            return Some(Err(MISSING_NET));
+        }
+        let config = std::env::var_os("STIT_MICROVM_CONFIG").unwrap_or(DEFAULT_CONFIG.into());
+        match Host::detect(Path::new(&config)) {
+            Ok(h) => Some(Ok(h)),
+            Err(why) => {
+                log("error", "no virtual machine", json!({ "detail": why }));
+                None
+            }
+        }
+    }
+
+    fn environment(profile: &Profile) -> BTreeMap<String, String> {
+        profile.child_env(
+            std::env::vars_os()
+                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))),
+        )
+    }
+
+    fn guest_args(sub: &str, rest: &[&str]) -> Vec<String> {
+        let profile = format!("{GUEST_DIR}/profile.json");
+        [sub, "--profile", &profile]
+            .iter()
+            .chain(rest)
+            .map(|s| s.to_string())
+            .collect()
+    }
+
+    /// Why there is no status, and what to answer instead.
+    fn failed(profile: &Profile, end: End) -> (i32, &'static str) {
+        let (code, what, detail) = match end {
+            End::NotStarted(d) => (EXIT_INACTIVE, "virtual machine did not start", d),
+            End::Lost(d) => (EXIT_MACHINE_LOST, "virtual machine lost", d),
+            End::TimedOut => (
+                EXIT_TIMED_OUT,
+                "virtual machine stopped",
+                "maxSeconds".into(),
+            ),
+            End::Exit(_) => (EXIT_MACHINE_LOST, "virtual machine", "no answer".into()),
+        };
+        log(
+            "error",
+            what,
+            json!({ "workload": profile.workload, "detail": detail }),
+        );
+        (code, REQ_MICROVM)
+    }
+
+    pub fn run(profile: &Profile, command: &[OsString], host: Result<Host, &'static str>) -> i32 {
+        let host = match host {
+            Ok(h) => h,
+            Err(missing) => {
+                emit(&apply_failed_document(missing));
+                return EXIT_INACTIVE;
+            }
+        };
+        let mut args = guest_args("run", &["--"]);
+        for a in command {
+            match a.to_str() {
+                Some(a) => args.push(a.to_string()),
+                None => {
+                    log("error", "command is not valid UTF-8", json!({}));
+                    return fail("usage");
+                }
+            }
+        }
+        let end = host.launch(profile, environment(profile), args, &[], &mut |m| match m {
+            Message::Stdout(b) => {
+                let mut out = io::stdout().lock();
+                out.write_all(b)?;
+                out.flush()
+            }
+            Message::Stderr(b) => io::stderr().lock().write_all(b),
+            _ => Ok(()),
+        });
+        match end {
+            End::Exit(code) => i32::from(code),
+            other => {
+                let (code, mechanism) = failed(profile, other);
+                if code == EXIT_INACTIVE {
+                    emit(&apply_failed_document(mechanism));
+                }
+                code
+            }
+        }
+    }
+
+    /// Runs `args` and returns the JSON document the guest printed.
+    fn ask(
+        host: &Host,
+        profile: &Profile,
+        args: Vec<String>,
+        files: &[(&str, Vec<u8>)],
+    ) -> Result<(i32, String), End> {
+        let mut answer = Vec::new();
+        let end = host.launch(
+            profile,
+            environment(profile),
+            args,
+            files,
+            &mut |m| match m {
+                Message::Stdout(b) if answer.len() + b.len() > 4 << 20 => {
+                    Err(io::Error::other("answer too long"))
+                }
+                Message::Stdout(b) => {
+                    answer.extend_from_slice(b);
+                    Ok(())
+                }
+                Message::Stderr(b) => io::stderr().lock().write_all(b),
+                _ => Ok(()),
+            },
+        );
+        match (end, String::from_utf8(answer)) {
+            (End::Exit(code), Ok(text)) => Ok((i32::from(code), text.trim().to_string())),
+            (End::Exit(_), Err(_)) => Err(End::Lost("answer is not UTF-8".into())),
+            (other, _) => Err(other),
+        }
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Status {
+        active: bool,
+        missing: Vec<String>,
+    }
+
+    /// Starts a machine and asks the launcher in it: what is reported as
+    /// active has been seen to work.
+    pub fn check(profile: &Profile, host: Result<Host, &'static str>) -> i32 {
+        let missing = match host {
+            Err(m) => m,
+            Ok(host) => match ask(&host, profile, guest_args("check", &[]), &[]) {
+                Ok((code, text)) => match serde_json::from_str::<Status>(&text) {
+                    Ok(s) => {
+                        emit(&to_line(&StatusDoc {
+                            active: s.active && code == 0,
+                            missing: s.missing,
+                        }));
+                        return if code == 0 { 0 } else { EXIT_INACTIVE };
+                    }
+                    Err(e) => failed(profile, End::Lost(e.to_string())).1,
+                },
+                Err(end) => failed(profile, end).1,
+            },
+        };
+        emit(&apply_failed_document(missing));
+        EXIT_INACTIVE
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Answer {
+        active: bool,
+        #[serde(default)]
+        missing: Vec<String>,
+        results: Vec<ProbeResult>,
+        #[serde(rename = "passed")]
+        _passed: bool,
+    }
+
+    pub fn probe(
+        profile: &Profile,
+        probes: &[profile::Probe],
+        timeout: Duration,
+        host: Result<Host, &'static str>,
+    ) -> i32 {
+        let refuse = |missing: &str| {
+            emit(&probe_document(false, &[missing.to_string()], None));
+            EXIT_INACTIVE
+        };
+        let host = match host {
+            Ok(h) => h,
+            Err(missing) => return refuse(missing),
+        };
+        let list = match serde_json::to_vec(probes) {
+            Ok(l) => l,
+            Err(_) => return refuse(REQ_MICROVM),
+        };
+        let file = format!("{GUEST_DIR}/probes.json");
+        let ms = timeout.as_millis().to_string();
+        let args = guest_args("probe", &["--probes", &file, "--connect-timeout-ms", &ms]);
+        let answer = ask(&host, profile, args, &[("probes.json", list)]).and_then(|(_, text)| {
+            serde_json::from_str::<Answer>(&text).map_err(|e| End::Lost(e.to_string()))
+        });
+        let mut answer = match answer {
+            Ok(a) => a,
+            Err(end) => return refuse(failed(profile, end).1),
+        };
+        if !answer.active && answer.results.is_empty() {
+            emit(&probe_document(false, &answer.missing, None));
+            return EXIT_INACTIVE;
+        }
+        // One result per probe, in order, or the answer means nothing.
+        let same = answer.results.len() == probes.len()
+            && answer.results.iter().zip(probes).all(|(r, p)| r.id == p.id);
+        if !same {
+            return refuse(failed(profile, End::Lost("results do not match".into())).1);
+        }
+        for (r, p) in answer.results.iter_mut().zip(probes) {
+            let on_host = p
+                .path
+                .as_deref()
+                .is_some_and(|path| std::fs::symlink_metadata(path).is_ok());
+            r.expect = p.expect;
+            r.ok = r.actual.matches(p.expect);
+            refine(r, p, on_host);
+        }
+        emit(&probe_document(
+            answer.active,
+            &answer.missing,
+            Some(&answer.results),
+        ));
+        if crate::probe::passed(&answer.results) {
+            0
+        } else {
+            EXIT_PROBE_FAILED
+        }
     }
 }
 

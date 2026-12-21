@@ -454,8 +454,9 @@ mod tests {
         let plan = resolve(&p, &caps);
         assert_eq!(plan.missing, ["dedicated_user"]);
         assert_eq!(plan.skipped, ["landlock_net"]);
-        // "ephemeral" profiles ask for a microVM, which this launcher cannot provide.
-        let p = profile(r#"{"require":["no_new_privs","microvm"]}"#);
+        // A microVM is not something a process can apply to itself: where no
+        // machine can be started (see `vm`), it stays missing.
+        let p = profile(r#"{"require":["no_new_privs","microvm"],"fs":{}}"#);
         assert_eq!(resolve(&p, &linux(4, 0)).missing, ["microvm"]);
     }
 

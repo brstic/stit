@@ -55,7 +55,7 @@ shared cache.
 | **Revocation in a fraction of a second** | Revoking a person, a session or an AI task also closes the flows that are already open. Revoking a parent task ends all its descendants. |
 | **Public HTTP with one reading** | The gateway refuses ambiguous requests (duplicate `Content-Length`, `TE`+`CL`, encoded slashes, …), checks schemas, limits, WebSocket traffic and webhook signatures, and quarantines uploads. |
 | **Business actions with intent** | A refund or a licence goes through a broker: an approval is valid only for the exact parameters, one intent gives one outcome even across lost connections, and an effect without an audit record does not happen. |
-| **Containing a taken-over process** | `stit-sandbox` applies Landlock, seccomp, a dedicated user and resource limits, checks them from inside the process and reports the evidence. |
+| **Containing a taken-over process** | `stit-sandbox` applies Landlock, seccomp, a dedicated user and resource limits, checks them from inside the process and reports the evidence. Short jobs can get a Firecracker machine of their own, without a network. |
 | **AI agents acting for people** | A task has an owner, a deadline, a budget and a list of tools; a sub-task gets the intersection of rights and spends the same budget. |
 | **Defence against automation** | Atomic budget reservations per person, organisation and service; one shared ceiling for thousands of clients; a deterministic anomaly detector whose only automatic reaction is a bounded, time-limited budget reduction for one identity. |
 | **What a database session may ask** | `stit-sqlproxy` reads every statement with PostgreSQL's own parser: a read-only service refuses a `DELETE` hidden in a `WITH`, a result over its limit is cancelled, and the database itself repeats read-only and the timeout. |
@@ -277,7 +277,7 @@ account is in [docs/status.md](docs/status.md); the most important:
 
 - keys in a PKCS#11 device were tested with SoftHSM, not with a hardware device;
 - SPIRE-issued identities work through certificate files, without an in-process Workload API client;
-- the SQL proxy speaks PostgreSQL only, and its rule applies per service, not per person; no UDP or industrial protocols, no microVM isolation profile;
+- the SQL proxy speaks PostgreSQL only, and its rule applies per service, not per person; no UDP or industrial protocols;
 - no desktop or mobile client (there is the CLI and client libraries for Go, Python, TypeScript, PHP, Java and .NET);
 - no rollout halt on a latency rise (rollouts halt on rejection, silence or a rise in refusals);
 - database failover is drilled on one machine, not between regions; no independent security review, and no 24-hour soak run (two hours are run every week).

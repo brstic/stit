@@ -543,6 +543,27 @@ it prints `{"active": false, "missing": […]}` and exits with status 78. It
 never falls back to a weaker profile silently. `stit-sandbox check --profile`
 reports the same structure without running anything.
 
+**`microvm`.** The command runs in a Firecracker machine of its own, without a
+network device, whose disk holds the paths in `fs` and nothing else; the rest of
+the profile is applied inside it. The host's part is `/etc/stit/microvm.json`
+(another file: `STIT_MICROVM_CONFIG`), decoded strictly:
+
+```json
+{"firecracker": "/usr/local/bin/firecracker", "kernel": "/usr/lib/stit/vmlinux",
+ "init": "/usr/lib/stit/stit-sandbox", "workDir": "/var/tmp",
+ "memoryMib": 512, "scratchMib": 256, "maxImageMib": 4096, "maxSeconds": 3600}
+```
+
+`init` is a statically linked `stit-sandbox` (`stit-sandbox-static` in a
+release). None of these files may be writable by others. `memoryMib` counts when
+the profile sets no `memoryBytes`. Standard output, standard error and the exit
+status are passed on; standard input is empty and what the job writes to disk is
+discarded. A profile that lists TCP ports is refused (`microvm:net`; policy error
+`microvm_no_network`). Further exit statuses of `run`: 70 when the machine was
+lost, 124 when it reached `maxSeconds`. In probes, an existing host path that is
+absent from the machine, and any address, count as `denied`; a path that exists
+nowhere stays an `error`.
+
 ### 7.2 Isolation probes and evidence
 
 `stit-sandbox probe --profile <file> --probes <file>` applies the profile to

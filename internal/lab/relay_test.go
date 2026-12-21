@@ -30,9 +30,12 @@ func TestRelayKeepsABusyConnector(t *testing.T) {
 	// Every stream of the connection to relay 0 is a flow now.
 	var flows []*tunnel.Conn
 	for i := 0; i < 4; i++ {
+		begin := time.Now()
 		c, err := l.Dial(0, "orders-broker", s)
 		if err != nil {
-			t.Fatalf("flow %d: %v", i, err)
+			// About a second means the relay's answer timeout ran out;
+			// at once means the relay has no connector.
+			t.Fatalf("flow %d after %v: %v (connectors per relay: %v)", i, time.Since(begin), err, l.Available("orders-broker"))
 		}
 		defer c.Close()
 		flows = append(flows, c)

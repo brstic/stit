@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::microvm::REQ_MICROVM;
 use crate::strict;
 
 /// Requirement tokens understood in `require`.
@@ -30,7 +31,7 @@ where
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Profile {
     #[serde(default, deserialize_with = "null_default")]
@@ -40,21 +41,45 @@ pub struct Profile {
     /// Mechanisms without which the workload must not start.
     #[serde(default, deserialize_with = "null_default")]
     pub require: Vec<String>,
-    #[serde(default, deserialize_with = "strict::nested_object")]
+    #[serde(
+        default,
+        deserialize_with = "strict::nested_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub user: Option<User>,
-    #[serde(default, deserialize_with = "strict::nested_object")]
+    #[serde(
+        default,
+        deserialize_with = "strict::nested_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub fs: Option<Fs>,
-    #[serde(default, deserialize_with = "strict::nested_object")]
+    #[serde(
+        default,
+        deserialize_with = "strict::nested_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub net: Option<Net>,
-    #[serde(default, deserialize_with = "strict::nested_object")]
+    #[serde(
+        default,
+        deserialize_with = "strict::nested_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub limits: Option<Limits>,
-    #[serde(default, deserialize_with = "strict::nested_object")]
+    #[serde(
+        default,
+        deserialize_with = "strict::nested_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub seccomp: Option<Seccomp>,
-    #[serde(default, deserialize_with = "strict::nested_object")]
+    #[serde(
+        default,
+        deserialize_with = "strict::nested_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub env: Option<Env>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct User {
     pub uid: u32,
@@ -63,7 +88,7 @@ pub struct User {
 
 /// File system allow-list. When the section is present every file system
 /// access Landlock can mediate is denied unless a path below grants it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Fs {
     #[serde(default, deserialize_with = "null_default")]
@@ -76,7 +101,7 @@ pub struct Fs {
 
 /// TCP port allow-lists. When the section is present, connect and bind are
 /// denied for every port that is not listed (a missing list is an empty list).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Net {
     #[serde(default, deserialize_with = "null_default")]
@@ -87,7 +112,7 @@ pub struct Net {
 
 /// Resource limits. A value of 0 (or an absent member) means "not limited by
 /// this profile"; it never means a limit of zero.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Limits {
     #[serde(default, deserialize_with = "null_default")]
@@ -110,7 +135,7 @@ impl Limits {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Seccomp {
     /// System call names that fail with `EPERM`.
@@ -118,7 +143,7 @@ pub struct Seccomp {
     pub deny: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Env {
     /// Variables passed through from the launcher's environment.
@@ -219,6 +244,7 @@ impl Profile {
             "\"fs\" or \"net\" section",
         )?;
         unconfigured(REQ_LANDLOCK_NET, self.net.is_some(), "\"net\" section")?;
+        unconfigured(REQ_MICROVM, self.fs.is_some(), "\"fs\" section")?;
         unconfigured(REQ_SECCOMP, self.seccomp.is_some(), "\"seccomp\" section")?;
         Ok(())
     }
@@ -256,7 +282,7 @@ pub enum Expect {
 /// One probe. `kind` stays a string so that a probe kind added by a newer
 /// control plane yields an `error` result for that probe instead of making the
 /// whole list unreadable.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Probe {
     pub id: String,

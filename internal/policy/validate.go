@@ -430,6 +430,15 @@ func (c *compiler) workload(ref string, w *Workload) {
 	if sp.Profile == "ephemeral" && (sp.Runtime == "php-fpm" || sp.Runtime == "jvm") {
 		c.warn("ephemeral_long_running", ref, "the ephemeral profile is meant for short jobs, not long running %s services", sp.Runtime)
 	}
+	require := sb.Require
+	if len(require) == 0 {
+		require = DefaultRequire(sp.Profile)
+	}
+	for _, m := range require {
+		if m == "microvm" && len(sb.ConnectTCP)+len(sb.BindTCP) > 0 {
+			c.err("microvm_no_network", ref, "a workload in its own virtual machine has no network; remove the TCP ports or choose the isolated profile")
+		}
+	}
 	seenProbe := map[string]bool{}
 	for _, p := range sp.Probes {
 		pref := ref + " probe " + p.ID

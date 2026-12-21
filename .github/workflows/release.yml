@@ -40,6 +40,11 @@ jobs:
           (cd terraform && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/terraform-provider-stit .)
           (cd agent && cargo build --release --locked -p stit-connector -p stit-agent -p stit-sandbox)
           cp agent/target/release/stit-connector agent/target/release/stit-agent agent/target/release/stit-sandbox dist/
+          # The guest's init for the ephemeral profile: linked statically.
+          sudo apt-get update -q && sudo apt-get install -y -q musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          (cd agent && cargo build --release --locked -p stit-sandbox --target x86_64-unknown-linux-musl)
+          cp agent/target/x86_64-unknown-linux-musl/release/stit-sandbox dist/stit-sandbox-static
           (cd dist && sha256sum * > SHA256SUMS)
       - name: SBOM
         uses: anchore/sbom-action@v0
