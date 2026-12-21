@@ -682,9 +682,6 @@ func (s *session) fromServer(ctx context.Context) error {
 		if n < 5 {
 			return refuse(ReasonProtocol, "malformed message from the database")
 		}
-		if s.bytes.Add(n) > s.rule.MaxBytesPerConnection {
-			return refuse(ReasonConnection, "the connection returned more than %d bytes", s.rule.MaxBytesPerConnection)
-		}
 		if typ == 'D' || typ == 'd' {
 			rows++
 			if over == nil && rows > s.rule.MaxRows {
@@ -701,6 +698,11 @@ func (s *session) fromServer(ctx context.Context) error {
 				}
 				continue
 			}
+			// Only what the client gets counts; rows dropped above while
+			// the cancel is on its way do not.
+			if r := s.volume(n); r != nil {
+				return r
+			}
 			if s.rows.Add(1) > s.rule.MaxRowsPerConnection {
 				return refuse(ReasonConnection, "the connection returned more than %d rows", s.rule.MaxRowsPerConnection)
 			}
@@ -711,6 +713,9 @@ func (s *session) fromServer(ctx context.Context) error {
 				return err
 			}
 			continue
+		}
+		if r := s.volume(n); r != nil {
+			return r
 		}
 		m, err := readMessage(s.sr, 16<<20)
 		if err != nil {
@@ -746,4 +751,12 @@ func (s *session) fromServer(ctx context.Context) error {
 			return err
 		}
 	}
+}
+
+// volume counts bytes on their way to the client.
+func (s *session) volume(n int64) *Refusal {
+	if s.bytes.Add(n) > s.rule.MaxBytesPerConnection {
+		return refuse(ReasonConnection, "the connection returned more than %d bytes", s.rule.MaxBytesPerConnection)
+	}
+	return nil
 }
