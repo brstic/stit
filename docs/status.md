@@ -61,7 +61,7 @@ receives only the `refused` metric. The egress proxy runs as
 - Multi-region PostgreSQL replication and regional recovery with measured
   RTO/RPO.
 - A desktop or mobile client application. There are a CLI and a Go library.
-- SBOM, release signing and artifact provenance verification.
+- An SLSA provenance attestation (releases carry an SBOM and Sigstore signatures).
 - `security.txt` (the vulnerability reporting process is [SECURITY.md](../SECURITY.md)).
 - An agent update channel with protection against rollback to a vulnerable
   version.
@@ -100,7 +100,7 @@ given here.
 | Two-person control | implemented | `approvals_no_self_approval` trigger, the cosigner checks signed approvals; `TestPolicyLifecycle`, `TestCosignRefusals` |
 | Check at the connector independent of the relay | implemented | [stit-connector/src/handler.rs](../agent/crates/stit-connector/src/handler.rs); `grant_and_proof_denials_carry_the_exact_reason` |
 | Separate signers | implemented | [internal/signer](../internal/signer/), threshold 2 in the trust root; `TestCosignAcceptsWhatWasApproved` |
-| Release provenance verification | not implemented | The repository has no release signing and no provenance verification |
+| Release provenance verification | implemented | Every file of a release carries a keyless Sigstore signature that names the `release` workflow and the tag; [RELEASE-VERIFY.md](RELEASE-VERIFY.md) says how to check it, and the workflow checks it itself |
 | A separate identity per trusted component | implemented | Roles in [internal/identity/spiffe.go](../internal/identity/spiffe.go), separate keys per purpose in [internal/keys](../internal/keys/keys.go) |
 | Key rotation plan | partial | The key identifier carries a fingerprint, so rotated keys are not mixed up. Automatic rotation does not exist; certificates are renewed by an external job |
 
@@ -137,7 +137,7 @@ given here.
 | Private network or branch office, a pair of connectors | partial | Several connectors per site work (`TestT15ZoneOutageAccess` starts two). Device firewall rules are not part of STIT |
 | Kubernetes | partial | Manifests and NetworkPolicy for the STIT components in [deploy/k8s](../deploy/k8s/); not applied to a cluster. Per-workload identity, admission checks and CNI integration do not exist |
 | Large customer: dedicated instance, separate keys | partial | Every installation has its own keys and CA. Regional gateway pairs are neither described nor tested |
-| Import of signed bundles without an internet connection | not implemented | A bundle arrives only through `/agent/v1/sync` |
+| Import of signed bundles without an internet connection | implemented | Offline packages (contracts §7.4, `TestT10OfflinePackagesStandInForTheControlLink`) |
 | OT and industry | partial | The agent is read-only ([stit-agent inventory](../agent/crates/stit-agent/src/inventory/mod.rs)). Industrial adapters do not exist |
 
 ## §4 Security-defining flows
@@ -208,7 +208,7 @@ given here.
 | Specification item | Status | Evidence or reason |
 |---|---|---|
 | The starting state is refusal | implemented | [internal/egress](../internal/egress/egress.go); `TestTheStartingStateIsRefusal`. Holds only if the workload has no path other than the proxy |
-| The local agent enforces allowed flows | not implemented | The host agent is read-only. Egress is restricted by Landlock TCP ports in the launcher (per port, not per address) |
+| The local agent enforces allowed flows | implemented (nftables) | The host agent applies each workload's output chain from the signed bundle (contracts §7.3, [netlayer_linux.rs](../agent/crates/stit-agent/tests/netlayer_linux.rs)); Landlock restricts TCP ports in the launcher |
 | A separate network layer repeats critical prohibitions | implemented (nftables) | The control plane puts each workload's output chain in the site bundle; the host agent applies them in one `nft -f` transaction ([netlayer.rs](../agent/crates/stit-agent/src/netlayer.rs), contracts §7.3). Proved on a real kernel as root in CI: the account reaches its listed destination and not another application's local service, other accounts are untouched ([netlayer_linux.rs](../agent/crates/stit-agent/tests/netlayer_linux.rs)). The Kubernetes NetworkPolicy is still only generated |
 | 1. Inventory: IPv4, IPv6, local sockets, interfaces | implemented | [stit-agent/src/inventory](../agent/crates/stit-agent/src/inventory/); `tests/inventory.rs` |
 | 1. Inventory: cloud security groups, published ports, load balancers, VPN | not implemented | The inventory reads only `/proc` and `/sys` of the local host |
@@ -273,7 +273,7 @@ given here.
 | Learning stops during an incident | implemented | `TestLearningStopsDuringAnIncident` |
 | A rule change requires confirmation | implemented | `TestRulesChangeOnlyWithASecondPerson` |
 | The automatic reaction is only a time-limited quota reduction | implemented | `TestTheAutomaticReactionCannotBeWide`, `TestAnomalyReactionIsNarrowBoundedAndRecorded` |
-| Profiles persistent and shared between replicas | not implemented | Profiles are in the memory of a single control plane replica |
+| Profiles persistent and shared between replicas | implemented | [internal/control/anomalyshared.go](../internal/control/anomalyshared.go); `TestAnomalyCountsAreSharedBetweenReplicas`, `TestAnomalyProfileIsLearnedFromEveryReplica` |
 | Models | not implemented | Deliberately; see [ADR 0010](adr/0010-deterministic-anomaly-detection.md) |
 
 ## §7 Policy and identity contract
@@ -435,11 +435,11 @@ Behaviour per enforcement point, reason codes and tests are in
 | Locked dependencies | implemented | `go.sum`, `agent/Cargo.lock`, `ui/pnpm-lock.yaml` |
 | CI | implemented | [.github/workflows/ci.yml](../.github/workflows/ci.yml): Rust, Go with PostgreSQL, T04 under root, console |
 | Isolated build jobs with a short-lived identity | not implemented | CI has no specific isolation or identity measures |
-| SBOM, provenance verification, release signing | not implemented | A search for `sbom`, `cyclonedx`, `spdx`, `slsa` gives no hit |
+| SBOM, provenance verification, release signing | implemented | [release.yml](../.github/workflows/release.yml): SPDX SBOM, SHA-256 sums and keyless Sigstore signatures of every file. No SLSA provenance attestation |
 | The agent accepts only signed declarative changes, no remote commands | implemented | The only input is a bundle with a signature threshold; `without_a_valid_bundle_nothing_is_authorised` |
 | A privileged helper verifies the local caller | not implemented | There is no such helper |
 | An update channel with protection against version rollback | not implemented | There is only `minAgentVersion` in the bundle (`bundle_agent_too_old`) |
-| `security.txt`, vulnerability triage | not implemented | Not in the repository |
+| `security.txt`, vulnerability triage | partial | [SECURITY.md](../SECURITY.md) describes reporting and handling; there is no `security.txt`, which belongs to a public site |
 | Do not store request content, tokens and keys | implemented | Events carry only identifiers ([contracts.md](contracts.md) §8); redaction in `listAudit`; the connector records grants only by `jti` |
 | Retention periods of 30 and 180 days | implemented | `audit.retentionDays` (0 or at least 30): with each checkpoint run the control plane deletes events older than that, up to the newest anchored checkpoint among them, records the boundary and the pruning itself; verification then starts at that checkpoint (`audit.VerifyFrom`). PostgreSQL refuses to delete events younger than 30 days or not behind a recorded boundary, whatever the application asks (`TestAuditRetentionKeepsTheTrailVerifiable`, `TestAuditDeletionRulesInTheDatabase`). Other data (sessions, events of instances) has no retention setting |
 | Signed checksums in an independent store | partial | [internal/audit/checkpoint.go](../internal/audit/checkpoint.go), `FileAnchor`; `TestCheckpointsDetectRewriteAndTruncation`. Independence depends on where the directory is |
@@ -543,6 +543,6 @@ specification proposes:
   disk.
 - **Passkeys.** WebAuthn runs in STIT (API) and is accepted for privileged changes; the `amr` claim of the identity provider remains a second way in.
 - **Network layer.** The specification requires the local agent to enforce
-  flows and a separate layer to repeat prohibitions. The agent is read-only;
-  egress is restricted by Landlock ports in the launcher and by the egress
-  proxy as a library.
+  flows and a separate layer to repeat prohibitions. The agent applies
+  nftables output chains per workload account; the egress proxy and Landlock
+  ports are the other layers. There is no eBPF layer.
