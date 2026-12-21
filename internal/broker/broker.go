@@ -300,6 +300,7 @@ func (b *Broker) execute(r *http.Request, opName string) (*Response, *Failure) {
 			return deny(refuse(http.StatusBadRequest, CodeMalformed, "params must be an object"), nil)
 		}
 	}
+	begin := time.Now()
 	act := b.Source.Current()
 	if act == nil {
 		return deny(refuse(http.StatusServiceUnavailable, CodeNoPolicy, ""), nil)
@@ -385,6 +386,7 @@ func (b *Broker) execute(r *http.Request, opName string) (*Response, *Failure) {
 		}
 	}
 	d := act.Engine.CompleteOperation(ctx, claims.Policy, decision.OperationRequest{Identity: id, Workload: peer.Name, Operation: opName, Resource: res, Amount: req.Amount})
+	act.Timing.Observe(time.Since(begin))
 	if !d.Allow {
 		status := http.StatusForbidden
 		switch d.Reason {

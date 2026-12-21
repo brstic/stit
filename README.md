@@ -279,7 +279,6 @@ account is in [docs/status.md](docs/status.md); the most important:
 - SPIRE-issued identities work through certificate files, without an in-process Workload API client;
 - the SQL proxy speaks PostgreSQL only, and its rule applies per service, not per person; no UDP or industrial protocols;
 - no desktop or mobile client (there is the CLI and client libraries for Go, Python, TypeScript, PHP, Java and .NET);
-- no rollout halt on a latency rise (rollouts halt on rejection, silence or a rise in refusals);
 - database failover is drilled on one machine, not between regions; no independent security review, and no 24-hour soak run (two hours are run every week).
 
 ## Documentation

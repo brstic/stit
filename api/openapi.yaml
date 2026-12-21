@@ -3156,6 +3156,8 @@ components:
           description: Policy of the last bundle the instance confirmed.
         eventsAcked: {type: integer, format: int64, description: "Highest contiguous event sequence stored."}
         eventGaps: {type: integer, description: "Number of gaps seen in the instance's event sequence."}
+        decisions: {type: integer, format: int64, description: "Decisions a gateway or broker took under its active policy; 0 for other instances."}
+        decisionP99Ms: {type: number, description: "99th percentile of the time they took, in milliseconds."}
         health:
           type: string
           enum: [healthy, silent, revocations-behind, bundle-rejected, pending]

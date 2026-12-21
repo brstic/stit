@@ -141,6 +141,7 @@ const sourceText = (s: string) => (s.startsWith('submitted:') ? `submitted by ${
                       </template>
                       <dt>Events</dt>
                       <dd>acknowledged up to sequence number {{ i.eventsAcked }}<template v-if="i.eventGaps"> · <strong class="behind">{{ i.eventGaps }} gaps in the sequence</strong></template></dd>
+                      <template v-if="i.decisions"><dt>Decisions</dt><dd>{{ i.decisions }} under this policy, p99 {{ (i.decisionP99Ms ?? 0).toFixed(1) }} ms</dd></template>
                     </dl>
                   </td>
                 </tr>

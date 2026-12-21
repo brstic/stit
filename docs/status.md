@@ -61,7 +61,6 @@ receives only the `refused` metric. The egress proxy runs as
 - `security.txt` (the vulnerability reporting process is [SECURITY.md](../SECURITY.md)).
 - An agent update channel with protection against rollback to a vulnerable
   version.
-- Automatic release halt on a rise in latency (p99): instances report no latency. A rise in refusals halts a release (`TestRolloutHaltsWhenTheCandidateRefusesMore`).
 
 ## §1 Product decision
 
@@ -489,7 +488,7 @@ listed.
 | 5 · Resilience | partial | Several zones, organisation isolation, recovery after a database restore; T12, T13, T15. SIEM is only a webhook; controlled upgrades and capacity measurement do not exist |
 | 6 · Independent validation | not implemented | No pilot environment and no review in the repository |
 | §13.2 Staged rollout 5%, 25%, 100% | implemented | `Stages` (5, 25, 100 by default), `Soak`; `TestStagedRolloutHaltsOnRejection` |
-| §13.2 Automatic halt: rejected bundle or an instance that goes silent | implemented | `tick` in [releases.go](../internal/control/releases.go); `TestStagedRolloutHaltsOnRejection`, `TestRolloutHaltsWhenCanaryGoesSilent` |
+| §13.2 Automatic halt: error rise of 0.5 p.p. or p99 growth over 20% | partial | Latency: gateway and broker report decision times, and a p99 growth over 20 % halts (from 2,000 decisions and 5 ms; `TestRolloutHaltsWhenTheCandidateIsSlower`); the application's own response time is not measured. Refusals: a release halts at 200 events, above 10 % and more than three times the stable share (`TestRolloutHaltsWhenTheCandidateRefusesMore`), not at the spec's 0.5 p.p. |
 | §13.2 Automatic halt: error rise of 0.5 p.p. or p99 growth over 20% | partial | A release halts when instances on the candidate refuse markedly more than those on the stable policy (default: at least 200 events, above 10 % and more than three times the stable share; `RefusalHalt`, `TestRolloutHaltsWhenTheCandidateRefusesMore`). The spec's finer 0.5 p.p. threshold is not the default, and latency is not reported by instances |
 | §13.2 A new impermissible right halts the release | partial | Simulation reports `newAllows`; the release is refused only when the revision cuts management (`release_breaks_management`) |
 

@@ -468,6 +468,7 @@ HTTPS with mutual TLS to the control plane, separate from the data transport.
 {"instance": "connector-1", "kind": "connector|agent", "version": "0.1.0",
  "revision": 41, "bundleHash": "sha256:…", "revocationEpoch": 3, "wait": 25,
  "acks": [ … §4.1 … ], "events": [ … §8 … ],
+ "latency": {"policy": "sha256:…", "counts": [0, 3, 12]},
  "inventory": { … agent only, §9 … }, "evidence": [ … agent only, §7.2 … ]}
 ```
 
@@ -508,6 +509,16 @@ event acknowledgement. The first answer that parses marks the instance
 enforcement points follow the same rule through `enforce.Runner`: until the
 first successful sync `Current()` returns no policy, and the gateway and
 broker answer `policy_unavailable` (503), the egress proxy `no_policy` (503).
+
+`latency` (gateway and broker; optional) counts how long decisions took since
+the policy became active there: totals, not increments, so a repeated report
+changes nothing. Bucket 0 is up to 10 µs and each following one reaches
+2^(1/8) times further; at most 162 buckets, empty ones at the end left out.
+Counts for another policy than the confirmed one, negative or oversized ones are
+ignored. For the gateway a decision runs from the complete request head to the
+route decision, token check included; for the broker from the parsed request to
+the policy decision, its database reads included. The time of the application
+behind them is not part of it.
 
 What the control plane derives from a sync besides storing the report:
 
@@ -846,6 +857,11 @@ has passed. It halts, and the candidate is withdrawn, when
   `bundle_rejected`), or
 - an instance that was given the candidate stops syncing for longer than the
   silence limit (default 45 s; reason `instance_silent`), or
+- instances on the candidate refuse markedly more than those on the stable
+  policy (reason `refusals_rose`), or
+- decisions on the candidate take longer: with at least 2,000 of them, a p99
+  above 5 ms and more than 20 % above both what the same instances had before
+  and what the instances on the stable policy have (reason `latency_rose`), or
 - an operator calls `POST /v1/releases/{id}/halt`.
 
 After a halt, instances that received the candidate get the previous policy

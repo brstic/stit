@@ -14,6 +14,7 @@ import (
 	"github.com/brstic/stit/internal/jose"
 	"github.com/brstic/stit/internal/simulate"
 	"github.com/brstic/stit/internal/store"
+	"github.com/brstic/stit/internal/timing"
 )
 
 // Document kinds. Environment scoped documents use "<environment>/<id>".
@@ -114,7 +115,12 @@ type Instance struct {
 	EventGaps int           `json:"eventGaps"`
 	// Outcomes counts the events the instance reported under the policy it
 	// applies now: the rollout compares candidate and stable instances.
-	Outcomes  Outcomes        `json:"outcomes"`
+	Outcomes Outcomes `json:"outcomes"`
+	// Latency is how long the instance's decisions take under that policy,
+	// LatencyBefore how long they took under the one before it.
+	Latency       timing.Counts `json:"latency,omitempty"`
+	LatencyBefore timing.Counts `json:"latencyBefore,omitempty"`
+
 	Inventory json.RawMessage `json:"inventory,omitempty"`
 	Order     uint32          `json:"order"`
 }

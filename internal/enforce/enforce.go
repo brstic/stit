@@ -35,6 +35,7 @@ import (
 	"github.com/brstic/stit/internal/lease"
 	"github.com/brstic/stit/internal/policy"
 	"github.com/brstic/stit/internal/revocation"
+	"github.com/brstic/stit/internal/timing"
 )
 
 // Active is a verified, activated policy.
@@ -43,6 +44,9 @@ type Active struct {
 	Set      *policy.Set
 	Content  *compile.Content
 	Manifest *bundle.Manifest
+	// Timing counts how long decisions under this policy take. It goes on
+	// over renewed bundles of the same policy and starts anew with another.
+	Timing *timing.Histogram
 }
 
 // Source gives an enforcement point its current policy.
@@ -93,6 +97,13 @@ type SyncRequest struct {
 	Wait            int           `json:"wait"`
 	Acks            []bundle.Ack  `json:"acks,omitempty"`
 	Events          []audit.Event `json:"events,omitempty"`
+	Latency         *Latency      `json:"latency,omitempty"`
+}
+
+// Latency is how long decisions took since Policy became active.
+type Latency struct {
+	Policy string        `json:"policy"`
+	Counts timing.Counts `json:"counts"`
 }
 
 type SyncResponse struct {
@@ -218,7 +229,10 @@ func (r *Runner) activate(m *bundle.Manifest) error {
 	}
 	a := &Active{
 		Engine: &decision.Engine{Set: set, Revision: content.Policy.Number, NotAfter: time.Unix(m.NotAfter, 0), Ledger: r.Ledger, Clock: r.Clock},
-		Set:    set, Content: content, Manifest: m,
+		Set:    set, Content: content, Manifest: m, Timing: new(timing.Histogram),
+	}
+	if was := r.active.Load(); was != nil && was.Content.Policy.Hash == content.Policy.Hash {
+		a.Timing = was.Timing
 	}
 	r.active.Store(a)
 	if r.OnActivate != nil {
@@ -263,6 +277,11 @@ func (r *Runner) Once(ctx context.Context) error {
 		RevocationEpoch: r.list.Epoch(), Wait: r.Wait, Acks: r.acks}
 	if r.Queue != nil {
 		req.Events = r.Queue.Pending(500)
+	}
+	if a := r.active.Load(); a != nil {
+		if c := a.Timing.Counts(); len(c) > 0 {
+			req.Latency = &Latency{Policy: a.Content.Policy.Hash, Counts: c}
+		}
 	}
 	r.mu.Unlock()
 	resp, err := r.Transport(ctx, req)

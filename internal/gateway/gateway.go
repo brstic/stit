@@ -265,6 +265,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	x.path, x.host = path, hostOnly(r.Host)
 
+	begin := time.Now()
 	act := g.Source.Current()
 	if act == nil {
 		x.refuse(http.StatusServiceUnavailable, "policy_unavailable", "no verified policy is active")
@@ -288,6 +289,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := act.Engine.AuthorizeRoute(r.Context(), decision.RouteRequest{Identity: x.identity, Host: x.host, Method: r.Method, Path: path, Client: "ip:" + x.clientIP})
+	act.Timing.Observe(time.Since(begin))
 	x.route, x.rp = d.Route, d.Policy
 	if !d.Allow {
 		if d.Reason == decision.ReasonPolicyExpired {

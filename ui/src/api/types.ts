@@ -367,6 +367,8 @@ export interface Instance {
   active?: PolicyRef | null
   eventsAcked: number
   eventGaps: number
+  decisions?: number
+  decisionP99Ms?: number
   health: 'healthy' | 'silent' | 'revocations-behind' | 'bundle-rejected' | 'pending' | string
   hasInventory: boolean
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/brstic/stit/internal/signer"
 	"github.com/brstic/stit/internal/simulate"
 	"github.com/brstic/stit/internal/store"
+	"github.com/brstic/stit/internal/timing"
 )
 
 // engineFor builds a decision engine for a revision.
@@ -471,6 +472,13 @@ func (s *Server) tick(ctx context.Context, tenant, env string) bool {
 			}
 			return tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: "rollout", Action: "release.halt", Resource: "release/" + rel.ID, Outcome: "ok", Reason: "refusals_rose", Detail: mustJSON(why)})
 		}
+		if why := s.latencyRose(insts, rel.Policy.Hash, ro.Stable); why != nil {
+			changed = true
+			if err := s.halt(tx, &rel, ver, why.reason); err != nil {
+				return err
+			}
+			return tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: "rollout", Action: "release.halt", Resource: "release/" + rel.ID, Outcome: "ok", Reason: "latency_rose", Detail: mustJSON(why)})
+		}
 		if confirmed < len(tg) || now.Sub(rel.StageSince) < s.Config.Soak {
 			return nil
 		}
@@ -553,6 +561,70 @@ func (s *Server) refusalsRose(insts []Instance, candidate string, stable *Policy
 		return nil
 	}
 	r.reason = fmt.Sprintf("instances on the candidate refused %.0f%% of %d events, against %.0f%% on the stable policy", 100*r.CandidateShare, r.CandidateEvents, 100*r.StableShare)
+	return &r
+}
+
+type latencyRise struct {
+	reason      string
+	Decisions   int64   `json:"decisions"`
+	CandidateMs float64 `json:"candidateP99Ms"`
+	BeforeMs    float64 `json:"beforeP99Ms,omitempty"`
+	StableMs    float64 `json:"stableP99Ms,omitempty"`
+}
+
+// latencyRose compares the p99 decision time on the candidate with what the
+// same instances had under their previous policy, and with the instances
+// still on the stable one. Both must be exceeded where both are known: slower
+// machines are slower before too, and a busy hour slows the stable ones as
+// well. With neither to compare against there is no verdict.
+func (s *Server) latencyRose(insts []Instance, candidate string, stable *PolicyRef) *latencyRise {
+	cfg := s.Config.LatencyHalt
+	if cfg.MinSamples < 0 {
+		return nil
+	}
+	minimum, floor, growth := cfg.MinSamples, cfg.Floor, cfg.Growth
+	if minimum == 0 {
+		minimum = 2000
+	}
+	if floor == 0 {
+		floor = 5 * time.Millisecond
+	}
+	if growth == 0 {
+		growth = 0.20
+	}
+	var now, before, other timing.Counts
+	for _, i := range insts {
+		switch {
+		case i.Outcomes.Policy == candidate:
+			now, before = now.Plus(i.Latency), before.Plus(i.LatencyBefore)
+		case stable != nil && i.Outcomes.Policy == stable.Hash:
+			other = other.Plus(i.Latency)
+		}
+	}
+	p99 := now.Quantile(0.99)
+	if now.Total() < minimum || p99 <= floor {
+		return nil
+	}
+	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
+	r := latencyRise{Decisions: now.Total(), CandidateMs: ms(p99)}
+	compared := false
+	for _, base := range []struct {
+		counts timing.Counts
+		ms     *float64
+	}{{before, &r.BeforeMs}, {other, &r.StableMs}} {
+		if base.counts.Total() < minimum {
+			continue
+		}
+		compared = true
+		*base.ms = ms(base.counts.Quantile(0.99))
+		if r.CandidateMs <= (1+growth)*(*base.ms) {
+			return nil
+		}
+	}
+	if !compared {
+		return nil
+	}
+	r.reason = fmt.Sprintf("decisions on the candidate take %.1f ms (p99 of %d), against %.1f ms before and %.1f ms on the stable policy (0: too few to tell)", r.CandidateMs, r.Decisions, r.BeforeMs, r.StableMs)
 	return &r
 }
 

@@ -19,6 +19,7 @@ import (
 	"github.com/brstic/stit/internal/netguard"
 	"github.com/brstic/stit/internal/revocation"
 	"github.com/brstic/stit/internal/store"
+	"github.com/brstic/stit/internal/timing"
 )
 
 // SyncRequest is what an instance reports (contracts §7).
@@ -34,6 +35,11 @@ type SyncRequest struct {
 	Events          []audit.Event   `json:"events"`
 	Inventory       json.RawMessage `json:"inventory"`
 	Evidence        []ProbeEvidence `json:"evidence"`
+	// Latency counts decision times since Policy became active there.
+	Latency *struct {
+		Policy string        `json:"policy"`
+		Counts timing.Counts `json:"counts"`
+	} `json:"latency"`
 }
 
 // SyncResponse is the control plane's answer.
@@ -208,6 +214,11 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 		}
 		if inst.Outcomes.Policy != policyNow {
 			inst.Outcomes = Outcomes{Policy: policyNow}
+			inst.LatencyBefore, inst.Latency = inst.Latency, nil
+		}
+		// The counts are totals, so a repeated report changes nothing.
+		if l := req.Latency; l != nil && policyNow != "" && l.Policy == policyNow && l.Counts.Valid() {
+			inst.Latency = l.Counts
 		}
 		for _, e := range fresh {
 			inst.Outcomes.Events++
@@ -499,6 +510,7 @@ func (s *Server) listInstances(c *reqCtx) (*response, error) {
 			"name": i.Name, "kind": i.Kind, "site": i.Site, "version": i.Version, "identity": i.Identity, "lastSeen": i.LastSeen, "firstSeen": i.FirstSeen,
 			"revision": i.Revision, "bundleHash": i.BundleHash, "revocationEpoch": i.RevocationEpoch, "issued": i.Issued, "ack": i.Ack, "active": i.Active,
 			"eventsAcked": i.Events.Contiguous, "eventGaps": i.EventGaps, "health": health, "hasInventory": len(i.Inventory) > 0,
+			"decisions": i.Latency.Total(), "decisionP99Ms": float64(i.Latency.Quantile(0.99)) / float64(time.Millisecond),
 		})
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a]["name"].(string) < out[b]["name"].(string) })

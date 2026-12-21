@@ -20,6 +20,7 @@ import (
 	"github.com/brstic/stit/internal/keys"
 	"github.com/brstic/stit/internal/signer"
 	"github.com/brstic/stit/internal/store"
+	"github.com/brstic/stit/internal/timing"
 )
 
 // Harness is a complete control plane wired in memory: store, signer, test
@@ -291,7 +292,9 @@ type FakeInstance struct {
 	// Inventory and Evidence are sent with the next sync.
 	Inventory json.RawMessage
 	Evidence  []ProbeEvidence
-	Last      SyncResponse
+	// Latency is reported as the decision times under the active policy.
+	Latency *timing.Histogram
+	Last    SyncResponse
 }
 
 // NewInstance creates a connector or agent of the harness.
@@ -305,6 +308,14 @@ func (h *Harness) NewInstance(id identity.ID) *FakeInstance {
 func (f *FakeInstance) Sync() Result {
 	req := SyncRequest{Instance: f.ID.Name, Kind: f.ID.Role, Version: "1.0.0", Revision: f.State.Revision, BundleHash: f.State.Hash, RevocationEpoch: f.Epoch,
 		Acks: f.acks, Events: f.Events, Inventory: f.Inventory, Evidence: f.Evidence}
+	if f.Latency != nil && f.Manifest != nil {
+		var m struct {
+			Policy PolicyRef `json:"policy"`
+		}
+		json.Unmarshal(f.Manifest.Content, &m)
+		raw, _ := json.Marshal(map[string]any{"policy": m.Policy.Hash, "counts": f.Latency.Counts()})
+		json.Unmarshal(raw, &req.Latency)
+	}
 	res := f.H.AsPeer(f.ID, "POST", "/agent/v1/sync", req)
 	if res.Status != http.StatusOK {
 		return res

@@ -74,6 +74,16 @@ type Config struct {
 		Floor     float64
 		Factor    float64
 	}
+	// LatencyHalt stops a rollout when decisions on the candidate take
+	// longer: with at least MinSamples decisions, a p99 above Floor and more
+	// than Growth above the p99 the same instances had before, and above that
+	// of instances still on the stable policy. Zero values take the defaults
+	// (2000 decisions, 5 ms, 20 %); MinSamples below zero turns it off.
+	LatencyHalt struct {
+		MinSamples int64
+		Floor      time.Duration
+		Growth     float64
+	}
 	// AnomalyOff turns the automatic anomaly reaction off (findings are not
 	// produced, no budget is reduced).
 	AnomalyOff bool
