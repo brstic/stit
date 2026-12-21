@@ -355,9 +355,10 @@ bundle. In the harder case they hold the control plane's release key.
 - A confirmation for a bundle the control plane did not send is recorded as
   `bundle.foreign`.
 
-**Residual risk.** Coordinated loss of both bundle signing keys. Protection of
-the update channel for the binaries themselves (spec §11) has not been checked
-for this document; see [status.md](status.md).
+**Residual risk.** Coordinated loss of both bundle signing keys. The binaries have
+a channel of their own with offline keys and no way back to a vulnerable
+version ([updates.md](updates.md)); loss of a threshold of release keys gives root
+on every host that uses it.
 
 ## 4. Acceptance tests T01–T16
 

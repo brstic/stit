@@ -66,6 +66,12 @@ func commands() []command {
 			{name: "public", summary: "print the public half of a key kept in Vault, an HSM or a file", run: keysPublic},
 			{name: "trust", summary: "write the trust file from public halves", run: keysTrust},
 		}},
+		{name: "release", summary: "signed releases for the update channel", sub: []command{
+			{name: "key", summary: "create a release key and print its public half", run: releaseKey},
+			{name: "manifest", summary: "describe the files of a release", run: releaseManifest},
+			{name: "sign", summary: "add one signature to a manifest", run: releaseSign},
+		}},
+		{name: "update", summary: "bring the programs on this host up to date", run: updateHost},
 		{name: "config", summary: "configuration of the Rust instances", sub: []command{
 			{name: "connector", summary: "write the JSON configuration of stit-connector or stit-agent", run: configConnector},
 		}},

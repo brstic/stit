@@ -57,8 +57,6 @@ receives only the `refused` metric. The egress proxy runs as
 - A recovery drill between real regions (the failover drill runs on one machine).
 - A desktop or mobile client application. There are a CLI and a Go library.
 - `security.txt` (the vulnerability reporting process is [SECURITY.md](../SECURITY.md)).
-- An agent update channel with protection against rollback to a vulnerable
-  version.
 
 ## §1 Product decision
 
@@ -431,7 +429,7 @@ Behaviour per enforcement point, reason codes and tests are in
 | SBOM, provenance verification, release signing | implemented | [release.yml](../.github/workflows/release.yml): SPDX SBOM, SHA-256 sums and keyless Sigstore signatures of every file. SLSA v1 provenance is attested for every file |
 | The agent accepts only signed declarative changes, no remote commands | implemented | The only input is a bundle with a signature threshold; `without_a_valid_bundle_nothing_is_authorised` |
 | A privileged helper verifies the local caller | not implemented | There is no such helper |
-| An update channel with protection against version rollback | not implemented | There is only `minAgentVersion` in the bundle (`bundle_agent_too_old`) |
+| An update channel with protection against version rollback | implemented | `stit update` installs releases signed by a threshold of offline keys, remembers the highest manifest number and version floor, and takes back a version that does not stay up ([internal/update](../internal/update/update.go), [updates.md](updates.md)); `TestAnOldReleaseDoesNotComeBack`, `TestAReleaseThatDoesNotStayUp`, and on a real systemd in CI ([update-systemd.sh](../scripts/update-systemd.sh)) |
 | `security.txt`, vulnerability triage | partial | [SECURITY.md](../SECURITY.md) describes reporting and handling; there is no `security.txt`, which belongs to a public site |
 | Do not store request content, tokens and keys | implemented | Events carry only identifiers ([contracts.md](contracts.md) §8); redaction in `listAudit`; the connector records grants only by `jti` |
 | Retention periods of 30 and 180 days | implemented | `audit.retentionDays` (0 or at least 30): with each checkpoint run the control plane deletes events older than that, up to the newest anchored checkpoint among them, records the boundary and the pruning itself; verification then starts at that checkpoint (`audit.VerifyFrom`). PostgreSQL refuses to delete events younger than 30 days or not behind a recorded boundary, whatever the application asks (`TestAuditRetentionKeepsTheTrailVerifiable`, `TestAuditDeletionRulesInTheDatabase`). Other data (sessions, events of instances) has no retention setting |

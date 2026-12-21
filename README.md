@@ -289,6 +289,7 @@ account is in [docs/status.md](docs/status.md); the most important:
 | [docs/contracts.md](docs/contracts.md) | wire formats: grants, bundles, lease, revocation, tunnel, events |
 | [api/openapi.yaml](api/openapi.yaml) | control plane API |
 | [docs/threat-model.md](docs/threat-model.md) | threats, controls and the tests that prove them, residual risks |
+| [docs/updates.md](docs/updates.md) | how hosts get new versions, and why not old ones |
 | [docs/recovery.md](docs/recovery.md) | what to do when the database is lost, and what the drill measured |
 | [docs/failure-matrix.md](docs/failure-matrix.md) | what every enforcement point does when something disappears |
 | [docs/status.md](docs/status.md) | implementation status against the specification |

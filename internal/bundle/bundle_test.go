@@ -236,7 +236,7 @@ func TestCompareVersions(t *testing.T) {
 		a, b string
 		want int
 	}{{"0.4.2", "0.4.0", 1}, {"0.4.0", "0.4.0", 0}, {"0.3.9", "0.4.0", -1}, {"v1.0.0-rc1", "1.0.0", 0}, {"1.2", "1.2.1", -1}, {"junk", "0.0.1", -1}} {
-		if got := compareVersions(c.a, c.b); got != c.want {
+		if got := CompareVersions(c.a, c.b); got != c.want {
 			t.Errorf("compare(%s,%s)=%d want %d", c.a, c.b, got, c.want)
 		}
 	}

@@ -204,7 +204,7 @@ func (v *Verifier) Authenticate(e *Envelope) (*Manifest, error) {
 	if err != nil || h != m.ContentHash {
 		return nil, reject(ReasonHash, "")
 	}
-	if m.MinAgentVersion != "" && compareVersions(v.AgentVersion, m.MinAgentVersion) < 0 {
+	if m.MinAgentVersion != "" && CompareVersions(v.AgentVersion, m.MinAgentVersion) < 0 {
 		return nil, reject(ReasonAgentTooOld, "need %s, have %s", m.MinAgentVersion, v.AgentVersion)
 	}
 	return &m, nil
@@ -240,9 +240,9 @@ func (v *Verifier) StillValid(m *Manifest) bool {
 	return v.now().Unix() < m.NotAfter
 }
 
-// compareVersions compares dotted numeric versions; missing parts are zero and
+// CompareVersions compares dotted numeric versions; missing parts are zero and
 // any pre-release suffix is ignored.
-func compareVersions(a, b string) int {
+func CompareVersions(a, b string) int {
 	pa, pb := versionParts(a), versionParts(b)
 	for i := 0; i < 3; i++ {
 		if pa[i] != pb[i] {

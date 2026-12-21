@@ -1,0 +1,30 @@
+# Brings STIT's programs on this host up to date from signed releases
+# (docs/updates.md). Runs as root because it replaces programs and restarts
+# units; it runs briefly, listens nowhere and takes no input but the release.
+[Unit]
+Description=STIT update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/stit update --config /etc/stit/update.json
+StateDirectory=stit/update
+StateDirectoryMode=0700
+UMask=0022
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/usr/local/bin
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=

@@ -347,6 +347,17 @@ jobs:
           go vet ./...
           go test -count=1 -v ./...
 
+  update:
+    name: Update channel (systemd)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: CGO_ENABLED=0 go build -o /tmp/stit ./cmd/stit
+      - run: sudo STIT=/tmp/stit scripts/update-systemd.sh
+
   failover:
     name: Database failover drill (two PostgreSQL servers)
     runs-on: ubuntu-24.04

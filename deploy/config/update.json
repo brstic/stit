@@ -1,0 +1,14 @@
+{
+  "source": "https://updates.example.internal/stit",
+  "keys": {
+    "release-REPLACE-1": "REPLACE with the output of `stit release key`",
+    "release-REPLACE-2": "REPLACE with the second signer's"
+  },
+  "threshold": 2,
+  "floor": "0.1.0",
+  "installDir": "/usr/local/bin",
+  "stateDir": "/var/lib/stit/update",
+  "files": ["stit-agent", "stit-sandbox"],
+  "units": ["stit-agent.service"],
+  "healthSeconds": 20
+}
