@@ -53,6 +53,23 @@ type ServiceSpec struct {
 	Critical       bool          `yaml:"critical,omitempty" json:"critical,omitempty"`
 	Workload       string        `yaml:"workload,omitempty" json:"workload,omitempty"`
 	Limits         ServiceLimits `yaml:"limits,omitempty" json:"limits,omitempty"`
+	// SQL is enforced by stit-sqlproxy in front of a PostgreSQL database.
+	SQL *SQLRule `yaml:"sql,omitempty" json:"sql,omitempty"`
+}
+
+// SQLRule says which groups of statements a database service accepts and
+// how much one statement and one connection may return.
+type SQLRule struct {
+	// Groups are read, write, ddl and admin; none implies another.
+	Groups []string `yaml:"groups" json:"groups"`
+	// MaxRows bounds the rows one statement returns.
+	MaxRows int64 `yaml:"maxRows" json:"maxRows"`
+	// MaxRowsPerConnection and MaxBytesPerConnection bound what a whole
+	// connection returns, however it is split into statements.
+	MaxRowsPerConnection  int64 `yaml:"maxRowsPerConnection" json:"maxRowsPerConnection"`
+	MaxBytesPerConnection int64 `yaml:"maxBytesPerConnection" json:"maxBytesPerConnection"`
+	// StatementTimeoutSeconds is set on the database session.
+	StatementTimeoutSeconds int `yaml:"statementTimeoutSeconds" json:"statementTimeoutSeconds"`
 }
 
 // ServiceLimits bound individual tunnelled flows.

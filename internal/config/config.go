@@ -792,6 +792,54 @@ type Gateway struct {
 	XDS *XDS `yaml:"xds"`
 }
 
+// SQLProxy configures stit-sqlproxy.
+type SQLProxy struct {
+	Point `yaml:",inline"`
+	// Databases maps a service of the policy to its listener and database.
+	Databases map[string]SQLDatabase `yaml:"databases"`
+	Health    Health                 `yaml:"health"`
+}
+
+// SQLDatabase is one database behind the proxy. The policy's destination of
+// the service is the proxy's listener, not the database.
+type SQLDatabase struct {
+	Listen string `yaml:"listen"`
+	// TLS serves clients that ask for it (sslmode=require).
+	TLS TLSFiles `yaml:"tls"`
+	// Upstream is the database (host:port). With UpstreamCA the proxy
+	// insists on TLS and verifies the certificate for UpstreamName
+	// (default: the host).
+	Upstream     string `yaml:"upstream"`
+	UpstreamCA   string `yaml:"upstreamCA"`
+	UpstreamName string `yaml:"upstreamName"`
+}
+
+// ApplyEnv applies the environment overrides (none).
+func (c *SQLProxy) ApplyEnv(Getenv) {}
+
+// Validate checks the configuration.
+func (c *SQLProxy) Validate() error {
+	var p problems
+	c.check(&p, true)
+	if len(c.Databases) == 0 {
+		p.add("databases must name at least one service")
+	}
+	for name, d := range c.Databases {
+		key := "databases." + name
+		checkListen(&p, key+".listen", d.Listen)
+		if _, _, err := net.SplitHostPort(d.Upstream); err != nil {
+			p.add("%s.upstream must be host:port", key)
+		}
+		if (d.TLS.Cert == "") != (d.TLS.Key == "") {
+			p.add("%s.tls: cert and key go together", key)
+		}
+	}
+	if c.Health.Listen != "" {
+		checkListen(&p, "health.listen", c.Health.Listen)
+	}
+	return p.err()
+}
+
 // XDS configures the Envoy discovery service of stit-extauthz. Certificate
 // paths are paths on Envoy's side.
 type XDS struct {

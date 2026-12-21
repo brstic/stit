@@ -1193,3 +1193,50 @@ network, or has expired), `unknown` (no evidence). Level 1 of a private
 service needs all three `path-closed:*` claims `ok`, at least one
 `AccessPolicy` for the service, and a session limit on every such rule. A path
 nobody tested keeps the service below level 1.
+
+## 14. SQL proxy
+
+A private service with `protocol: postgres` may carry `spec.sql`:
+
+| Field | Meaning |
+|---|---|
+| `groups` | `read`, `write`, `ddl`, `admin`; none implies another |
+| `maxRows` | rows one statement returns (COPY lines included) |
+| `maxRowsPerConnection`, `maxBytesPerConnection` | everything a connection returns, however it is split |
+| `statementTimeoutSeconds` | set on the database session |
+
+`stit-sqlproxy` ([`sqlproxy/`](../sqlproxy/), configuration
+[`deploy/config/sqlproxy.yaml`](../deploy/config/sqlproxy.yaml)) enforces it
+on the PostgreSQL protocol. The rule binds only if the database is reachable
+through the proxy alone; the proxy is the service's `destination`.
+
+- **Reading statements.** `Query` and `Parse` texts go through PostgreSQL's
+  own parser; the group is decided over the whole tree, so a `DELETE` in a
+  `WITH`, a `PREPARE` or an `EXPLAIN` is a write. What is not parsed, or not
+  known, is refused or counts as `admin`. `COPY` with a file or program,
+  `ALTER SYSTEM` and `LOAD` never pass. Outside `admin`, functions that read
+  files, signal processes, change settings or run SQL given as text do not
+  pass. The function call message (`F`) and replication are refused.
+- **What the database repeats.** Before the client's session starts the
+  proxy sets `statement_timeout`, and `default_transaction_read_only = on`
+  when the rule only reads: a function that writes fails in the database.
+  Statements that would undo this (`READ WRITE`, `RESET ALL`, `DISCARD ALL`)
+  are refused.
+- **One reading.** Encodings in which a quote can hide inside a character,
+  and `standard_conforming_strings = off`, end the connection however they
+  were set.
+- **Refusal.** `ERROR` with SQLSTATE `42501`, message `STIT: …` and the reason
+  code as detail: `sql_group_not_allowed`, `sql_not_parsed`,
+  `sql_function_not_allowed`, `sql_setting_not_allowed`,
+  `sql_statement_forbidden`. Order of answers and transaction state are those
+  of any failed statement. Over `maxRows` the statement is cancelled in the
+  database and ends with `54000`, `sql_rows_exceeded`. `FATAL` ends the
+  connection: `sql_connection_volume_exceeded`, `sql_protocol_refused`,
+  `sql_policy_changed` (the rule changed), `sql_no_rule` (no rule, an
+  expired policy, or no lease for a critical service).
+- **Events.** `sql.open`, `sql.close` (rows, bytes), `sql.refused`,
+  `sql.ended`, with the database user, the reason, the needed groups and a
+  fingerprint of the statement without values; never its text.
+
+Authentication passes through unchanged between client and database, and the
+database role remains the last word on tables and rows.

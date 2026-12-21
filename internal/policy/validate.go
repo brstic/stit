@@ -88,6 +88,7 @@ var (
 	enumRisk           = set("low", "medium", "high")
 	enumMethod         = set("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 	enumMatch          = set("exact", "prefix", "template")
+	enumSQLGroup       = set("read", "write", "ddl", "admin")
 	enumAuth           = set("anonymous", "authenticated")
 	enumDay            = set("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 )
@@ -295,6 +296,28 @@ func (c *compiler) service(ref string, s *Service) {
 	l := sp.Limits
 	if l.MaxFlowsPerSession < 0 || l.MaxFlowsPerSession > 256 || l.IdleTimeoutSeconds < 0 || l.IdleTimeoutSeconds > 86400 || l.ConnectTimeoutSeconds < 0 || l.ConnectTimeoutSeconds > 60 {
 		c.err("invalid_value", ref, "limits out of range")
+	}
+	if q := sp.SQL; q != nil {
+		if sp.Protocol != "postgres" || sp.Exposure != "private" {
+			c.err("invalid_value", ref, "sql applies to private services with protocol postgres")
+		}
+		if len(q.Groups) == 0 {
+			c.err("missing_field", ref, "sql.groups must name at least one group")
+		}
+		seen := map[string]bool{}
+		for _, g := range q.Groups {
+			c.enum(ref, "sql.groups", g, enumSQLGroup)
+			if seen[g] {
+				c.err("invalid_value", ref, "sql.groups names %q twice", g)
+			}
+			seen[g] = true
+		}
+		if q.MaxRows < 1 || q.MaxRowsPerConnection < q.MaxRows || q.MaxBytesPerConnection < 1 {
+			c.err("invalid_value", ref, "sql needs maxRows, maxRowsPerConnection (at least maxRows) and maxBytesPerConnection")
+		}
+		if q.StatementTimeoutSeconds < 1 || q.StatementTimeoutSeconds > 3600 {
+			c.err("invalid_value", ref, "sql.statementTimeoutSeconds must be between 1 and 3600")
+		}
 	}
 }
 

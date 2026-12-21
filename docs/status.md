@@ -54,8 +54,7 @@ receives only the `refused` metric. The egress proxy runs as
   For a `microvm` requirement the launcher always reports that the mechanism is
   missing.
 - eBPF monitoring of processes and network connections.
-- A protocol proxy for databases (control of query groups and result volume at
-  the SQL protocol level).
+- A protocol proxy for databases other than PostgreSQL.
 - UDP, multicast and industrial protocols.
 - The right to send email by a named template.
 - Kubernetes admission checks and CNI integration.
@@ -236,7 +235,7 @@ given here.
 | Interruption between signing and writing: reconciliation by stable ID | implemented | `TestT14ReconciliationFinishesWithoutSigning` |
 | A refund opens a revocation procedure | partial | The message `license.revocation_opened` goes to the outbox. The rest of the procedure is not implemented |
 | Databases, level 1: TCP tunnel and the existing DB role | implemented | `TestT16NormalFlows` (PostgreSQL through the tunnel when the database is available) |
-| Databases, level 2: protocol proxy | not implemented | The service's `protocol` field is descriptive; the connector carries bytes |
+| Databases, level 2: protocol proxy | implemented (PostgreSQL) | `stit-sqlproxy` ([sqlproxy/](../sqlproxy/), a separate module; contracts §14): `spec.sql` of a service allows groups of statements, decided with PostgreSQL's own parser over the whole tree, and bounds rows, bytes and time; the database repeats read only and the timeout. Tested against PostgreSQL (`TestReadingSessionReadsAndNothingElse`, `TestVolumeIsBounded`, `TestSessionsLiveUnderTheirRule`). The rule applies per service, not per person: the tunnel does not tell the proxy who the session belongs to. MySQL and Redis have no proxy |
 | Databases, level 3: business operation broker | implemented | [internal/broker](../internal/broker/) |
 | Clearing the organisation context in the pool | implemented | `TestTenantContextDoesNotLeakThroughPool` |
 

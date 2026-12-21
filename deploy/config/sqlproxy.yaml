@@ -1,0 +1,42 @@
+# stit-sqlproxy: the SQL rule of a service (spec.sql in the policy) enforced
+# in front of PostgreSQL. Run it next to the database, let the database
+# listen on loopback only, and name the proxy's listener as the service's
+# destination in the policy:
+#
+#   protocol: postgres
+#   destination: 10.0.4.12:5432          # this proxy
+#   sql: {groups: [read], maxRows: 1000, maxRowsPerConnection: 20000,
+#         maxBytesPerConnection: 50000000, statementTimeoutSeconds: 30}
+
+trustDomain: stit.example
+tenant: workshop
+environment: production
+# Instance name. The proxy is an edge enforcement point: its certificate is
+# spiffe://<trustDomain>/tenant/<tenant>/env/<environment>/gateway/<name>.
+name: sql-1
+
+identity:
+  cert: /etc/stit/tls/sqlproxy.crt
+  key: /etc/stit/tls/sqlproxy.key
+  ca: /etc/stit/tls/ca.crt
+
+control:
+  url: https://control.example.internal:9443
+trust: /etc/stit/trust.json
+stateDir: /var/lib/stit/sqlproxy
+queue:
+  persist: false
+
+
+databases:
+  orders-db:
+    listen: 10.0.4.12:5432
+    upstream: 127.0.0.1:5433
+    # TLS towards clients that ask for it (sslmode=require):
+    # tls: {cert: /etc/stit/tls/db.crt, key: /etc/stit/tls/db.key}
+    # TLS towards a database on another host (required once set):
+    # upstreamCA: /etc/stit/tls/db-ca.crt
+    # upstreamName: db.internal
+
+health:
+  listen: 127.0.0.1:9096

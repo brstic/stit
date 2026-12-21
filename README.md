@@ -58,6 +58,7 @@ shared cache.
 | **Containing a taken-over process** | `stit-sandbox` applies Landlock, seccomp, a dedicated user and resource limits, checks them from inside the process and reports the evidence. |
 | **AI agents acting for people** | A task has an owner, a deadline, a budget and a list of tools; a sub-task gets the intersection of rights and spends the same budget. |
 | **Defence against automation** | Atomic budget reservations per person, organisation and service; one shared ceiling for thousands of clients; a deterministic anomaly detector whose only automatic reaction is a bounded, time-limited budget reduction for one identity. |
+| **What a database session may ask** | `stit-sqlproxy` reads every statement with PostgreSQL's own parser: a read-only service refuses a `DELETE` hidden in a `WITH`, a result over its limit is cancelled, and the database itself repeats read-only and the timeout. |
 | **Outbound traffic by rule only** | `stit-egress` resolves names itself, checks every address in the answer, refuses blind tunnels where methods or paths are restricted, and does not follow redirects. |
 | **Offboarding** | SCIM 2.0 from the identity provider (Entra ID, Okta): deactivating a person revokes every session and grant in every environment and blocks new sign-ins. |
 | **Passkey step-up** | A privileged change can require a passkey proved in the same sign-in (WebAuthn in STIT itself), so it does not rest only on the identity provider's claim about how the person signed in. |
@@ -79,6 +80,7 @@ shared cache.
 | Gateway | Go | [`cmd/stit-gateway`](cmd/stit-gateway), [`internal/gateway`](internal/gateway) | public HTTP, WebSocket, webhooks, uploads; or Envoy's ext_authz service (HTTP, or gRPC and xDS through [`extauthz`](extauthz)) |
 | Operation broker | Go | [`cmd/stit-broker`](cmd/stit-broker), [`internal/broker`](internal/broker) | business actions with intent, approvals, licences |
 | Licence signer | Go | [`cmd/stit-license-signer`](cmd/stit-license-signer) | isolated key for licences |
+| SQL proxy | Go | [`sqlproxy`](sqlproxy) | statement groups, rows, bytes and time in front of PostgreSQL, with PostgreSQL's own parser |
 | Egress proxy | Go | [`cmd/stit-egress`](cmd/stit-egress), [`internal/egress`](internal/egress) | outbound connections by rule only, every resolved address checked |
 | Console | Vue 3 + TS | [`ui`](ui) | overview, exposure, policy, incidents, sessions |
 | CLI | Go | [`cmd/stit`](cmd/stit), [`internal/cli`](internal/cli) | PKI, sign-in, device key, policy, `stit connect`, revocation, audit |
@@ -258,6 +260,8 @@ ui/             console (Vue 3, TypeScript, Vite)
 examples/       the example organisation "Workshop", before and after
 deploy/         Docker, Compose, systemd, Kubernetes
 docs/           architecture, contracts, threat model, failure matrix, status, ADRs
+extauthz/       Envoy: gRPC ext_authz and xDS (separate Go module)
+sqlproxy/       SQL proxy for PostgreSQL (separate Go module)
 terraform/      Terraform / OpenTofu provider (separate Go module)
 clients/        thin clients for Python, TypeScript, PHP, Java and .NET (grants, proofs, broker calls)
 testdata/       golden vectors checked by both Go and Rust
@@ -271,7 +275,7 @@ account is in [docs/status.md](docs/status.md); the most important:
 
 - signing keys live in files or in HashiCorp Vault (transit); a PKCS#11 HSM is not supported;
 - SPIRE-issued identities work through certificate files, without an in-process Workload API client;
-- no protocol-level database proxy, no UDP or industrial protocols, no microVM isolation profile;
+- the SQL proxy speaks PostgreSQL only, and its rule applies per service, not per person; no UDP or industrial protocols, no microVM isolation profile;
 - no desktop or mobile client (there is the CLI and client libraries for Go, Python, TypeScript, PHP, Java and .NET);
 - no rollout halt on a latency rise (rollouts halt on rejection, silence or a rise in refusals);
 - no release signing, SBOM or provenance yet, no multi-region database replication, and no 24-hour soak run (two hours were run).
