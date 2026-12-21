@@ -221,6 +221,25 @@ jobs:
           go vet ./...
           go test -race -count=1 -v ./...
 
+  hsm:
+    name: Keys in a PKCS#11 device (SoftHSM)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: hsm/go.mod
+      - run: sudo apt-get update -q && sudo apt-get install -y -q softhsm2
+      - name: Vet and test
+        working-directory: hsm
+        env:
+          STIT_PKCS11_MODULE: /usr/lib/softhsm/libsofthsm2.so
+        run: |
+          set -o pipefail
+          go vet ./...
+          go test -race -count=1 -v ./... | tee hsm.log
+          if grep -q -- "--- SKIP" hsm.log; then echo "the device tests did not run"; exit 1; fi
+
   vault:
     name: Keys in HashiCorp Vault (transit)
     runs-on: ubuntu-24.04

@@ -1240,3 +1240,27 @@ through the proxy alone; the proxy is the service's `destination`.
 
 Authentication passes through unchanged between client and database, and the
 database role remains the last word on tables and rows.
+
+## 15. Keys in an HSM
+
+`stit-hsm` ([`hsm/`](../hsm/), configuration
+[`deploy/config/hsm.yaml`](../deploy/config/hsm.yaml)) signs with Ed25519
+keys inside a PKCS#11 device. It serves HTTP on a Unix socket:
+
+| Request | Answer |
+|---|---|
+| `GET /v1/keys/{name}` | `{"publicKey": <base64url>}` |
+| `POST /v1/keys/{name}/sign` with `{"message": <base64url>}` | `{"signature": <base64url>}`, pure Ed25519 over the message |
+
+- The caller is the user id the kernel reports for the connection. Each key
+  names the user ids it serves; for anyone else it answers `403` as for a key
+  that does not exist.
+- A key whose private half is not sensitive, or is extractable, is refused.
+  Every signature is verified before it leaves `stit-hsm`, and again by the
+  service that asked, against the public key it read at start.
+- A lost session (device restart, login timeout) is reopened once.
+- A service names its keys under `hsm` (`keys.hsm` in the control plane). A
+  purpose may be in the HSM, in Vault or in a file, never in two.
+- `stit keys public` prints the public half of a key wherever it is kept, and
+  `stit keys trust` writes the trust file from public halves, so that nobody
+  has to hold all private keys to make it.

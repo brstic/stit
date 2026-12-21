@@ -1,10 +1,10 @@
 # ADR 0011: The egress proxy resolves names itself
 
-Status: accepted as a library. Implemented in [`internal/egress`](../../internal/egress),
+Status: accepted. Implemented in [`internal/egress`](../../internal/egress),
 [`internal/netguard`](../../internal/netguard); decision in
 [`internal/decision`](../../internal/decision) (`AuthorizeEgress`).
 Contract: [contracts.md §12](../contracts.md#12-egress-proxy).
-No binary in `cmd/` serves the proxy at the time of writing.
+It runs as [`stit-egress`](../../cmd/stit-egress).
 
 ## Context
 

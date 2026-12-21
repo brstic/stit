@@ -50,7 +50,7 @@ func TestControlPlaneKeysInVault(t *testing.T) {
 			t.Fatalf("create key %s: %d", p, s)
 		}
 	}
-	k, err := run.LoadControlKeys("", &config.Vault{Address: addr, Mount: mount, Keys: names, Token: token})
+	k, err := run.LoadControlKeys("", &config.Vault{Address: addr, Mount: mount, Keys: names, Token: token}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

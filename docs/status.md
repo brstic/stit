@@ -48,7 +48,6 @@ receives only the `refused` metric. The egress proxy runs as
 - An eBPF-based network layer. The independent layer is nftables, applied
   by the host agent; eBPF is only detected as a kernel capability.
 - Hardware keys for recovery.
-- A PKCS#11 HSM. Keys are files with mode 0600 or keys in HashiCorp Vault's transit engine.
 - A dedicated SIEM connector. There is only a signed webhook from the outbox.
 - The "ephemeral" profile (microVM, Firecracker), gVisor, rootless containers.
   For a `microvm` requirement the launcher always reports that the mechanism is
@@ -231,7 +230,7 @@ given here.
 | The same rule for export and asynchronous jobs | partial | `report.generate` exists. Export and an asynchronous job queue do not exist |
 | Example B — license: one entitlement per confirmed purchase | implemented | [internal/broker/licensing.go](../internal/broker/licensing.go); `TestT14InterruptedIssuanceYieldsOneLicense`, `TestT14OnlyAConfirmedPurchaseEarnsALicense` |
 | The signer itself checks the entitlement from an independent confirmation | implemented | [internal/broker/licsigner.go](../internal/broker/licsigner.go), `cmd/stit-license-signer`; payment confirmation of type `stit-payment+jwt` |
-| An HSM keeps the key | partial | The licence signer's key (and the control plane's and cosigner's keys) can be kept in HashiCorp Vault's transit engine and never leave it ([internal/keys/vault.go](../internal/keys/vault.go), `vault` in each configuration; tested against a real Vault in CI, `TestControlPlaneKeysInVault`). A PKCS#11 HSM is not supported |
+| An HSM keeps the key | implemented | The licence signer's, the control plane's and the cosigner's keys can stay in a PKCS#11 device behind `stit-hsm` ([hsm/](../hsm/), a separate module; contracts §15; `TestControlPlaneKeysInTheDevice`, `TestOnlyNamedUsersReachAKey`, against SoftHSM) or in HashiCorp Vault's transit engine ([internal/keys/vault.go](../internal/keys/vault.go), `TestControlPlaneKeysInVault`). No hardware device has been tried |
 | Interruption between signing and writing: reconciliation by stable ID | implemented | `TestT14ReconciliationFinishesWithoutSigning` |
 | A refund opens a revocation procedure | partial | The message `license.revocation_opened` goes to the outbox. The rest of the procedure is not implemented |
 | Databases, level 1: TCP tunnel and the existing DB role | implemented | `TestT16NormalFlows` (PostgreSQL through the tunnel when the database is available) |

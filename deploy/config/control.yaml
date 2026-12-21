@@ -43,6 +43,8 @@ keys:
     #   address: https://vault.example.internal:8200
     #   mount: transit
     #   keys: {grant: stit-grant, lease: stit-lease, revocation: stit-revocation, bundle: stit-bundle, audit: stit-audit}
+    # Or in a PKCS#11 device behind stit-hsm (hsm.yaml):
+    # hsm: {socket: /run/stit-hsm/sign.sock, keys: {grant: grant, lease: lease, revocation: revocation, bundle: bundle, audit: audit}}
 
 # User API: bearer tokens of the identity provider, served with TLS. Use the
 # certificate browsers and the CLI should trust (a public CA, or the

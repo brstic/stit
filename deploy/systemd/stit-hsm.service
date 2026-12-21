@@ -1,0 +1,64 @@
+# STIT signatures by keys in a PKCS#11 device.
+#
+#   /etc/stit/hsm.yaml        configuration (root:stit-hsm 0640)
+#   /etc/stit/keys/hsm.pin    stit-hsm 0600
+#
+# Not exercised on a server; the process itself is tested with SoftHSM.
+[Unit]
+Description=STIT signatures by keys in a PKCS#11 device
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=stit-hsm
+Group=stit-hsm
+ExecStartPre=/usr/local/bin/stit-hsm --config /etc/stit/hsm.yaml --check
+ExecStart=/usr/local/bin/stit-hsm --config /etc/stit/hsm.yaml
+Restart=on-failure
+RestartSec=2s
+RestartPreventExitStatus=2
+TimeoutStopSec=20s
+LimitNOFILE=4096
+
+ConfigurationDirectory=stit
+RuntimeDirectory=stit-hsm
+RuntimeDirectoryMode=0755
+
+# --- hardening -------------------------------------------------------------
+# No capabilities, no privilege gain, a read-only view of the system with a
+# private /tmp, and only the system calls an ordinary network service needs.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# The vendor's library needs its device (or its daemon's socket) and the user
+# ids of the callers: neither PrivateDevices nor PrivateUsers.
+PrivateDevices=no
+PrivateUsers=no
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

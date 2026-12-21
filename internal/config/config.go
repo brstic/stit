@@ -174,13 +174,34 @@ type Vault struct {
 	Token string            `yaml:"-"`
 }
 
-// holds reports whether every purpose is kept in Vault.
-func (v *Vault) holds(purposes ...string) bool {
-	if v == nil {
-		return false
+// HSM keeps signing keys in a PKCS#11 device behind the stit-hsm process on
+// this host.
+type HSM struct {
+	// Socket is stit-hsm's Unix socket.
+	Socket string `yaml:"socket"`
+	// Keys maps a key purpose to the name the key has in stit-hsm.
+	Keys map[string]string `yaml:"keys"`
+}
+
+func (h *HSM) check(p *problems, key string, v *Vault) {
+	if h == nil {
+		return
 	}
+	p.require(key+".socket", h.Socket)
+	for purpose, name := range h.Keys {
+		if name == "" {
+			p.add("%s.keys.%s names no key", key, purpose)
+		}
+		if v != nil && v.Keys[purpose] != "" {
+			p.add("the %s key is named in both hsm and vault", purpose)
+		}
+	}
+}
+
+// remote reports whether every purpose is kept in Vault or the HSM.
+func remote(v *Vault, h *HSM, purposes ...string) bool {
 	for _, p := range purposes {
-		if v.Keys[p] == "" {
+		if (v == nil || v.Keys[p] == "") && (h == nil || h.Keys[p] == "") {
 			return false
 		}
 	}
@@ -369,6 +390,8 @@ type Control struct {
 		Dir string `yaml:"dir"`
 		// Vault, when set, holds the keys it names instead of Dir.
 		Vault *Vault `yaml:"vault"`
+		// HSM, when set, holds the keys it names instead of Dir.
+		HSM *HSM `yaml:"hsm"`
 	} `yaml:"keys"`
 	// API is the user API: bearer authenticated, served with TLS. The
 	// certificate is whatever browsers and the CLI should trust; the CA
@@ -461,11 +484,12 @@ func (c *Control) Validate(dev bool) error {
 	checkName(&p, "trustDomain", c.TrustDomain)
 	c.Tracing.check(&p)
 	c.Keys.Vault.check(&p, "keys.vault")
+	c.Keys.HSM.check(&p, "keys.hsm", c.Keys.Vault)
 	if r := c.Audit.RetentionDays; r != 0 && (r < 30 || c.Audit.AnchorDir == "") {
 		p.add("audit.retentionDays must be 0 or at least 30, and needs audit.anchorDir")
 	}
 	c.Store.check(&p, "store", "STIT_DATABASE_URL")
-	if !c.Keys.Vault.holds("grant", "lease", "revocation", "bundle", "audit") {
+	if !remote(c.Keys.Vault, c.Keys.HSM, "grant", "lease", "revocation", "bundle", "audit") {
 		p.require("keys.dir", c.Keys.Dir)
 	}
 	checkListen(&p, "api.listen", c.API.Listen)
@@ -557,6 +581,8 @@ type Signer struct {
 	KeyDir string `yaml:"keyDir"`
 	// Vault, when it names "cosign", holds the key instead of KeyDir.
 	Vault *Vault `yaml:"vault"`
+	// HSM does the same for a PKCS#11 device behind stit-hsm.
+	HSM *HSM `yaml:"hsm"`
 	// ControlKeys are the release keys of the control plane: key id to
 	// public key (base64url). ControlKeysFile is a JSON file with the same
 	// map, as written by `stit keys generate`.
@@ -598,9 +624,10 @@ func (c *Signer) Validate(dev bool) error {
 	var p problems
 	checkName(&p, "trustDomain", c.TrustDomain)
 	c.Vault.check(&p, "vault")
+	c.HSM.check(&p, "hsm", c.Vault)
 	checkListen(&p, "listen", c.Listen)
 	c.TLS.check(&p, "tls", true)
-	if !c.Vault.holds("cosign") {
+	if !remote(c.Vault, c.HSM, "cosign") {
 		p.require("keyDir", c.KeyDir)
 	}
 	if len(c.ControlKeys) == 0 && c.ControlKeysFile == "" {
@@ -1122,6 +1149,8 @@ type LicenseSigner struct {
 	KeyDir string `yaml:"keyDir"`
 	// Vault, when it names "entitle", holds the key instead of KeyDir.
 	Vault *Vault `yaml:"vault"`
+	// HSM does the same for a PKCS#11 device behind stit-hsm.
+	HSM *HSM `yaml:"hsm"`
 	// LedgerKeys are the pinned keys of the payment ledger: key id to
 	// public key (base64url). LedgerKeysFile is a JSON file with that map.
 	LedgerKeys     map[string]string `yaml:"ledgerKeys"`
@@ -1150,9 +1179,10 @@ func (c *LicenseSigner) Validate() error {
 	var p problems
 	checkName(&p, "trustDomain", c.TrustDomain)
 	c.Vault.check(&p, "vault")
+	c.HSM.check(&p, "hsm", c.Vault)
 	checkListen(&p, "listen", c.Listen)
 	c.TLS.check(&p, "tls", true)
-	if !c.Vault.holds("entitle") {
+	if !remote(c.Vault, c.HSM, "entitle") {
 		p.require("keyDir", c.KeyDir)
 	}
 	if len(c.LedgerKeys) == 0 && c.LedgerKeysFile == "" {

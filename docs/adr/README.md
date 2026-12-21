@@ -22,3 +22,4 @@ discussion.
 | [0009](0009-rust-agents-go-control-plane.md) | Rust for the connector, host agent and sandbox launcher; Go for the control plane |
 | [0010](0010-deterministic-anomaly-detection.md) | Deterministic anomaly detection with a bounded automatic reaction |
 | [0011](0011-egress-proxy-resolves-names.md) | The egress proxy resolves names itself |
+| [0012](0012-sql-proxy-and-hsm-process.md) | The SQL proxy and the HSM process are programs of their own |

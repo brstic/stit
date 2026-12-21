@@ -38,7 +38,7 @@ func decodePublicMap(m map[string]string) (map[string]ed25519.PublicKey, error) 
 
 // NewSigner builds the cosigner from its configuration.
 func NewSigner(cfg *config.Signer) (*signer.Signer, error) {
-	key, err := loadKey(cfg.Vault, cfg.KeyDir, keys.Cosign)
+	key, err := loadKey(cfg.Vault, cfg.HSM, cfg.KeyDir, keys.Cosign)
 	if err != nil {
 		return nil, fmt.Errorf("cosign key: %w (create it with `stit keys generate`)", err)
 	}

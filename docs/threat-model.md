@@ -397,7 +397,10 @@ Vault's transit engine, where the private key never leaves Vault and the
 process holds only a token allowed to sign
 ([`internal/keys/vault.go`](../internal/keys/vault.go)). A key rotated in Vault
 behind the process's back is refused rather than used. Whoever holds that
-token can still sign while it is valid. A PKCS#11 HSM is not supported.
+token can still sign while it is valid. Keys can also stay in a PKCS#11
+device behind `stit-hsm` ([`hsm/`](../hsm/)): the services hold neither the
+PIN nor the vendor's library, and each user reaches only its own keys. A
+taken-over service can still ask for signatures by its keys while it runs.
 
 ## 6. Residual risks
 

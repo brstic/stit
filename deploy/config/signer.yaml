@@ -22,6 +22,8 @@ keyDir: /etc/stit/keys
 # vault:
 #   address: https://vault.example.internal:8200
 #   keys: {cosign: stit-cosign}
+# Or in a PKCS#11 device behind stit-hsm (hsm.yaml):
+# hsm: {socket: /run/stit-hsm/sign.sock, keys: {cosign: cosign}}
 
 # Release keys of the control plane: key id -> public key (base64url).
 # `stit keys generate` writes the file (signer/control-keys.json).

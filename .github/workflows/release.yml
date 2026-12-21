@@ -36,6 +36,7 @@ jobs:
           done
           (cd extauthz && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/stit-extauthz ./cmd/stit-extauthz)
           (cd sqlproxy && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/stit-sqlproxy ./cmd/stit-sqlproxy)
+          (cd hsm && CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o ../dist/stit-hsm ./cmd/stit-hsm)
           (cd terraform && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/terraform-provider-stit .)
           (cd agent && cargo build --release --locked -p stit-connector -p stit-agent -p stit-sandbox)
           cp agent/target/release/stit-connector agent/target/release/stit-agent agent/target/release/stit-sandbox dist/

@@ -1,0 +1,27 @@
+# stit-hsm: signatures by Ed25519 keys inside a PKCS#11 device (HSM, smart
+# card, SoftHSM). One process per host loads the vendor's library and holds
+# the PIN; the services ask it over a Unix socket, each only for its keys.
+#
+#   stit-hsm --config /etc/stit/hsm.yaml generate cosign     create a key
+#   stit keys public --hsm-socket /run/stit-hsm/sign.sock --name cosign cosign > cosign.json
+#   stit keys trust --trust-domain stit.example -o trust.json *.json
+#
+# In the configuration of the service that uses the key:
+#   signer.yaml:  hsm: {socket: /run/stit-hsm/sign.sock, keys: {cosign: cosign}}
+
+module: /usr/lib/softhsm/libsofthsm2.so
+token: stit
+# The PIN: STIT_HSM_PIN, or a file only this user can read.
+pinFile: /etc/stit/keys/hsm.pin
+socket: /run/stit-hsm/sign.sock
+
+keys:
+  cosign:
+    # Label of the key pair on the token. Its private half must be sensitive
+    # and not extractable; anything else is refused.
+    label: stit-cosign
+    # Numeric user ids that may sign with it (id -u stit-signer).
+    users: [972]
+
+health:
+  listen: 127.0.0.1:9097
