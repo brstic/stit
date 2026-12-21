@@ -280,7 +280,7 @@ account is in [docs/status.md](docs/status.md); the most important:
 - the SQL proxy speaks PostgreSQL only, and its rule applies per service, not per person; no UDP or industrial protocols, no microVM isolation profile;
 - no desktop or mobile client (there is the CLI and client libraries for Go, Python, TypeScript, PHP, Java and .NET);
 - no rollout halt on a latency rise (rollouts halt on rejection, silence or a rise in refusals);
-- releases carry an SBOM and Sigstore signatures but no SLSA provenance; no multi-region database replication, no independent security review, and no 24-hour soak run (two hours are run every week).
+- database failover is drilled on one machine, not between regions; no independent security review, and no 24-hour soak run (two hours are run every week).
 
 ## Documentation
 
@@ -290,6 +290,7 @@ account is in [docs/status.md](docs/status.md); the most important:
 | [docs/contracts.md](docs/contracts.md) | wire formats: grants, bundles, lease, revocation, tunnel, events |
 | [api/openapi.yaml](api/openapi.yaml) | control plane API |
 | [docs/threat-model.md](docs/threat-model.md) | threats, controls and the tests that prove them, residual risks |
+| [docs/recovery.md](docs/recovery.md) | what to do when the database is lost, and what the drill measured |
 | [docs/failure-matrix.md](docs/failure-matrix.md) | what every enforcement point does when something disappears |
 | [docs/status.md](docs/status.md) | implementation status against the specification |
 | [docs/adr](docs/adr) | architecture decisions and rejected alternatives |

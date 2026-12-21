@@ -60,6 +60,10 @@ func run(addr, uiDir string, soak time.Duration, log *slog.Logger) error {
 	// to the present, so what the console shows has a believable history.
 	h := control.NewHarness(nil, started.Add(-storyLength))
 	h.Server.Log = log
+	// Passkeys need a name, not an address: they work at
+	// http://localhost:PORT, which browsers take for a secure origin.
+	h.Server.Config.WebAuthn = &control.WebAuthnConfig{RPID: "localhost", RPDisplayName: "STIT demo",
+		RPOrigins: []string{fmt.Sprintf("http://localhost:%d", ln.Addr().(*net.TCPAddr).Port)}}
 
 	signIn, err := newSignIn(h, origin+"/idp")
 	if err != nil {

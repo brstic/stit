@@ -58,10 +58,8 @@ receives only the `refused` metric. The egress proxy runs as
 - The right to send email by a named template.
 - Kubernetes admission checks and CNI integration.
 - A data export operation with time-limited access.
-- Multi-region PostgreSQL replication and regional recovery with measured
-  RTO/RPO.
+- A recovery drill between real regions (the failover drill runs on one machine).
 - A desktop or mobile client application. There are a CLI and a Go library.
-- An SLSA provenance attestation (releases carry an SBOM and Sigstore signatures).
 - `security.txt` (the vulnerability reporting process is [SECURITY.md](../SECURITY.md)).
 - An agent update channel with protection against rollback to a vulnerable
   version.
@@ -397,9 +395,9 @@ helper modules.
 | Local evaluation p99 up to 3 ms | implemented | `TestEvaluationLatency` fails above 3 ms (5,000 evaluations, one machine) |
 | Critical revocation p99 up to 10 s | partial | `TestT15ZoneOutageAccess` and `TestT09…` require the flow to be cut within 10 s. That is one sample per run, not p99 |
 | A cut-off critical connector: at most 60 s | implemented | `lease.MaxTTL` is 60 s at the issuer and the verifier; `TestT10ControlLinkLost`, `TestLease`, `critical_services_need_a_lease` |
-| Regional recovery: RTO 30 min, RPO 5 min | not implemented | No procedure and no measurement |
+| Regional recovery: RTO 30 min, RPO 5 min | partial | [recovery.md](recovery.md) is the procedure; `TestDatabaseFailoverLosesNothingConfirmed` measures it with two PostgreSQL servers (no confirmed write lost with a synchronous standby), `TestDatabaseFailoverThatLostWritesIsNoticed` shows that lost writes are noticed. Not drilled across real regions |
 | Binding operations without a double effect | implemented | `TestT06OneGrantOneBindingResult`, `TestT14InterruptedIssuanceYieldsOneLicense`, `TestT15ZoneOutageKeepsConfirmedObligations` |
-| Synchronous quorum confirmation for revocations | not implemented | A single PostgreSQL database; replication is a deployment matter |
+| Synchronous quorum confirmation for revocations | implemented by deployment | With `synchronous_standby_names` a revocation is confirmed only when the standby holds it; the last one before a crash survives the failover (`TestDatabaseFailoverLosesNothingConfirmed`) |
 | Blocking until reconciliation when evidence of continuity is missing | implemented | `state_inconsistent` and `POST /v1/recovery/reconcile`; `TestT12RestoredControlPlaneIssuesNothingUntilReconciled`, `TestT12RestoredConnectorDoesNoWorkUntilConfirmed` |
 
 ### §10.2 Reference load test
@@ -435,7 +433,7 @@ Behaviour per enforcement point, reason codes and tests are in
 | Locked dependencies | implemented | `go.sum`, `agent/Cargo.lock`, `ui/pnpm-lock.yaml` |
 | CI | implemented | [.github/workflows/ci.yml](../.github/workflows/ci.yml): Rust, Go with PostgreSQL, T04 under root, console |
 | Isolated build jobs with a short-lived identity | not implemented | CI has no specific isolation or identity measures |
-| SBOM, provenance verification, release signing | implemented | [release.yml](../.github/workflows/release.yml): SPDX SBOM, SHA-256 sums and keyless Sigstore signatures of every file. No SLSA provenance attestation |
+| SBOM, provenance verification, release signing | implemented | [release.yml](../.github/workflows/release.yml): SPDX SBOM, SHA-256 sums and keyless Sigstore signatures of every file. SLSA v1 provenance is attested for every file |
 | The agent accepts only signed declarative changes, no remote commands | implemented | The only input is a bundle with a signature threshold; `without_a_valid_bundle_nothing_is_authorised` |
 | A privileged helper verifies the local caller | not implemented | There is no such helper |
 | An update channel with protection against version rollback | not implemented | There is only `minAgentVersion` in the bundle (`bundle_agent_too_old`) |

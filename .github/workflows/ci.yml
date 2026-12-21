@@ -285,6 +285,28 @@ jobs:
           go vet ./...
           go test -count=1 -v ./...
 
+  failover:
+    name: Database failover drill (two PostgreSQL servers)
+    runs-on: ubuntu-24.04
+    needs: agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-linux-amd64
+          path: agent/target/release
+      - run: chmod +x agent/target/release/stit-*
+      - name: Drill
+        run: |
+          set -o pipefail
+          export STIT_PG_BINDIR=$(ls -d /usr/lib/postgresql/*/bin | tail -1)
+          go test -race -count=1 -v -run TestDatabaseFailover ./internal/lab/ | tee drill.log
+          if grep -q -- "--- SKIP" drill.log; then echo "the drill did not run"; exit 1; fi
+          grep "database lost" drill.log >> "$GITHUB_STEP_SUMMARY"
+
   load:
     name: Reference load (Linux, 20,000 flows)
     runs-on: ubuntu-24.04
@@ -353,3 +375,8 @@ jobs:
         run: pnpm test
       - working-directory: ui
         run: pnpm build
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Passkey ceremony in Chrome, console against the control plane
+        run: scripts/passkey-e2e.sh

@@ -59,11 +59,16 @@ func newSignIn(h *control.Harness, issuer string) (*signIn, error) {
 	s := &signIn{h: h, static: h.Server.Auth}
 	s.open.Store(true)
 	var users []devidp.User
+	listed := map[string]bool{}
 	for _, p := range h.Tokens {
 		if p.Tenant != tenant {
 			continue
 		}
 		name := displayName(p.Subject)
+		if listed[p.Tenant+"/"+p.Subject] {
+			continue // the harness has a second session of one person
+		}
+		listed[p.Tenant+"/"+p.Subject] = true
 		users = append(users, devidp.User{Subject: p.Subject, Name: name, Tenant: p.Tenant, Groups: p.Groups, Roles: p.Roles, StitRoles: p.StitRoles, AMR: p.AMR, Risk: p.Risk})
 		s.users = append(s.users, demoUser{Subject: p.Subject, Name: name, Groups: orEmpty(p.Groups), Roles: orEmpty(p.Roles), StitRoles: orEmpty(p.StitRoles), StrongAuth: p.StrongAuth()})
 	}

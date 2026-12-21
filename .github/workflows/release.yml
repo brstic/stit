@@ -57,6 +57,28 @@ jobs:
             case "$f" in *.sigstore.json) continue;; esac
             cosign sign-blob --yes --bundle "$f.sigstore.json" "$f" >/dev/null
           done
+      # SLSA v1 provenance: which source, workflow and run made each file,
+      # signed with the same workflow identity.
+      - name: Attest provenance
+        env:
+          SOURCE: git+https://github.com/${{ github.repository }}@${{ github.ref }}
+          RUN: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          jq -n --arg repo "https://github.com/$GITHUB_REPOSITORY" --arg ref "$GITHUB_REF" --arg source "$SOURCE" --arg sha "$GITHUB_SHA" --arg run "$RUN" --arg event "$GITHUB_EVENT_NAME" '{
+            buildDefinition: {
+              buildType: "https://actions.github.io/buildtypes/workflow/v1",
+              externalParameters: {workflow: {ref: $ref, repository: $repo, path: ".github/workflows/release.yml"}},
+              internalParameters: {github: {event_name: $event}},
+              resolvedDependencies: [{uri: $source, digest: {gitCommit: $sha}}]
+            },
+            runDetails: {builder: {id: "https://github.com/actions/runner/github-hosted"}, metadata: {invocationId: $run}}
+          }' > /tmp/provenance.json
+          cd dist
+          for f in *; do
+            case "$f" in *.sigstore.json) continue;; esac
+            cosign attest-blob --yes --type slsaprovenance1 --predicate /tmp/provenance.json --bundle "$f.provenance.sigstore.json" "$f" >/dev/null
+          done
       - name: Verify the signatures just made
         run: |
           set -euo pipefail
@@ -66,7 +88,15 @@ jobs:
             cosign verify-blob --bundle "$f.sigstore.json" \
               --certificate-identity "$id" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com "$f"
+            cosign verify-blob-attestation --type slsaprovenance1 --bundle "$f.provenance.sigstore.json" \
+              --certificate-identity "$id" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$f"
           done
+          # An attestation of one file must not pass for another.
+          if cosign verify-blob-attestation --type slsaprovenance1 --bundle stit.provenance.sigstore.json \
+              --certificate-identity "$id" --certificate-oidc-issuer https://token.actions.githubusercontent.com stit-control 2>/dev/null; then
+            echo "an attestation passed for another file"; exit 1
+          fi
           {
             echo "### Signed artifacts"
             echo '```'
