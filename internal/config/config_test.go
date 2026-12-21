@@ -141,6 +141,13 @@ func TestControlValidation(t *testing.T) {
 			c.Outbox.Webhook.URL = "http://hooks.example/x"
 			c.Outbox.WebhookSecret = "0123456789abcdef"
 		},
+		"export over http": func(c *Control) { c.Audit.Export = AuditExport{Format: "ndjson", URL: "http://siem.example"} },
+		"export, no token": func(c *Control) { c.Audit.Export = AuditExport{Format: "splunk-hec", URL: "https://siem.example"} },
+		"export, no port":  func(c *Control) { c.Audit.Export = AuditExport{Format: "syslog", Address: "siem.example"} },
+		"export, no key": func(c *Control) {
+			c.Audit.Export = AuditExport{Format: "syslog", Address: "siem.example:6514", TLS: TLSFiles{Cert: "x"}}
+		},
+		"export, unknown":   func(c *Control) { c.Audit.Export.Format = "carrier-pigeon" },
 		"unknown sink":      func(c *Control) { c.Outbox.Sink = "kafka" },
 		"dev users no dev":  func(c *Control) { c.Dev.Users = []DevUser{{Subject: "x", Tenant: "y"}} },
 		"bad listen":        func(c *Control) { c.API.Listen = "8443" },

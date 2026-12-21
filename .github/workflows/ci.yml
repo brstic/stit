@@ -347,6 +347,19 @@ jobs:
           go vet ./...
           go test -count=1 -v ./...
 
+  siem:
+    name: Audit export to a SIEM (rsyslog, TLS)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -q && sudo apt-get install -qy rsyslog rsyslog-gnutls
+      # Ubuntu confines rsyslogd to its own directories.
+      - run: sudo aa-disable /usr/sbin/rsyslogd || sudo ln -sf /etc/apparmor.d/usr.sbin.rsyslogd /etc/apparmor.d/disable/ && sudo apparmor_parser -R /etc/apparmor.d/usr.sbin.rsyslogd || true
+      - run: scripts/siem-rsyslog.sh
+
   update:
     name: Update channel (systemd)
     runs-on: ubuntu-24.04

@@ -48,7 +48,6 @@ receives only the `refused` metric. The egress proxy runs as
 - An eBPF-based network layer. The independent layer is nftables, applied
   by the host agent; eBPF is only detected as a kernel capability.
 - Hardware keys for recovery.
-- A dedicated SIEM connector. There is only a signed webhook from the outbox.
 - gVisor and rootless containers.
 - eBPF monitoring of processes and network connections.
 - A protocol proxy for databases other than PostgreSQL.
@@ -118,7 +117,7 @@ given here.
 | CLI | implemented | [internal/cli](../internal/cli/cli.go), `cmd/stit` |
 | Terraform provider | implemented | [terraform/](../terraform/): `stit_policy` (propose), `stit_release` (release an approved revision), data source `stit_policy_revision`; approval stays with a person. `TestAccPolicyLifecycle` runs real Terraform (CI) and OpenTofu against a control plane |
 | OpenTelemetry, Prometheus | implemented | Prometheus `/metrics` on every service's health listener (`stit_up`, `stit_ready`, `stit_events_total{event=…}` per reason code, runtime, version; `TestHealth`, smoke test). OpenTelemetry traces over OTLP/HTTP JSON from the control plane, gateway, broker and egress proxy with W3C `traceparent` ([internal/trace](../internal/trace/trace.go), `tracing` in each configuration): the gateway starts its own trace for every internet request and gives the application its own context, never the caller's (`TestTheApplicationContinuesTheGatewaysTrace`, `TestPublicListenersStartTheirOwnTraces`). Spans carry no user data. The relay and the Rust connector do not emit spans |
-| SIEM export | partial | The outbox delivers messages to a signed webhook (`Stit-Signature`, HMAC-SHA256). Topics sent: `breakglass`, `license.issued`, `license.revocation_opened`, `order.refunded`. The audit trail is not exported in full |
+| SIEM export | implemented | `audit.export`: the whole trail in order, at least once, as syslog over TLS, NDJSON or Splunk HEC ([export.go](../internal/audit/export.go)); retention does not delete what has not arrived; `TestExportSendsEverythingInOrder`, and against a real rsyslog in CI ([siem-rsyslog.sh](../scripts/siem-rsyslog.sh)). Splunk itself was not tested. Notices still go through the signed webhook of the outbox |
 
 ### §3.2 Topologies
 
@@ -481,7 +480,7 @@ listed.
 | 2 · Private access | implemented | Connector, relay, OIDC, mTLS, authorisation, revocation, audit trail; T01, T02, T10, T11 |
 | 3 · Isolation and public gateway | partial | The gateway and the "isolated" profile exist; T03 and T04. The egress proxy runs as `stit-egress`; the host agent applies the nftables chains; the systemd unit is only generated. T16 was not run on PHP, Node and a native service, but on stand-in services in the test |
 | 4 · Operations and budgets | implemented | Order and license broker, delegation, budgets, idempotency; T05–T09, T14 |
-| 5 · Resilience | partial | Several zones, organisation isolation, recovery after a database restore; T12, T13, T15. SIEM is only a webhook; controlled upgrades and capacity measurement do not exist |
+| 5 · Resilience | partial | Several zones, organisation isolation, recovery after a database restore; T12, T13, T15. controlled upgrades and capacity measurement do not exist |
 | 6 · Independent validation | not implemented | No pilot environment and no review in the repository |
 | §13.2 Staged rollout 5%, 25%, 100% | implemented | `Stages` (5, 25, 100 by default), `Soak`; `TestStagedRolloutHaltsOnRejection` |
 | §13.2 Automatic halt: error rise of 0.5 p.p. or p99 growth over 20% | partial | Latency: gateway and broker report decision times, and a p99 growth over 20 % halts (from 2,000 decisions and 5 ms; `TestRolloutHaltsWhenTheCandidateIsSlower`); the application's own response time is not measured. Refusals: a rise of 0.5 p.p. halts when it is no chance and holds against both the same instances before and the stable ones (`TestASmallRiseOfRefusals`); a coarser rule needs only 200 events (`TestRolloutHaltsWhenTheCandidateRefusesMore`) |

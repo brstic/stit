@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -294,7 +295,7 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 		BundleTTL: cfg.BundleTTL.D(), LeaseTTL: cfg.LeaseTTL.D(),
 		Stages: cfg.Rollout.Stages, Soak: cfg.Rollout.Soak.D(), SilenceHalt: cfg.Rollout.SilenceHalt.D(),
 		MinAgentVersion: cfg.MinAgentVersion, PrivilegedFreshness: cfg.PrivilegedFreshness.D(), MaxDelegationDepth: cfg.MaxDelegationDepth,
-		Relays: cfg.Relays, SCIMTokens: scimTokens, TenantEnvironments: tenantEnvs, WebAuthn: webAuthn,
+		AuditExport: cfg.Audit.Export.Format != "", Relays: cfg.Relays, SCIMTokens: scimTokens, TenantEnvironments: tenantEnvs, WebAuthn: webAuthn,
 	}, st, auth, k, cosigner)
 	srv.Log = log
 	if cfg.Audit.AnchorDir != "" {
@@ -379,6 +380,24 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 			})
 		})
 	}
+	if x := cfg.Audit.Export; x.Format != "" {
+		sink, err := auditSink(x, log)
+		if err != nil {
+			return fmt.Errorf("audit.export: %w", err)
+		}
+		exp := &audit.Exporter{Store: st, Sink: sink, Clock: time.Now}
+		g.Go("audit export", func(ctx context.Context) error {
+			return Every(ctx, x.Interval.Or(5*time.Second), log, "audit export", func(ctx context.Context) error {
+				var first error
+				for _, t := range known.tenants() {
+					if _, err := exp.Run(ctx, t); err != nil && first == nil {
+						first = fmt.Errorf("tenant %s: %w", t, err)
+					}
+				}
+				return first
+			})
+		})
+	}
 	ob := &outbox{store: st, log: log, sink: cfg.Outbox.Sink, url: cfg.Outbox.Webhook.URL, secret: []byte(cfg.Outbox.WebhookSecret),
 		client: &http.Client{Timeout: 10 * time.Second}}
 	g.Go("outbox", func(ctx context.Context) error {
@@ -394,6 +413,32 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 	}
 	log.Info("stit-control is ready", "trustDomain", cfg.TrustDomain, "store", cfg.Store.Driver, "dev", opt.Dev, "version", Version)
 	return g.Wait()
+}
+
+// auditSink builds the way to the SIEM.
+func auditSink(x config.AuditExport, log *slog.Logger) (audit.Sink, error) {
+	t := &tls.Config{MinVersion: tls.VersionTLS12}
+	if x.TLS.CA != "" {
+		pool, err := LoadPool(x.TLS.CA)
+		if err != nil {
+			return nil, err
+		}
+		t.RootCAs = pool
+	}
+	if x.TLS.Set() {
+		k, err := LoadKeypair(x.TLS)
+		if err != nil {
+			return nil, err
+		}
+		k.Log = log
+		t.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return k.Get(), nil }
+	}
+	if x.Format == "syslog" {
+		host, _ := os.Hostname()
+		return &audit.SyslogSink{Address: x.Address, TLS: t, Host: host, MaxMessage: x.MaxMessage}, nil
+	}
+	return &audit.HTTPSink{URL: x.URL, Authorization: x.Authorization, HEC: x.Format == "splunk-hec",
+		Client: &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: t, ForceAttemptHTTP2: true, IdleConnTimeout: 90 * time.Second}}}, nil
 }
 
 // outbox delivers messages the control plane wrote together with the change

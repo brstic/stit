@@ -425,6 +425,8 @@ type Control struct {
 		// up to an anchored checkpoint (at least 30; 0 keeps everything).
 		// Needs anchorDir: the checkpoints vouch for the deleted part.
 		RetentionDays int `yaml:"retentionDays"`
+		// Export copies the whole trail to a SIEM.
+		Export AuditExport `yaml:"export"`
 	} `yaml:"audit"`
 	Outbox struct {
 		// Sink is "log" (one JSON log line per message) or "webhook".
@@ -467,12 +469,56 @@ type Control struct {
 	} `yaml:"dev"`
 }
 
+// AuditExport says where the audit trail goes. Events that have not arrived
+// there are not deleted under retention.
+type AuditExport struct {
+	// Format is "ndjson" or "splunk-hec" (both to URL), "syslog" (RFC 5424
+	// over TLS, to Address), or empty for no export.
+	Format  string `yaml:"format"`
+	URL     string `yaml:"url"`
+	Address string `yaml:"address"`
+	// TLS names the CA of the receiver (default: the system's) and an
+	// optional client certificate.
+	TLS        TLSFiles `yaml:"tls"`
+	Interval   Duration `yaml:"interval"`
+	MaxMessage int      `yaml:"maxMessage"`
+	// Authorization is the header's value; from STIT_AUDIT_EXPORT_AUTHORIZATION
+	// only.
+	Authorization string `yaml:"-"`
+}
+
+func (e AuditExport) check(p *problems) {
+	switch e.Format {
+	case "":
+	case "ndjson", "splunk-hec":
+		if u, err := url.Parse(e.URL); err != nil || u.Scheme != "https" || u.Host == "" {
+			p.add("audit.export.url must be an https URL")
+		}
+		if e.Format == "splunk-hec" && e.Authorization == "" {
+			p.add("the splunk-hec format needs STIT_AUDIT_EXPORT_AUTHORIZATION (\"Splunk <token>\")")
+		}
+	case "syslog":
+		if h, port, err := net.SplitHostPort(e.Address); err != nil || h == "" || port == "" {
+			p.add("audit.export.address must be host:port")
+		}
+	default:
+		p.add("audit.export.format must be \"ndjson\", \"splunk-hec\" or \"syslog\"")
+	}
+	if (e.TLS.Cert == "") != (e.TLS.Key == "") {
+		p.add("audit.export.tls needs both cert and key, or neither")
+	}
+	if e.MaxMessage != 0 && e.MaxMessage < 1024 {
+		p.add("audit.export.maxMessage must be at least 1024")
+	}
+}
+
 // ApplyEnv applies the environment overrides.
 func (c *Control) ApplyEnv(env Getenv) {
 	if v := env("STIT_DATABASE_URL"); v != "" {
 		c.Store.URL = v
 	}
 	c.Outbox.WebhookSecret = env("STIT_OUTBOX_WEBHOOK_SECRET")
+	c.Audit.Export.Authorization = env("STIT_AUDIT_EXPORT_AUTHORIZATION")
 	if c.Keys.Vault != nil {
 		c.Keys.Vault.Token = env("STIT_VAULT_TOKEN")
 	}
@@ -489,6 +535,7 @@ func (c *Control) Validate(dev bool) error {
 	if r := c.Audit.RetentionDays; r != 0 && (r < 30 || c.Audit.AnchorDir == "") {
 		p.add("audit.retentionDays must be 0 or at least 30, and needs audit.anchorDir")
 	}
+	c.Audit.Export.check(&p)
 	c.Store.check(&p, "store", "STIT_DATABASE_URL")
 	if !remote(c.Keys.Vault, c.Keys.HSM, "grant", "lease", "revocation", "bundle", "audit") {
 		p.require("keys.dir", c.Keys.Dir)

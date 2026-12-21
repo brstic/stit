@@ -763,7 +763,8 @@ const MinAuditRetention = 30 * 24 * time.Hour
 
 // PruneAudit deletes an organisation's audit events older than keep, up to
 // the newest anchored checkpoint among them, so that verification can start
-// at that checkpoint. It returns how many events were deleted.
+// at that checkpoint. With an export to a SIEM, events it has not taken stay.
+// It returns how many events were deleted.
 func (s *Server) PruneAudit(ctx context.Context, tenant string, keep time.Duration) (int, error) {
 	if keep < MinAuditRetention {
 		return 0, fmt.Errorf("control: audit retention below %v", MinAuditRetention)
@@ -783,9 +784,13 @@ func (s *Server) PruneAudit(ctx context.Context, tenant string, keep time.Durati
 		if err != nil {
 			return err
 		}
+		exported, _, err := audit.Exported(tx)
+		if err != nil {
+			return err
+		}
 		for i := len(cps) - 1; i >= 0; i-- {
 			cp, err := audit.Open(cps[i], root)
-			if err != nil || cp.Tenant != tenant || cp.Seq <= done {
+			if err != nil || cp.Tenant != tenant || cp.Seq <= done || s.Config.AuditExport && cp.Seq > exported.Through {
 				continue
 			}
 			evs, err := tx.ListAudit(store.AuditQuery{AfterSeq: cp.Seq - 1, Limit: 1})

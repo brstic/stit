@@ -509,6 +509,11 @@ source's sequence number, so a gap is visible (`audit.gap`).
 `GET /v1/audit/verify` checks the chain and the checkpoints. A checkpoint is a
 DSSE envelope signed with the `audit` key and appended to an independent store.
 
+**Export.** With `audit.export` the control plane copies the whole trail to a
+SIEM, per organisation and in order (syslog over TLS, NDJSON or Splunk HEC). A
+cursor in the database moves only after the receiver took the batch, so events
+can repeat but not go missing; retention waits for the cursor.
+
 **Outbox.** A change, its audit trail record and the message for another
 system are created in the same transaction, or not at all.
 

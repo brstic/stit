@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/brstic/stit/internal/audit"
 	"github.com/brstic/stit/internal/store"
 )
 
@@ -28,6 +29,10 @@ func TestAuditRetentionKeepsTheTrailVerifiable(t *testing.T) {
 		retention(t, pg)
 	})
 }
+
+type discard struct{}
+
+func (discard) Send(context.Context, []store.AuditEvent) error { return nil }
 
 func retention(t *testing.T, st store.Store) {
 	ctx := context.Background()
@@ -66,6 +71,15 @@ func retention(t *testing.T, st store.Store) {
 	// Below the floor nothing happens.
 	if _, err := h.Server.PruneAudit(ctx, "workshop", 10*24*time.Hour); err == nil {
 		t.Fatal("a 10-day retention was accepted")
+	}
+	// What the SIEM has not taken is not deleted, however old.
+	h.Server.Config.AuditExport = true
+	if n, err := h.Server.PruneAudit(ctx, "workshop", 30*24*time.Hour); err != nil || n != 0 {
+		t.Fatalf("pruned %d events the SIEM does not have, %v", n, err)
+	}
+	exp := &audit.Exporter{Store: h.Store, Clock: h.Now, Sink: discard{}}
+	if n, err := exp.Run(ctx, "workshop"); err != nil || n < 19 {
+		t.Fatalf("exported %d, %v", n, err)
 	}
 	// 30 days: the newest anchored checkpoint among old events is 10.
 	n, err := h.Server.PruneAudit(ctx, "workshop", 30*24*time.Hour)

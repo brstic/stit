@@ -93,6 +93,8 @@ type Config struct {
 	// AnomalyOff turns the automatic anomaly reaction off (findings are not
 	// produced, no budget is reduced).
 	AnomalyOff bool
+	// AuditExport keeps events the SIEM has not taken out of retention.
+	AuditExport bool
 	// MaxDelegationDepth bounds chains of delegated tasks.
 	MaxDelegationDepth int
 	// Relays are the relay addresses handed to clients.

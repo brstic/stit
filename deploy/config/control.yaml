@@ -113,6 +113,16 @@ audit:
   # old events, so the trail still verifies from there; the database itself
   # refuses to delete events younger than 30 days.
   retentionDays: 0
+  # The whole trail, in order, to a SIEM. At least once: drop repeats by "id".
+  # Each event carries the hash of the chain, so the copy can be verified.
+  # Events that have not arrived are not deleted under retention.
+  # export:
+  #   format: syslog              # RFC 5424 over TLS; or ndjson, splunk-hec
+  #   address: siem.example.com:6514
+  #   maxMessage: 8192            # larger events go without their detail
+  #   # url: https://siem.example.com/ingest        (ndjson, splunk-hec)
+  #   # The Authorization header comes from STIT_AUDIT_EXPORT_AUTHORIZATION.
+  #   tls: {ca: /etc/stit/siem-ca.crt}
 
 outbox:
   # "log": one JSON log line per message. "webhook": POST to webhook.url,
