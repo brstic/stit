@@ -411,14 +411,27 @@ func TestPsqlWorksUnderAReadingRule(t *testing.T) {
 		t.Skip("psql is not installed")
 	}
 	l := start(t, "{groups: [read], maxRows: 5000, maxRowsPerConnection: 20000, maxBytesPerConnection: 10000000, statementTimeoutSeconds: 10}", nil)
-	run := func(sql string) (string, error) {
-		out, err := exec.Command(psql, "-X", "-v", "ON_ERROR_STOP=1", "-At", "-c", sql, l.dsn).CombinedOutput()
+	runOn := func(dsn, sql string) (string, error) {
+		out, err := exec.Command(psql, "-X", "-v", "ON_ERROR_STOP=1", "-At", "-c", sql, dsn).CombinedOutput()
 		return string(out), err
 	}
+	run := func(sql string) (string, error) { return runOn(l.dsn, sql) }
+	compared := 0
 	for _, meta := range []string{`\d ` + l.table, `\dt+`, `\l`, `\du`, `\df ` + l.table + `*`, `\dn+`, `\copy ` + l.table + ` to /dev/null`} {
-		if out, err := run(meta); err != nil {
-			t.Errorf("%s: %v %s", meta, err, out)
+		// An older psql cannot describe a newer server; what works
+		// directly must work through the proxy, with the same answer.
+		direct, err := runOn(l.direct, meta)
+		if err != nil {
+			t.Logf("%s does not work without the proxy either: %s", meta, direct)
+			continue
 		}
+		compared++
+		if out, err := run(meta); err != nil || out != direct {
+			t.Errorf("%s: %v %s, directly %s", meta, err, out, direct)
+		}
+	}
+	if compared < 4 {
+		t.Fatalf("only %d descriptions could be compared", compared)
 	}
 	if out, err := run("SELECT note FROM " + l.table + " WHERE id = 3"); err != nil || strings.TrimSpace(out) != "row 3" {
 		t.Errorf("select: %v %s", err, out)

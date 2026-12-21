@@ -33,6 +33,10 @@ func start(c *run.Cmd) error {
 	if err != nil {
 		return err
 	}
+	// Loading the parser takes seconds; no client should wait for it.
+	if _, r := sqlproxy.Check("SELECT 1", sqlproxy.NewAllowed([]string{sqlproxy.Read})); r != nil {
+		return fmt.Errorf("the SQL parser does not work: %w", r)
+	}
 	p := &sqlproxy.Proxy{Source: pt.Source, Events: pt.Events, Log: c.Log}
 	type listener struct {
 		ln net.Listener
