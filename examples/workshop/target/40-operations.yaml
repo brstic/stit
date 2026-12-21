@@ -103,3 +103,52 @@ spec:
   limits: {maxAmount: 5000000, approvalAbove: 500000, approver: "role:support-lead", tenantAmountPerDay: 50000000}
   binding: true
   onDependencyFailure: deny
+---
+# The shop names an order and a message. Who gets it and what it says is not
+# in its hands: the recipient is the confirmed address on record.
+apiVersion: stit/v1
+kind: OperationPolicy
+metadata: {tenant: workshop, environment: production, name: send-order-mail}
+spec:
+  workload: shop-web
+  principal: authenticated-customer
+  operation: mail.send
+  resource: order
+  checks: [tenant_matches_verified_identity, owner_matches_verified_subject, recipient_confirmed]
+  grant: {audience: orders-broker, ttlSeconds: 30, maxUses: 1, bindToClientKey: true}
+  result: {maxRows: 1, fields: [message_id, status]}
+  budgets: {principalPerMinute: 5, tenantPerMinute: 300}
+  binding: true
+  onDependencyFailure: deny
+---
+# An export is an operation of its own. Its amount is a number of rows: more
+# than 500 need the lead's confirmation, and a day has a total.
+apiVersion: stit/v1
+kind: OperationPolicy
+metadata: {tenant: workshop, environment: production, name: create-order-export}
+spec:
+  workload: orders-api
+  principal: role:analyst
+  operation: export.create
+  resource: export-source
+  checks: [tenant_matches_verified_identity, amount_within_limit]
+  grant: {audience: orders-broker, ttlSeconds: 30, maxUses: 1, bindToClientKey: true}
+  result: {maxRows: 1, fields: [export_id, rows, expires_at, order_id, day, status, total, currency]}
+  budgets: {principalPerMinute: 5, tenantPerMinute: 20}
+  limits: {maxAmount: 10000, approvalAbove: 500, approver: "role:support-lead", tenantAmountPerDay: 50000}
+  binding: true
+  onDependencyFailure: deny
+---
+apiVersion: stit/v1
+kind: OperationPolicy
+metadata: {tenant: workshop, environment: production, name: read-own-export}
+spec:
+  workload: orders-api
+  principal: role:analyst
+  operation: export.read
+  resource: export
+  checks: [tenant_matches_verified_identity, owner_matches_verified_subject]
+  grant: {audience: orders-broker, ttlSeconds: 30, maxUses: 1, bindToClientKey: true}
+  result: {maxRows: 10000, fields: [order_id, day, status, total, currency], maxBytes: 8388608}
+  budgets: {principalPerMinute: 10, tenantPerMinute: 60}
+  onDependencyFailure: deny

@@ -436,3 +436,27 @@ allow:
 		t.Fatal("a signer that answers nobody in particular was accepted")
 	}
 }
+
+func TestBrokerMailConfiguration(t *testing.T) {
+	good := func() *Mail {
+		return &Mail{SMTP: "smtp.example.test:587", From: "shop@example.test", Username: "u", Password: "p", Templates: map[string]MailTemplate{"a": {Subject: "s", Text: "t"}}}
+	}
+	var p problems
+	if good().check(&p); p.err() != nil {
+		t.Fatal(p.err())
+	}
+	for name, change := range map[string]func(*Mail){
+		"no port":               func(m *Mail) { m.SMTP = "smtp.example.test" },
+		"plaintext to a remote": func(m *Mail) { m.Plaintext = true },
+		"sender with a name":    func(m *Mail) { m.From = "Shop <shop@example.test>" },
+		"no templates":          func(m *Mail) { m.Templates = nil },
+		"no password":           func(m *Mail) { m.Password = "" },
+	} {
+		var p problems
+		m := good()
+		change(m)
+		if m.check(&p); p.err() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

@@ -2,10 +2,14 @@ package run
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -59,6 +63,22 @@ func Broker(ctx context.Context, cfg *config.Broker, log *slog.Logger) error {
 	switch cfg.Domain {
 	case config.DomainOrders:
 		broker.RegisterOrders(b)
+		broker.RegisterExports(b, cfg.Exports.TTL.Or(15*time.Minute))
+		g.Go("export purge", func(ctx context.Context) error {
+			return Every(ctx, time.Minute, log, "export purge", func(ctx context.Context) error {
+				n, err := broker.PurgeExports(ctx, b, cfg.Tenant)
+				if n > 0 {
+					log.Info("expired exports deleted", "count", n)
+				}
+				return err
+			})
+		})
+		if cfg.Mail != nil {
+			if err := startMail(g, b, cfg, log); err != nil {
+				st.Close()
+				return err
+			}
+		}
 	case config.DomainLicensing:
 		ls := &broker.SignerClient{URL: strings.TrimSuffix(cfg.Licensing.Signer.URL, "/"), HTTP: &http.Client{
 			Timeout:   15 * time.Second,
@@ -96,6 +116,44 @@ func Broker(ctx context.Context, cfg *config.Broker, log *slog.Logger) error {
 	}
 	log.Info("stit-broker is ready", "identity", id.String(), "domain", cfg.Domain, "audience", b.Audience, "critical", b.Critical, "operations", b.Operations(), "version", Version)
 	return g.Wait()
+}
+
+// startMail registers mail.send and delivers what it queues.
+func startMail(g *Group, b *broker.Broker, cfg *config.Broker, log *slog.Logger) error {
+	m := cfg.Mail
+	templates := map[string]broker.Template{}
+	for name, t := range m.Templates {
+		templates[name] = broker.Template(t)
+	}
+	if err := broker.RegisterMail(b, templates); err != nil {
+		return err
+	}
+	host, _, _ := net.SplitHostPort(m.SMTP)
+	if m.ServerName != "" {
+		host = m.ServerName
+	}
+	out := &broker.SMTP{Addr: m.SMTP, ServerName: host, Username: m.Username, Password: m.Password, From: m.From, Plaintext: m.Plaintext}
+	if m.CA != "" {
+		pem, err := os.ReadFile(m.CA)
+		if err != nil {
+			return fmt.Errorf("mail.ca: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return errors.New("mail.ca: no certificate in the file")
+		}
+		out.TLS = &tls.Config{RootCAs: pool}
+	}
+	g.Go("mail delivery", func(ctx context.Context) error {
+		return Every(ctx, 5*time.Second, log, "mail delivery", func(ctx context.Context) error {
+			sent, _, err := broker.DeliverMail(ctx, b, cfg.Tenant, out.Send)
+			if sent > 0 {
+				log.Info("mail delivered", "count", sent)
+			}
+			return err
+		})
+	})
+	return nil
 }
 
 // ledger runs the payment ledger: it accepts the payment provider's signed

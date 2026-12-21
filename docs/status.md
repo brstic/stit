@@ -53,9 +53,7 @@ receives only the `refused` metric. The egress proxy runs as
 - eBPF monitoring of processes and network connections.
 - A protocol proxy for databases other than PostgreSQL.
 - UDP, multicast and industrial protocols.
-- The right to send email by a named template.
 - Kubernetes admission checks and CNI integration.
-- A data export operation with time-limited access.
 - A recovery drill between real regions (the failover drill runs on one machine).
 - A desktop or mobile client application. There are a CLI and a Go library.
 - `security.txt` (the vulnerability reporting process is [SECURITY.md](../SECURITY.md)).
@@ -211,18 +209,18 @@ given here.
 | 2. Check of the final IP address on every connection, including redirects | implemented | Every resolved address is checked, redirects are not followed; `TestTheFinalAddressDecides`; address classes in [internal/netguard](../internal/netguard/) |
 | 3. Application-level broker for method and path | implemented | The proxy opens TLS itself when the rule has methods or paths; `TestAllowedRequestLeavesEncryptedAndChecked` |
 | The egress proxy as a running component | implemented | [`cmd/stit-egress`](../cmd/stit-egress/) with policy synchronisation; `TestGatewayAndBroker` in [test/smoke](../test/smoke/) runs it as a sidecar and checks refusal and pass-through |
-| 4. Sending email by template and to a confirmed recipient | not implemented | There is no such operation |
+| 4. Sending email by template and to a confirmed recipient | implemented | `mail.send` ([mail.go](../internal/broker/mail.go), contracts §11.5); `TestMailGoesByTemplateToTheConfirmedAddress`, `TestMailTravelsOverVerifiedTLS`. Templates are plain text |
 | 5. Limiting columns and objects before they enter the process | implemented | `result.fields`, `maxRows`, `maxBytes` in `OperationPolicy`, the `lim` claim in the grant; `TestReadOwnOrder`, `TestT05ForeignDataNeverLeaves` |
 
 ### §5.3 Operation and secrets broker
 
 | Specification item | Status | Evidence or reason |
 |---|---|---|
-| The broker accepts only named operations | implemented | `Register` in [internal/broker/broker.go](../internal/broker/broker.go). Operations: `order.read`, `order.search`, `order.refund`, `report.generate`, `license.issue` |
+| The broker accepts only named operations | implemented | `Register` in [internal/broker/broker.go](../internal/broker/broker.go). Operations: `order.read`, `order.search`, `order.refund`, `report.generate`, `mail.send`, `export.create`, `export.read`, `license.issue` |
 | The broker finds the actual resource itself | implemented | `Load` in the operation definition; `TestT05ForeignDataNeverLeaves` |
 | Example A — reading an order | implemented | [internal/broker/orders.go](../internal/broker/orders.go); `TestReadOwnOrder`, `TestT05ForeignDataNeverLeaves` |
 | The same rule for cache, pool and search | implemented | `TestT05ForeignDataNeverLeaves` (cache), `TestT05PoolKeepsOrganisationsApart` (pool, requires PostgreSQL) |
-| The same rule for export and asynchronous jobs | partial | `report.generate` exists. Export and an asynchronous job queue do not exist |
+| The same rule for export and asynchronous jobs | partial | Exports: `export.create` and `export.read` ([export.go](../internal/broker/export.go), contracts §11.6; `TestExportIsBoundedAndExpires`). A general asynchronous job queue does not exist |
 | Example B — license: one entitlement per confirmed purchase | implemented | [internal/broker/licensing.go](../internal/broker/licensing.go); `TestT14InterruptedIssuanceYieldsOneLicense`, `TestT14OnlyAConfirmedPurchaseEarnsALicense` |
 | The signer itself checks the entitlement from an independent confirmation | implemented | [internal/broker/licsigner.go](../internal/broker/licsigner.go), `cmd/stit-license-signer`; payment confirmation of type `stit-payment+jwt` |
 | An HSM keeps the key | implemented | The licence signer's, the control plane's and the cosigner's keys can stay in a PKCS#11 device behind `stit-hsm` ([hsm/](../hsm/), a separate module; contracts §15; `TestControlPlaneKeysInTheDevice`, `TestOnlyNamedUsersReachAKey`, against SoftHSM) or in HashiCorp Vault's transit engine ([internal/keys/vault.go](../internal/keys/vault.go), `TestControlPlaneKeysInVault`). No hardware device has been tried |
@@ -334,7 +332,7 @@ Most control plane entities are JSON documents in the `documents` table
 | `tenant_id` in every table and composite foreign keys | implemented | Migration; `TestRowLevelSecurity` |
 | Separate DB roles | implemented | Role `stit_app` (`NOBYPASSRLS`), `FORCE ROW LEVEL SECURITY`; `TestRowLevelSecurity`, `TestAppendOnly` |
 | Separation of cache, queues and search per organisation | partial | The broker cache and the pool are tested. Search and object storage do not exist as components |
-| Separation of backups and exports | not implemented | Backups are a deployment matter; export does not exist |
+| Separation of backups and exports | partial | An export is a document of its own organisation with an owner, listed columns and an end (`TestExportIsBoundedAndExpires`), in the same database as the orders. Backups are a deployment matter |
 | A separate database, KMS key and instance for stricter customers | partial | A separate installation is possible, with its own keys in its own Vault transit mount |
 
 ### §8.2 API v1
@@ -360,7 +358,7 @@ in [api/openapi.yaml](../api/openapi.yaml).
 | The existence of another organisation's resources is not revealed | implemented | `TestOrganisationsAreIsolated`, `TestNoExistenceOracle` |
 | Errors with a stable code, status and ID | implemented | `writeError`: `{"error": {"code", "message", "status", "requestId"}}` |
 | Credentials are not passed in the query string | implemented | Code `credential_in_query`; `TestBearer` |
-| Export as a separate operation | not implemented | There is no export route |
+| Export as a separate operation | implemented | On the broker, not on the control plane: `export.create`, `export.read` (contracts §11.6) |
 
 ## §9 Product management and user flow
 

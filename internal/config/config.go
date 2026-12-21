@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"os"
@@ -1070,6 +1071,14 @@ type Broker struct {
 		// (default 30s).
 		ReconcileInterval Duration `yaml:"reconcileInterval"`
 	} `yaml:"licensing"`
+	// Mail turns on the operation mail.send (orders). Exports are always
+	// there; a rule decides who may make one.
+	Mail    *Mail `yaml:"mail"`
+	Exports struct {
+		// TTL is how long an export can be fetched (default 15m, at most
+		// 24h).
+		TTL Duration `yaml:"ttl"`
+	} `yaml:"exports"`
 	Ledger struct {
 		// KeyDir holds payment.key (mode 0600).
 		KeyDir string `yaml:"keyDir"`
@@ -1079,9 +1088,55 @@ type Broker struct {
 	Health Health `yaml:"health"`
 }
 
+// Mail is the mail server and the messages the broker may send.
+type Mail struct {
+	// SMTP is host:port of the server; it must offer STARTTLS.
+	SMTP string `yaml:"smtp"`
+	// ServerName is the name in its certificate (default: the host).
+	ServerName string `yaml:"serverName"`
+	Username   string `yaml:"username"`
+	// Password comes from STIT_SMTP_PASSWORD only.
+	Password string `yaml:"-"`
+	// CA is a PEM file with the server's authorities (default: the system's).
+	CA   string `yaml:"ca"`
+	From string `yaml:"from"`
+	// Plaintext permits a relay without STARTTLS on a loopback address.
+	Plaintext bool `yaml:"plaintext"`
+	// Templates are the messages by name.
+	Templates map[string]MailTemplate `yaml:"templates"`
+}
+
+// MailTemplate is one message; {{field}} stands for a field of the order.
+type MailTemplate struct {
+	Subject string `yaml:"subject"`
+	Text    string `yaml:"text"`
+}
+
+func (m *Mail) check(p *problems) {
+	host, _, err := net.SplitHostPort(m.SMTP)
+	if err != nil {
+		p.add("mail.smtp must be host:port")
+	}
+	if ip := net.ParseIP(host); m.Plaintext && (ip == nil || !ip.IsLoopback()) {
+		p.add("mail.plaintext is only for a loopback address")
+	}
+	if a, err := mail.ParseAddress(m.From); err != nil || a.Address != m.From {
+		p.add("mail.from must be one plain address")
+	}
+	if len(m.Templates) == 0 {
+		p.add("mail.templates is empty")
+	}
+	if m.Username != "" && m.Password == "" {
+		p.add("mail.username needs STIT_SMTP_PASSWORD")
+	}
+}
+
 // ApplyEnv applies the environment overrides.
 func (c *Broker) ApplyEnv(env Getenv) {
 	c.applyEnv(env)
+	if c.Mail != nil {
+		c.Mail.Password = env("STIT_SMTP_PASSWORD")
+	}
 	if v := env("STIT_BROKER_DATABASE_URL"); v != "" {
 		c.Store.URL = v
 	}
@@ -1126,6 +1181,15 @@ func (c *Broker) Validate() error {
 		}
 	default:
 		p.add("domain must be orders, licensing or ledger")
+	}
+	if c.Mail != nil {
+		if c.Domain != DomainOrders {
+			p.add("mail belongs to the orders domain")
+		}
+		c.Mail.check(&p)
+	}
+	if t := c.Exports.TTL.D(); t < 0 || t > 24*time.Hour {
+		p.add("exports.ttl must be at most 24h")
 	}
 	if c.Health.Listen != "" {
 		checkListen(&p, "health.listen", c.Health.Listen)

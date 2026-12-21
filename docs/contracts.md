@@ -984,7 +984,8 @@ effect is not a replay. It goes through the checks and ends in
 `outcome_conflict`.
 
 Operations registered in the tree: `order.read`, `order.search`,
-`report.generate`, `order.refund` (binding, replays as above),
+`report.generate`, `order.refund`, `mail.send` and `export.create` (binding,
+replay as above), `export.read` (§11.5, §11.6),
 `license.issue` (binding). `license.issue` has no intent-keyed replay: its
 uniqueness is the purchase item and right, and a repeated call for a purchase
 that already has a licence returns the same licence with `"replayed": true`
@@ -1095,6 +1096,36 @@ signature.
 - **Not available in this mode:** upload routes (`501 upload_needs_gateway`;
   they need the gateway's quarantine), response schema and size limits, and
   WebSocket limits after the upgrade.
+
+### 11.5 Mail by template
+
+`mail.send` on an `order` takes one parameter, `template`, the name of a message
+in the broker's configuration (`mail.templates`; `{{order_id}}`, `{{status}}`,
+`{{total}}`, `{{currency}}`, `{{day}}` stand for fields of the order, anything else
+is refused at start). The recipient is the address on the order's record and must
+be confirmed. An unknown template or any further parameter is `template_unknown`
+(403); each template goes out once per order (`outcome_conflict`, 409).
+
+The answer says `queued`. The broker delivers by SMTP with STARTTLS and a
+verified server name, retries with growing pauses and gives up after 12 attempts;
+the message then stays in the queue marked as failed. After a crash a message
+can go out twice with the same `Message-ID`.
+
+### 11.6 Exports
+
+An export takes two operations. `export.create` (binding) on `export-source`
+`orders`, with `from`, `to` (days, both included) and an optional `status`, copies
+the matching rows. The grant's **amount is the largest number of rows** the
+caller wants, so `maxAmount`, `approvalAbove` and `tenantAmountPerDay` of the rule
+bound rows; more matching rows are `export_too_large` (422), never a cut-off copy.
+Only the columns in the rule's `result.fields` are stored. The answer is
+`{"export_id", "rows", "expires_at"}`.
+
+`export.read` on that id returns the rows to the person the export was made for,
+at most three times (`export_already_read`, 403) and until it expires
+(`exports.ttl`, default 15 minutes, at most 24 hours); afterwards it is
+`object_not_accessible` and is deleted within a minute. Both steps are in the
+audit trail with the number of rows.
 
 ## 12. Egress proxy
 

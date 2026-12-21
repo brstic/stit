@@ -6,6 +6,7 @@
 #
 # Secrets:
 #   STIT_BROKER_DATABASE_URL   overrides store.url
+#   STIT_SMTP_PASSWORD         only with mail.username
 #   STIT_QUEUE_KEY             32 random bytes, base64 (only with queue.persist)
 
 trustDomain: stit.example
@@ -44,6 +45,23 @@ store:
   url: postgres://stit_orders@db.example.internal:5432/stit_orders?sslmode=verify-full
   # appRole: stit_app
   migrate: false
+
+# Exports of orders can be fetched for this long (default 15m, at most 24h).
+# exports:
+#   ttl: 15m
+
+# The operation mail.send. Applications name a template and an order; the
+# recipient is the confirmed address on the order.
+# mail:
+#   smtp: smtp.example.internal:587     # must offer STARTTLS
+#   username: stit-orders
+#   ca: /etc/stit/tls/mail-ca.crt       # default: the system's authorities
+#   from: shop@workshop.example
+#   templates:
+#     order-confirmation:
+#       subject: "Order {{order_id}}"
+#       text: |
+#         Thank you. Your order {{order_id}} of {{total}} {{currency}} is {{status}}.
 
 # Cache authoritative records for this long (default: no cache).
 # cacheTTL: 2s

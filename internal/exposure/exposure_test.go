@@ -83,7 +83,21 @@ func TestTargetTakeover(t *testing.T) {
 	if lic.GrantedBy[0] != "OperationPolicy/issue-license" {
 		t.Fatalf("granted by: %v", lic.GrantedBy)
 	}
-	ord := find(r, "order via orders-broker")
+	var ord, mail *Path
+	for i, p := range r.Paths {
+		if p.Target != "order via orders-broker" {
+			continue
+		}
+		if strings.HasPrefix(p.Hops[0].Detail, "mail.send") {
+			mail = &r.Paths[i]
+		} else {
+			ord = &r.Paths[i]
+		}
+	}
+	// It may have a message sent, once, and learns no address from it.
+	if mail == nil || strings.Join(mail.Bound.Fields, ",") != "message_id,status" || !strings.Contains(mail.Bound.Summary, "one commitment per intent") {
+		t.Fatalf("mail path: %+v", mail)
+	}
 	if ord == nil || ord.Bound.MaxRows != 1 || strings.Join(ord.Bound.Fields, ",") != "order_id,status,total,currency" || ord.Severity != "low" {
 		t.Fatalf("order path: %+v", ord)
 	}

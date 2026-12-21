@@ -60,6 +60,12 @@ type BusinessOptions struct {
 	CacheTTL      time.Duration
 }
 
+// MailTemplates are the lab's messages.
+var MailTemplates = map[string]broker.Template{
+	"order-confirmation": {Subject: "Order {{order_id}}", Text: "Thank you.\nYour order {{ order_id }} of {{total}} {{currency}} is {{status}}.\n"},
+	"order-shipped":      {Subject: "Order {{order_id}} is on its way", Text: "Your order left on {{day}}.\n"},
+}
+
 // peerFromHeader identifies in-process callers; replicas reached over TLS
 // replace it.
 func peerFromHeader(r *http.Request) (identity.ID, error) {
@@ -124,6 +130,10 @@ func NewBusiness(h *control.Harness, o BusinessOptions) (*Business, error) {
 			return nil, err
 		}
 		broker.RegisterOrders(ob)
+		broker.RegisterExports(ob, 15*time.Minute)
+		if err := broker.RegisterMail(ob, MailTemplates); err != nil {
+			return nil, err
+		}
 		b.Orders = append(b.Orders, ob)
 		lb, err := replica("license-broker", i, o.LicenseData, true)
 		if err != nil {
