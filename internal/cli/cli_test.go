@@ -424,6 +424,58 @@ func TestCAAndKeys(t *testing.T) {
 	}
 }
 
+// Replacing a grant key: for a while the trust file holds both. The two sides
+// that sign releases cannot be doubled the same way.
+func TestTrustFileWithANewKey(t *testing.T) {
+	dir := t.TempDir()
+	mustRun(t, nil, "keys", "generate", "--dir", dir, "--trust-domain", "stit.test")
+	first, err := keys.LoadTrust(filepath.Join(dir, "trust.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := map[string]string{}
+	filepath.Walk(dir, func(p string, _ os.FileInfo, _ error) error {
+		if strings.HasSuffix(p, ".key") {
+			holder[strings.TrimSuffix(filepath.Base(p), ".key")] = filepath.Dir(p)
+		}
+		return nil
+	})
+	var files []string
+	save := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for _, p := range []string{keys.Grant, keys.Lease, keys.Revocation, keys.Bundle, keys.Audit, keys.Cosign} {
+		files = append(files, save(p+".json", mustRun(t, nil, "keys", "public", "--dir", holder[p], p)))
+	}
+	next := filepath.Join(dir, "next")
+	grant := save("grant2.json", mustRun(t, nil, "keys", "new", "--dir", next, "grant"))
+	bundle := save("bundle2.json", mustRun(t, nil, "keys", "new", "--dir", next, "bundle"))
+	if m := perm(t, filepath.Join(next, "grant.key")); m != 0o600 {
+		t.Fatalf("grant.key has mode %o", m)
+	}
+	if code, _, _ := run(t, nil, "keys", "new", "--dir", next, "grant"); code != 1 {
+		t.Fatal("a key was replaced")
+	}
+	out := filepath.Join(dir, "both.json")
+	mustRun(t, nil, append([]string{"keys", "trust", "--trust-domain", "stit.test", "-o", out, grant}, files...)...)
+	both, err := keys.LoadTrust(out)
+	if err != nil || len(both.Grant) != 2 || len(both.Bundle) != 2 || both.BundleThreshold != 2 {
+		t.Fatalf("%+v %v", both, err)
+	}
+	for id := range first.Grant {
+		if both.Grant[id] == "" {
+			t.Fatal("the key in use is missing")
+		}
+	}
+	if code, _, stderr := run(t, nil, append([]string{"keys", "trust", "--trust-domain", "stit.test", "-o", filepath.Join(dir, "bad.json"), bundle}, files...)...); code != 1 || !strings.Contains(stderr, "more than one bundle key") {
+		t.Fatalf("two keys of one side: %d %s", code, stderr)
+	}
+}
+
 func TestDeviceKey(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
 	env := map[string]string{"STIT_HOME": home}

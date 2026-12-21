@@ -99,7 +99,7 @@ const sourceText = (s: string) => (s.startsWith('submitted:') ? `submitted by ${
                     <div class="cell-main">{{ i.name }}</div>
                     <div class="cell-sub">{{ instanceKindLabel(i.kind) }}<template v-if="i.site"> · {{ i.site }}</template> · v{{ i.version }}</div>
                   </td>
-                  <td><StatusBadge :tone="healthTone(i.health)" :icon="i.health === 'healthy' ? 'check' : undefined">{{ healthLabel(i.health) }}</StatusBadge></td>
+                  <td><StatusBadge :tone="healthTone(i.health)" :icon="i.health === 'healthy' ? 'check' : undefined">{{ healthLabel(i.health) }}</StatusBadge><div v-if="i.health === 'clock-skew'" class="cell-sub">{{ Math.abs(i.clockSkewSeconds ?? 0) }} s {{ (i.clockSkewSeconds ?? 0) > 0 ? 'ahead' : 'behind' }}</div></td>
                   <td>
                     <template v-if="i.active">revision #{{ i.active.number }}</template>
                     <span v-else class="muted">has not confirmed a bundle</span>

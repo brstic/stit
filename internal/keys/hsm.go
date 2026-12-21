@@ -127,10 +127,14 @@ func TrustFrom(trustDomain, issuer string, files []PublicFile) (*Trust, error) {
 		if err != nil || len(pub) != ed25519.PublicKeySize || f.ID != f.Purpose+"-"+jose.Thumbprint(ed25519.PublicKey(pub))[:10] {
 			return nil, fmt.Errorf("keys: the id of %s key %q does not belong to its public key", f.Purpose, f.ID)
 		}
-		if by[f.Purpose] != nil {
+		if by[f.Purpose] == nil {
+			by[f.Purpose] = map[string]string{}
+		} else if f.Purpose == Bundle || f.Purpose == Cosign {
+			// Two signatures are required, one from each side. With two keys
+			// of one side pinned, that side could give both.
 			return nil, fmt.Errorf("keys: more than one %s key", f.Purpose)
 		}
-		by[f.Purpose] = map[string]string{f.ID: f.PublicKey}
+		by[f.Purpose][f.ID] = f.PublicKey
 	}
 	for _, p := range []string{Grant, Lease, Revocation, Bundle, Audit, Cosign} {
 		if by[p] == nil {

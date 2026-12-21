@@ -292,6 +292,8 @@ type FakeInstance struct {
 	// Inventory and Evidence are sent with the next sync.
 	Inventory json.RawMessage
 	Evidence  []ProbeEvidence
+	// ClockOffset is how far the instance's clock is ahead.
+	ClockOffset time.Duration
 	// Latency is reported as the decision times under the active policy.
 	Latency *timing.Histogram
 	Last    SyncResponse
@@ -307,7 +309,7 @@ func (h *Harness) NewInstance(id identity.ID) *FakeInstance {
 // Sync performs one sync round and applies what comes back.
 func (f *FakeInstance) Sync() Result {
 	req := SyncRequest{Instance: f.ID.Name, Kind: f.ID.Role, Version: "1.0.0", Revision: f.State.Revision, BundleHash: f.State.Hash, RevocationEpoch: f.Epoch,
-		Acks: f.acks, Events: f.Events, Inventory: f.Inventory, Evidence: f.Evidence}
+		SentAt: f.H.Now().Add(f.ClockOffset).Unix(), Acks: f.acks, Events: f.Events, Inventory: f.Inventory, Evidence: f.Evidence}
 	if f.Latency != nil && f.Manifest != nil {
 		var m struct {
 			Policy PolicyRef `json:"policy"`

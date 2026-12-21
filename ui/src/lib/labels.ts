@@ -61,6 +61,7 @@ const health: Record<string, string> = {
   silent: 'Not responding',
   'revocations-behind': 'Behind on revocations',
   'bundle-rejected': 'Rejected the bundle',
+  'clock-skew': 'Clock is off',
   pending: 'Awaiting bundle confirmation',
 }
 export const healthLabel = (s: string) => lookup(health, s)

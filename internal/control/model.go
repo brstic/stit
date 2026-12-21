@@ -111,6 +111,9 @@ type Instance struct {
 	// Active is the policy of the last bundle the instance confirmed.
 	Active *PolicyRef `json:"active,omitempty"`
 
+	// ClockSkew is how far the instance's clock is ahead, in seconds.
+	ClockSkew int64 `json:"clockSkew,omitempty"`
+
 	Events    audit.Tracker `json:"events"`
 	EventGaps int           `json:"eventGaps"`
 	// Outcomes counts the events the instance reported under the policy it

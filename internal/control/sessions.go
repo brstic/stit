@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/brstic/stit/internal/decision"
 	"github.com/brstic/stit/internal/grant"
 	"github.com/brstic/stit/internal/jose"
+	"github.com/brstic/stit/internal/keys"
 	"github.com/brstic/stit/internal/policy"
 	"github.com/brstic/stit/internal/revocation"
 	"github.com/brstic/stit/internal/simulate"
@@ -363,6 +365,51 @@ func (s *Server) revokeSubject(c *reqCtx) (*response, error) {
 	return accepted(map[string]any{"subject": subject, "epoch": epoch, "confirmations": "/v1/revocations?epoch=" + itoa(epoch)})
 }
 
+var keyIDRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+
+// revokeKey voids every grant a key signed and cuts the flows under them, for
+// this organisation and environment. It is what follows the suspicion that a
+// grant key leaked. The key that signs now is refused without inUse: with it
+// revoked no new grant is accepted until another key signs.
+func (s *Server) revokeKey(c *reqCtx) (*response, error) {
+	if err := s.privileged(c, authn.RoleOperator); err != nil {
+		return nil, err
+	}
+	var b struct {
+		revokeBody
+		InUse bool `json:"inUse"`
+	}
+	if err := c.decode(&b); err != nil {
+		return nil, err
+	}
+	kid := c.r.PathValue("kid")
+	if !keyIDRe.MatchString(kid) {
+		return nil, fail(http.StatusBadRequest, "invalid_key_id", "not a key id")
+	}
+	for _, k := range []*keys.Key{s.Keys.Lease, s.Keys.Revocation, s.Keys.Bundle, s.Keys.Audit} {
+		if k != nil && k.ID == kid {
+			return nil, fail(http.StatusBadRequest, "not_a_grant_key", "only grant keys are revoked this way; replace a %s key in the trust file", k.Purpose)
+		}
+	}
+	current := s.Keys.Grant.ID == kid
+	if current && !b.InUse {
+		return nil, fail(http.StatusConflict, "key_in_use", "this key signs the grants now; let another one sign first, or confirm with inUse that nobody gets a new session until then")
+	}
+	var epoch int64
+	err := s.tx(c, func(tx store.Tx) error {
+		var err error
+		if epoch, err = s.revoke(tx, c.env, revocation.Set{Keys: []string{kid}}); err != nil {
+			return err
+		}
+		return tx.AppendAudit(c.audit("key.revoke", "key/"+kid, "ok", b.Reason, map[string]any{"incident": b.Incident, "epoch": epoch, "inUse": current}))
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.hub.wake(c.p.Tenant + "/" + c.env)
+	return accepted(map[string]any{"key": kid, "epoch": epoch, "confirmations": "/v1/revocations?epoch=" + itoa(epoch)})
+}
+
 // revocationStatus shows which instances have confirmed an epoch: a
 // revocation is done when every enforcement point holds it, not when it was
 // requested.
@@ -397,7 +444,7 @@ func (s *Server) revocationStatus(c *reqCtx) (*response, error) {
 	}
 	sort.Strings(confirmed)
 	sort.Strings(pending)
-	return ok(map[string]any{"environment": c.env, "epoch": epoch, "current": set.Epoch, "confirmed": confirmed, "pending": pending, "complete": len(pending) == 0,
+	return ok(map[string]any{"environment": c.env, "epoch": epoch, "current": set.Epoch, "confirmed": confirmed, "pending": pending, "complete": len(pending) == 0, "grantKey": s.Keys.Grant.ID,
 		"revoked": map[string]int{"sessions": len(set.Sessions), "grants": len(set.Grants), "keys": len(set.Keys), "subjects": len(set.Subjects)}})
 }
 

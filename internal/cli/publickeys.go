@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/brstic/stit/internal/keys"
@@ -47,6 +48,41 @@ func keysPublic(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	e.outf("%s\n", raw)
+	return nil
+}
+
+// keysNew creates one key in a directory of its own, so that a key is
+// replaced without touching the others.
+func keysNew(e *Env, args []string) error {
+	fs := e.flagSet("keys new", "keys new --dir DIR PURPOSE")
+	dir := fs.String("dir", "", "directory for PURPOSE.key; a key that is there is not replaced")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if err := want(fs, pos, 1, 1); err != nil {
+		return err
+	}
+	switch pos[0] {
+	case keys.Grant, keys.Lease, keys.Revocation, keys.Bundle, keys.Audit, keys.Cosign, keys.Entitle:
+	default:
+		return usagef("%q is not the purpose of a platform key", pos[0])
+	}
+	if *dir == "" {
+		return usagef("--dir is required")
+	}
+	if _, err := os.Lstat(filepath.Join(*dir, pos[0]+".key")); err == nil {
+		return fmt.Errorf("%s has a %s key already", *dir, pos[0])
+	}
+	k, err := keys.Generate(pos[0])
+	if err != nil {
+		return err
+	}
+	if err := k.Save(*dir); err != nil {
+		return err
+	}
+	raw, _ := json.MarshalIndent(keys.PublicOf(k), "", "  ")
 	e.outf("%s\n", raw)
 	return nil
 }

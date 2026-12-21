@@ -92,7 +92,7 @@ given here.
 | Separate signers | implemented | [internal/signer](../internal/signer/), threshold 2 in the trust root; `TestCosignAcceptsWhatWasApproved` |
 | Release provenance verification | implemented | Every file of a release carries a keyless Sigstore signature that names the `release` workflow and the tag; [RELEASE-VERIFY.md](RELEASE-VERIFY.md) says how to check it, and the workflow checks it itself |
 | A separate identity per trusted component | implemented | Roles in [internal/identity/spiffe.go](../internal/identity/spiffe.go), separate keys per purpose in [internal/keys](../internal/keys/keys.go) |
-| Key rotation plan | partial | The key identifier carries a fingerprint, so rotated keys are not mixed up. Automatic rotation does not exist; certificates are renewed by an external job |
+| Key rotation plan | partial | The key identifier carries a fingerprint, so rotated keys are not mixed up. The procedure is in [operations.md](operations.md); it is not automatic, and certificates are renewed by an external job |
 
 ## §3 Reference architecture
 
@@ -415,8 +415,8 @@ Behaviour per enforcement point, reason codes and tests are in
 | Broker or quota store unavailable | implemented | `TestUnavailableFailsClosed`, `TestT13NoBindingEffectWithoutARecord` |
 | Audit destination unavailable, local queue full | implemented | `TestQueueFailsClosedWhenFull`, `TestT13NoPrivilegedChangeWithoutARecord`, `a_full_event_queue_refuses_new_flows`. The Go queue is encrypted on disk (`TestQueuePersistenceIsEncryptedAndGapFree`); the connector's queue is in memory, only the counter is persistent |
 | Relay failure | implemented | `TestT15ZoneOutageAccess`, `restart_keeps_policy_and_redial_recovers_the_tunnel` |
-| Suspected issuer key compromise | partial | Revocation by `kid` exists in the revocation set (`keys`). A procedure for a new trust domain does not exist |
-| Impermissible clock skew | partial | Grants, proofs and leases have strict limits (`grant_not_yet_valid`, `proof_stale`, lease `iat > now + 5`). Clock skew detection and alerting do not exist |
+| Suspected issuer key compromise | implemented | `POST /v1/keys/{kid}/revoke`, `stit revoke key`, `stit keys new` and trust files with two grant keys; `TestReplacingAGrantKey`, `TestRevokingAGrantKeyCutsItsFlows`. The procedures, also for a new trust domain, are in [operations.md](operations.md); the latter has no test |
+| Impermissible clock skew | implemented | Grants, proofs and leases have strict limits (`grant_not_yet_valid`, `proof_stale`, lease `iat > now + 5`). Instances report their clock; more than 5 s off gives the health `clock-skew` and an `instance.clock` record (`TestClockSkewIsReported`) |
 
 ## §11 Secure development, privacy and team operations
 
@@ -434,7 +434,7 @@ Behaviour per enforcement point, reason codes and tests are in
 | Retention periods of 30 and 180 days | implemented | `audit.retentionDays` (0 or at least 30): with each checkpoint run the control plane deletes events older than that, up to the newest anchored checkpoint among them, records the boundary and the pruning itself; verification then starts at that checkpoint (`audit.VerifyFrom`). PostgreSQL refuses to delete events younger than 30 days or not behind a recorded boundary, whatever the application asks (`TestAuditRetentionKeepsTheTrailVerifiable`, `TestAuditDeletionRulesInTheDatabase`). Other data (sessions, events of instances) has no retention setting |
 | Signed checksums in an independent store | partial | [internal/audit/checkpoint.go](../internal/audit/checkpoint.go), `FileAnchor`; `TestCheckpointsDetectRewriteAndTruncation`. Independence depends on where the directory is |
 | Detection of a skipped event | implemented | `TestTrackerSeesGapsAndDuplicates`, `TestEventGapsAreRecorded` |
-| On-call and operational procedures | not implemented | An organisational item; there is no document in the repository |
+| On-call and operational procedures | partial | [operations.md](operations.md): signals, first steps and procedures. Who is on call is the deployment's own matter |
 
 ## §12 Verification and delivery criteria
 
@@ -466,7 +466,7 @@ They are skipped if the binary has not been built (`cargo build -p stit-connecto
 | Independent security review | not implemented | There is no record of a review |
 | Rollback to the previous version test | implemented | `TestRollback`, `TestRollbackKeepsRevocations` |
 | Zone loss drill | partial | `TestT15…` in the lab; not on separate hosts |
-| Key recovery drill | not implemented | No procedure and no test |
+| Key recovery drill | partial | Keys are replaced, not recovered: procedure in [operations.md](operations.md), the grant key tested by `TestReplacingAGrantKey` |
 
 ## §13 Delivery plan
 

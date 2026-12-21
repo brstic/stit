@@ -467,6 +467,7 @@ HTTPS with mutual TLS to the control plane, separate from the data transport.
 ```json
 {"instance": "connector-1", "kind": "connector|agent", "version": "0.1.0",
  "revision": 41, "bundleHash": "sha256:…", "revocationEpoch": 3, "wait": 25,
+ "sentAt": 1797930000,
  "acks": [ … §4.1 … ], "events": [ … §8 … ],
  "latency": {"policy": "sha256:…", "counts": [0, 3, 12]},
  "inventory": { … agent only, §9 … }, "evidence": [ … agent only, §7.2 … ]}
@@ -830,6 +831,11 @@ answers `202 {"subject", "epoch", "confirmations"}`. Consequences:
   `401 subject_revoked`. A new sign-in is accepted;
 - `POST /v1/operations/{name}/authorize` refuses a `subjectToken` of that
   subject the same way (as `403 identity_unverified`).
+
+`POST /v1/keys/{kid}/revoke` (same authentication) voids every grant signed by
+that key and cuts the flows under them, in this organisation and environment.
+The key that signs now is refused with `409 key_in_use` unless the body has
+`"inUse": true`. The procedure is in [operations.md](operations.md).
 
 `GET /v1/revocations?epoch=N` lists which instances have reported an epoch
 ≥ N (`confirmed`, `pending`, `complete`). A revocation is done when every

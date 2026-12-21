@@ -371,6 +371,7 @@ export interface Instance {
   decisions?: number
   decisionP99Ms?: number
   health: 'healthy' | 'silent' | 'revocations-behind' | 'bundle-rejected' | 'pending' | string
+  clockSkewSeconds?: number
   hasInventory: boolean
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/brstic/stit/internal/jose"
 	"github.com/brstic/stit/internal/keys"
 	"github.com/brstic/stit/internal/revocation"
+	"github.com/brstic/stit/internal/store"
 )
 
 var start = time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
@@ -368,6 +369,80 @@ func TestReleaseThatExceedsTheLimitsIsRefused(t *testing.T) {
 	want(t, h.Do("vera", "PUT", "/v1/management", map[string]any{"invariants": []any{}}, Header("If-Match", `"1"`)), 200, "")
 	if got := h.Do("vera", "GET", "/v1/management", nil); len(got.Body["limits"].([]any)) != 2 {
 		t.Fatalf("limits lost: %s", got.Raw)
+	}
+}
+
+// A grant key that may have leaked: another one takes over, then everything
+// the first one signed is void, and what the second signs is not.
+func TestReplacingAGrantKey(t *testing.T) {
+	h, _ := released(t)
+	list := revocation.NewList()
+	old, next := h.Server.Keys.Grant, keys.FromSeed(keys.Grant, 77)
+	h.Trust.Grant[next.ID] = b64(next.Public())
+	v := verifier(t, h, "connector:zone-a", list)
+	want(t, h.RegisterDevice("mila"), 201, "")
+	open := func() string {
+		r := h.Do("mila", "POST", "/v1/sessions", map[string]any{"service": "orders-db", "purpose": "maintenance"}, h.WithProof("mila"))
+		want(t, r, 201, "")
+		v.Audience = r.Body["audience"].(string)
+		return r.Body["grant"].(string)
+	}
+	check := func(g string) error {
+		proof, err := grant.Prove(g, v.Audience, h.Devices["mila"], h.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = v.Verify(context.Background(), g, proof, grant.Expect{})
+		return err
+	}
+	before := open()
+	if err := check(before); err != nil {
+		t.Fatal(err)
+	}
+	revoke := func(kid string, body map[string]any) Result {
+		return h.Do("oto", "POST", "/v1/keys/"+kid+"/revoke", body)
+	}
+	want(t, revoke(old.ID, map[string]any{"reason": "leak"}), 409, "key_in_use")
+	want(t, revoke(h.Server.Keys.Lease.ID, map[string]any{}), 400, "not_a_grant_key")
+	want(t, revoke("a%20b", map[string]any{}), 400, "invalid_key_id")
+	want(t, h.Do("ana", "POST", "/v1/keys/"+old.ID+"/revoke", map[string]any{}), 403, "forbidden")
+
+	h.Server.Keys.Grant = next
+	after := open()
+	want(t, revoke(old.ID, map[string]any{"reason": "leak"}), 202, "")
+	h.Store.Tx(context.Background(), "workshop", func(tx store.Tx) error {
+		set, err := tx.Revocations("production")
+		list.Merge(set)
+		return err
+	})
+	if err := check(before); grant.ReasonOf(err) != grant.ReasonRevoked {
+		t.Fatalf("a grant of the revoked key: %v", err)
+	}
+	if err := check(after); err != nil {
+		t.Fatalf("a grant of the new key: %v", err)
+	}
+}
+
+// A clock that is off is seen, once, and seen to be right again.
+func TestClockSkewIsReported(t *testing.T) {
+	h := NewHarness(nil, start)
+	f := h.NewInstance(connector(1))
+	health := func() any {
+		return h.Do("ana", "GET", "/v1/instances", nil).Body["instances"].([]any)[0].(map[string]any)["health"]
+	}
+	for _, c := range []struct {
+		offset time.Duration
+		off    bool
+	}{{0, false}, {5 * time.Second, false}, {-40 * time.Second, true}, {-41 * time.Second, true}, {time.Second, false}} {
+		f.ClockOffset = c.offset
+		f.Sync()
+		if got := health(); (got == "clock-skew") != c.off {
+			t.Errorf("%v: %v", c.offset, got)
+		}
+	}
+	evs := h.Do("ana", "GET", "/v1/audit?action=instance.clock", nil).Body["events"].([]any)
+	if len(evs) != 2 {
+		t.Fatalf("%d records, want one when it went off and one when it came back", len(evs))
 	}
 }
 

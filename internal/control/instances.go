@@ -24,23 +24,32 @@ import (
 
 // SyncRequest is what an instance reports (contracts §7).
 type SyncRequest struct {
-	Instance        string          `json:"instance"`
-	Kind            string          `json:"kind"`
-	Version         string          `json:"version"`
-	Revision        int64           `json:"revision"`
-	BundleHash      string          `json:"bundleHash"`
-	RevocationEpoch int64           `json:"revocationEpoch"`
-	Wait            int             `json:"wait"`
-	Acks            []bundle.Ack    `json:"acks"`
-	Events          []audit.Event   `json:"events"`
-	Inventory       json.RawMessage `json:"inventory"`
-	Evidence        []ProbeEvidence `json:"evidence"`
+	Instance        string `json:"instance"`
+	Kind            string `json:"kind"`
+	Version         string `json:"version"`
+	Revision        int64  `json:"revision"`
+	BundleHash      string `json:"bundleHash"`
+	RevocationEpoch int64  `json:"revocationEpoch"`
+	Wait            int    `json:"wait"`
+	// SentAt is the instance's clock (unix seconds) when it asked.
+	SentAt    int64           `json:"sentAt"`
+	Acks      []bundle.Ack    `json:"acks"`
+	Events    []audit.Event   `json:"events"`
+	Inventory json.RawMessage `json:"inventory"`
+	Evidence  []ProbeEvidence `json:"evidence"`
 	// Latency counts decision times since Policy became active there.
 	Latency *struct {
 		Policy string        `json:"policy"`
 		Counts timing.Counts `json:"counts"`
 	} `json:"latency"`
 }
+
+// MaxClockSkew is the difference, in seconds, that grants, proofs and leases
+// tolerate. An instance beyond it refuses good ones, or - when it is behind -
+// accepts what has expired.
+const MaxClockSkew = 5
+
+func skewed(seconds int64) bool { return seconds > MaxClockSkew || seconds < -MaxClockSkew }
 
 // SyncResponse is the control plane's answer.
 type SyncResponse struct {
@@ -156,6 +165,19 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 			return fail(http.StatusForbidden, "instance_mismatch", "")
 		}
 		inst.Version, inst.LastSeen = req.Version, now
+		if req.SentAt > 0 {
+			was := skewed(inst.ClockSkew)
+			inst.ClockSkew = req.SentAt - now.Unix()
+			if is := skewed(inst.ClockSkew); is != was {
+				outcome := "ok"
+				if is {
+					outcome = "deny"
+				}
+				if err := tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: peer.String(), Action: "instance.clock", Resource: "instance/" + peer.Name, Outcome: outcome, Detail: mustJSON(map[string]any{"skewSeconds": inst.ClockSkew})}); err != nil {
+					return err
+				}
+			}
+		}
 		// The record shows what the instance holds now, not the best it ever
 		// held: one restored from an old backup reports an old revision and
 		// an old revocation epoch, and must be brought forward again.
@@ -499,6 +521,8 @@ func (s *Server) listInstances(c *reqCtx) (*response, error) {
 		switch {
 		case now.Sub(i.LastSeen) > s.Config.LeaseTTL:
 			health = "silent"
+		case skewed(i.ClockSkew):
+			health = "clock-skew"
 		case i.RevocationEpoch < epoch:
 			health = "revocations-behind"
 		case i.Ack != nil && i.Ack.Status == "rejected":
@@ -509,7 +533,7 @@ func (s *Server) listInstances(c *reqCtx) (*response, error) {
 		out = append(out, map[string]any{
 			"name": i.Name, "kind": i.Kind, "site": i.Site, "version": i.Version, "identity": i.Identity, "lastSeen": i.LastSeen, "firstSeen": i.FirstSeen,
 			"revision": i.Revision, "bundleHash": i.BundleHash, "revocationEpoch": i.RevocationEpoch, "issued": i.Issued, "ack": i.Ack, "active": i.Active,
-			"eventsAcked": i.Events.Contiguous, "eventGaps": i.EventGaps, "health": health, "hasInventory": len(i.Inventory) > 0,
+			"eventsAcked": i.Events.Contiguous, "eventGaps": i.EventGaps, "health": health, "clockSkewSeconds": i.ClockSkew, "hasInventory": len(i.Inventory) > 0,
 			"decisions": i.Latency.Total(), "decisionP99Ms": float64(i.Latency.Quantile(0.99)) / float64(time.Millisecond),
 		})
 	}

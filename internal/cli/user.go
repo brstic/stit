@@ -617,6 +617,10 @@ func sessionsList(e *Env, args []string) error {
 // revokeCommand implements both revocation commands.
 func revokeCommand(e *Env, name, synopsis, what string, args []string) error {
 	fs := e.flagSet(name, synopsis)
+	inUse := false
+	if what == "key" {
+		fs.BoolVar(&inUse, "in-use", false, "also when it is the key that signs now: nobody gets a session until another one does")
+	}
 	var u userFlags
 	u.register(e, fs)
 	reason := fs.String("reason", "", "why (kept in the audit trail)")
@@ -633,12 +637,13 @@ func revokeCommand(e *Env, name, synopsis, what string, args []string) error {
 	if err != nil {
 		return err
 	}
-	path := "/v1/sessions/" + url.PathEscape(pos[0]) + "/revoke"
-	if what == "subject" {
-		path = "/v1/subjects/" + url.PathEscape(pos[0]) + "/revoke"
+	path := "/v1/" + what + "s/" + url.PathEscape(pos[0]) + "/revoke"
+	body := map[string]any{"reason": *reason, "incident": *incident}
+	if inUse {
+		body["inUse"] = true
 	}
 	var out map[string]any
-	raw, _, err := s.call(http.MethodPost, path, map[string]string{"reason": *reason, "incident": *incident}, false, &out)
+	raw, _, err := s.call(http.MethodPost, path, body, false, &out)
 	if err != nil {
 		return err
 	}
@@ -675,6 +680,10 @@ func revokeSession(e *Env, args []string) error {
 
 func revokeSubject(e *Env, args []string) error {
 	return revokeCommand(e, "revoke subject", "revoke subject [--reason TEXT] [--incident ID] [--wait 30s] SUBJECT", "subject", args)
+}
+
+func revokeKey(e *Env, args []string) error {
+	return revokeCommand(e, "revoke key", "revoke key [--in-use] [--reason TEXT] [--incident ID] [--wait 30s] KEY-ID", "key", args)
 }
 
 // ---- stit audit ------------------------------------------------------------

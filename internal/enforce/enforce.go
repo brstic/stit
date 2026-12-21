@@ -95,6 +95,7 @@ type SyncRequest struct {
 	BundleHash      string        `json:"bundleHash"`
 	RevocationEpoch int64         `json:"revocationEpoch"`
 	Wait            int           `json:"wait"`
+	SentAt          int64         `json:"sentAt"`
 	Acks            []bundle.Ack  `json:"acks,omitempty"`
 	Events          []audit.Event `json:"events,omitempty"`
 	Latency         *Latency      `json:"latency,omitempty"`
@@ -274,7 +275,7 @@ func (r *Runner) Once(ctx context.Context) error {
 	}
 	r.mu.Lock()
 	req := SyncRequest{Instance: r.ID.Name, Kind: r.ID.Role, Version: r.Version, Revision: r.state.Revision, BundleHash: r.state.Hash,
-		RevocationEpoch: r.list.Epoch(), Wait: r.Wait, Acks: r.acks}
+		RevocationEpoch: r.list.Epoch(), Wait: r.Wait, SentAt: r.now().Unix(), Acks: r.acks}
 	if r.Queue != nil {
 		req.Events = r.Queue.Pending(500)
 	}

@@ -782,6 +782,7 @@ impl Node {
             "bundleHash": inner.hash,
             "revocationEpoch": self.revocations.epoch(),
             "wait": wait_seconds,
+            "sentAt": self.now(),
             "acks": inner.acks,
             "events": events,
         });

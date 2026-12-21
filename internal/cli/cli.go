@@ -63,6 +63,7 @@ func commands() []command {
 		}},
 		{name: "keys", summary: "signing keys of the platform", sub: []command{
 			{name: "generate", summary: "create the control key set, the signer key and the trust file", run: keysGenerate},
+			{name: "new", summary: "create one new key, to replace another", run: keysNew},
 			{name: "public", summary: "print the public half of a key kept in Vault, an HSM or a file", run: keysPublic},
 			{name: "trust", summary: "write the trust file from public halves", run: keysTrust},
 		}},
@@ -103,6 +104,7 @@ func commands() []command {
 		{name: "revoke", summary: "revocation", sub: []command{
 			{name: "session", summary: "end a session", run: revokeSession},
 			{name: "subject", summary: "cut off everything issued to a person", run: revokeSubject},
+			{name: "key", summary: "void every grant a signing key issued", run: revokeKey},
 		}},
 		{name: "instances", summary: "enforcement points", sub: []command{
 			{name: "list", summary: "list the instances the control plane has heard from", run: instancesList},

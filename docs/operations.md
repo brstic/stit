@@ -1,0 +1,110 @@
+# Operating STIT
+
+What to watch, and what to do when something is wrong. Losing the database is
+in [recovery.md](recovery.md), new versions in [updates.md](updates.md), and what
+each component does by itself in [failure-matrix.md](failure-matrix.md).
+
+Before going live, write down who is on call, who holds the roles `operator`,
+`security-reviewer` and `break-glass` (nobody should hold the first two alone),
+who can reach the hosts when STIT is down, and where the keys are.
+
+## What to watch
+
+| Signal | Where | What it means |
+|---|---|---|
+| health other than `healthy` | `stit instances list`, console | see the table below |
+| `release.halt` | audit trail | a release stopped itself; the reason says why |
+| `breakglass` | outbox webhook | somebody took emergency access; ask them now |
+| `anomaly.finding` | audit trail, console | an identity or process was restricted |
+| `audit.gap`, `bundle.foreign`, `instance.regressed` | audit trail | treat as an incident until explained |
+| "audit export failed" | control plane log | the SIEM does not take the trail; nothing is lost, but the database grows |
+| "audit checkpoint failed" | control plane log | the trail is no longer anchored outside the database |
+| failed `stit-update.service` | systemd | no new version, an expired manifest, or a release that did not stay up |
+
+| Health | First step |
+|---|---|
+| `silent` | host up? network to the control plane? certificate expired? Critical flows there have ended by now |
+| `clock-skew` | repair time synchronisation. A clock ahead refuses good grants; one behind accepts expired ones |
+| `revocations-behind` | normal for seconds. If it stays, isolate the host: a revoked session may live there |
+| `bundle-rejected` | the reason is in `bundle.ack`; `bundle_agent_too_old` means update the host |
+| `pending` | normal during a release |
+
+## A person or device is compromised
+
+```sh
+stit revoke subject --reason "stolen laptop" --wait 30s mila
+```
+
+`--wait` ends when every enforcement point has confirmed. Block the person at
+the identity provider too: otherwise they sign in again. Then remove the device
+(`stit device remove`).
+
+## A grant key may have leaked
+
+Whoever has it can issue themselves access to anything. If that is likely, do not
+wait for step 2: revoke at once with `--in-use`. All sessions end and nobody gets
+a new one until step 3 is done.
+
+1. Create the new key where the control plane's keys are kept, and a trust file
+   with both. `*.json` are the public halves of the other keys, from
+   `stit keys public`:
+
+   ```sh
+   stit keys new --dir /root/next grant > grant-new.json
+   stit keys trust --trust-domain example.internal --ca ca.crt -o trust.json \
+     grant-new.json grant.json lease.json revocation.json bundle.json audit.json cosign.json
+   ```
+
+2. Install the trust file on every enforcement point and restart it. For
+   connectors and agents write the configuration anew with
+   `stit config connector --trust trust.json`.
+   With both keys trusted, nothing changes for users.
+3. Replace `grant.key` in the control plane's key directory and restart it.
+4. In every organisation and environment:
+   `stit revoke key --reason "suspected leak" --wait 30s grant-<old id>`.
+   Everything the old key signed is void and its flows are cut.
+5. Take the old key out of the trust file when convenient.
+
+Lease, revocation and audit keys are replaced through the trust file in the same
+way, without step 4. Of the two keys that sign releases only one of each may be
+trusted at a time: with two keys of one side, that side alone could meet the
+threshold of two. Replacing one means installing the new trust file everywhere
+before the next release; until then instances keep their last bundle, which
+expires after 15 minutes, so plan an interruption.
+
+## The CA or several keys are compromised
+
+Start a new trust domain; a CA cannot be repaired from inside.
+
+1. New CA and key set (`stit ca init`, `stit keys generate`) on clean machines, with
+   a new trust domain name. Nothing of the old one is accepted there, nor the
+   other way round.
+2. New certificates and trust files for every component. The database can stay:
+   it holds no private keys. `stit audit verify` first, against the anchored
+   checkpoints.
+3. Start the control plane, then `POST /v1/recovery/reconcile`: everything issued
+   before is void.
+4. Users sign in again and register their devices again if those are in doubt.
+5. Switch the old control plane and relays off.
+
+## A key is lost
+
+Private keys are not backed up by STIT, and need not be: every one can be
+replaced as above. The exception is the key of the licence signer: licences
+already issued verify only against its public half, so keep that public half
+trusted for as long as they are valid.
+
+## A release did harm
+
+Release the previous revision again (`stit policy release --rollback-of N M`).
+Revocations are kept. If the control plane cannot be reached, instances go on with
+their last bundle until it expires.
+
+## Drills
+
+Twice a year: revoke a test person and measure `--wait`; lose a zone; fail the
+database over ([recovery.md](recovery.md)); replace the grant key. Write down how
+long each took. The tests in this repository do these on one machine
+(`TestReplacingAGrantKey`, `TestRevokingAGrantKeyCutsItsFlows`,
+`TestT15ZoneOutageAccess`, `TestDatabaseFailoverLosesNothingConfirmed`); they do
+not tell how fast your people are. The new trust domain has no test.
