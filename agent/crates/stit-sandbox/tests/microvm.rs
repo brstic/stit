@@ -53,6 +53,15 @@ impl Lab {
         config["scratchMib"] = json!(32);
         dir.write("app/data.txt", "granted\n");
         dir.write("other/secret.txt", "of another application\n");
+        {
+            // Readable for the job's account whatever the umask is: modes
+            // are carried into the machine as they are.
+            use std::os::unix::fs::PermissionsExt;
+            for (name, mode) in [("app", 0o755), ("app/data.txt", 0o644)] {
+                let mode = std::fs::Permissions::from_mode(mode);
+                std::fs::set_permissions(dir.path(name), mode).unwrap();
+            }
+        }
         dir.mkdir("out");
         if is_root() {
             std::os::unix::fs::chown(dir.path("out"), Some(2001), Some(2001)).unwrap();
