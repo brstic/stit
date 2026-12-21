@@ -23,6 +23,7 @@ import (
 	"github.com/brstic/stit/examples"
 	"github.com/brstic/stit/internal/authn"
 	"github.com/brstic/stit/internal/budget"
+	"github.com/brstic/stit/internal/decision"
 	"github.com/brstic/stit/internal/enforce"
 	"github.com/brstic/stit/internal/gateway"
 )
@@ -246,4 +247,8 @@ func TestEnvoyOverGRPC(t *testing.T) {
 	if status, got := do("POST", "/cart/items", `{"sku":"MF-1","qty":2}`, "Content-Type", "application/json", "Authorization", "Bearer tok-c77"); status != 200 || got["body"] != `{"sku":"MF-1","qty":2}` {
 		t.Fatalf("valid body: %d %v", status, got)
 	}
+}
+
+func decisionRequest(method, path string) decision.RouteRequest {
+	return decision.RouteRequest{Host: host, Method: method, Path: path, Client: "ip:203.0.113.9"}
 }

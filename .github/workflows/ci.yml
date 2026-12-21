@@ -220,7 +220,7 @@ jobs:
         run: go test -count=1 -v ./test/vault/ ./internal/keys/
 
   envoy:
-    name: Envoy with the gateway as ext_authz (HTTP and gRPC)
+    name: Envoy with the gateway as ext_authz (HTTP, gRPC, xDS)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

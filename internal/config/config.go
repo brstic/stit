@@ -787,6 +787,26 @@ type Gateway struct {
 	// ExtAuthz runs the gateway as an Envoy ext_authz HTTP service: it
 	// decides and returns headers, Envoy forwards. Backends are not used.
 	ExtAuthz bool `yaml:"extAuthz"`
+	// XDS makes stit-extauthz also serve Envoy its configuration, rendered
+	// from the verified policy. stit-gateway refuses it.
+	XDS *XDS `yaml:"xds"`
+}
+
+// XDS configures the Envoy discovery service of stit-extauthz. Certificate
+// paths are paths on Envoy's side.
+type XDS struct {
+	// Node is the node id Envoy must present.
+	Node string `yaml:"node"`
+	// Listen is the address of Envoy's public listener.
+	Listen string `yaml:"listen"`
+	// Cluster is the name of the bootstrap cluster that reaches this
+	// service (default "stit").
+	Cluster string `yaml:"cluster"`
+	// TLS is the public certificate of the listener.
+	TLS TLSFiles `yaml:"tls"`
+	// Upstream verifies https backends (ca) and identifies Envoy to mtls
+	// backends (cert, key).
+	Upstream TLSFiles `yaml:"upstream"`
 }
 
 // ApplyEnv applies the environment overrides.
@@ -844,6 +864,19 @@ func (c *Gateway) Validate() error {
 	for ref, s := range c.Secrets {
 		if (s.Env == "") == (s.File == "") {
 			p.add("secrets.%q needs exactly one of env and file", ref)
+		}
+	}
+	if x := c.XDS; x != nil {
+		if x.Cluster == "" {
+			x.Cluster = "stit"
+		}
+		p.require("xds.node", x.Node)
+		checkListen(&p, "xds.listen", x.Listen)
+		if (x.TLS.Cert == "") != (x.TLS.Key == "") || (x.Upstream.Cert == "") != (x.Upstream.Key == "") {
+			p.add("xds: cert and key go together")
+		}
+		if !IsLoopback(c.Listen) {
+			p.add("listen must be on loopback, next to Envoy, when xds is configured")
 		}
 	}
 	if (c.Quarantine.Dir == "") != (c.Quarantine.Published == "") {

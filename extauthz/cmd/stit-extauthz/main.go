@@ -58,6 +58,11 @@ func start(c *run.Cmd) error {
 		return err
 	}
 	g := run.NewGroup(c.Ctx, c.Log)
+	if cfg.XDS != nil {
+		x := &extauthz.XDS{Source: gi.Gateway.Source, Config: *cfg.XDS, Backends: cfg.Backends, TrustDomain: cfg.TrustDomain, Log: c.Log}
+		x.Register(c.Ctx, srv)
+		g.Go("xds", x.Run)
+	}
 	gi.Sync(g)
 	g.Go("grpc", func(ctx_ context.Context) error {
 		go func() { <-ctx_.Done(); srv.GracefulStop() }()

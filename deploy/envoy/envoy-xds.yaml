@@ -1,0 +1,37 @@
+# Envoy configured by STIT over xDS: this bootstrap only says where
+# stit-extauthz is (same host, loopback). Listener, certificate, routes,
+# clusters and the ext_authz filter come from the signed policy. In the
+# configuration of stit-extauthz:
+#
+#   listen: 127.0.0.1:9191
+#   backends: {shop-web: {url: "https://shop-web:8443", mtls: true}}
+#   xds:
+#     node: edge-1                      # must equal node.id below
+#     listen: 0.0.0.0:443               # the public listener Envoy opens
+#     tls: {cert: /etc/envoy/public/tls.crt, key: /etc/envoy/public/tls.key}
+#     upstream: {cert: /etc/envoy/stit/tls.crt, key: /etc/envoy/stit/tls.key, ca: /etc/envoy/stit/ca.crt}
+#
+# Certificate paths are paths on Envoy's side. Exercised in CI
+# (extauthz, TestEnvoyConfiguredByXDS).
+node: {id: edge-1, cluster: edge}
+dynamic_resources:
+  ads_config:
+    api_type: GRPC
+    transport_api_version: V3
+    grpc_services: [{envoy_grpc: {cluster_name: stit}}]
+  lds_config: {resource_api_version: V3, ads: {}}
+  cds_config: {resource_api_version: V3, ads: {}}
+static_resources:
+  clusters:
+  - name: stit
+    type: STATIC
+    connect_timeout: 1s
+    typed_extension_protocol_options:
+      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+        "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+        explicit_http_config: {http2_protocol_options: {}}
+    load_assignment:
+      cluster_name: stit
+      endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: 127.0.0.1, port_value: 9191}}}}]}]
+admin:
+  address: {socket_address: {address: 127.0.0.1, port_value: 9901}}

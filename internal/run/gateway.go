@@ -167,6 +167,9 @@ func BuildGateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, l
 
 // Gateway runs the public HTTP gateway until ctx ends.
 func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *slog.Logger) error {
+	if cfg.XDS != nil {
+		return errors.New("xds is served by stit-extauthz, not by stit-gateway")
+	}
 	gi, err := BuildGateway(ctx, cfg, env, log)
 	if err != nil {
 		return err

@@ -1044,6 +1044,17 @@ signature.
   is a `DeniedHttpResponse` with the gateway's status and error body. The
   client address is the one Envoy reports in the check's source, never a
   header.
+- **xDS:** with an `xds` section `stit-extauthz` also serves Envoy its
+  configuration over ADS (example:
+  [`deploy/envoy/envoy-xds.yaml`](../deploy/envoy/envoy-xds.yaml)), rendered
+  from the verified policy: one listener with ext_authz on every request
+  (`failure_mode_allow: false`), one route per declared route and method in
+  the engine's order of preference, 404 for everything else, one cluster per
+  workload with a configured backend (an `mtls` backend must present the
+  workload's SPIFFE identity) and the public certificate as a secret. Only
+  the configured node id is answered, only on loopback. Nothing is served
+  before a bundle was verified; a policy that cannot be rendered leaves the
+  previous configuration, and the decision stays with ext_authz either way.
 - **Not available in this mode:** upload routes (`501 upload_needs_gateway`;
   they need the gateway's quarantine), response schema and size limits, and
   WebSocket limits after the upgrade.
