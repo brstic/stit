@@ -385,7 +385,16 @@ func TestARevokedApplicationHasNoWayOut(t *testing.T) {
 	if r := ask("orders-api"); r == "workload_revoked" {
 		t.Fatal("refused before it was revoked")
 	}
+	status, reason, held, _ := w.tunnel("shop-web", "cdn.updates.example:443")
+	if status != 200 {
+		t.Fatalf("no tunnel: %d %s", status, reason)
+	}
 	w.p.Source.Revoked().Merge(revocation.Set{Epoch: 1, Workloads: map[string]int64{"orders-api": time.Now().Unix()}})
+	held.SetReadDeadline(time.Now().Add(1500 * time.Millisecond))
+	var ne net.Error
+	if _, err := held.Read(make([]byte, 1)); !errors.As(err, &ne) || !ne.Timeout() {
+		t.Errorf("the tunnel of another application ended: %v", err)
+	}
 	before := len(w.dials())
 	if r := ask("orders-api"); r != "workload_revoked" {
 		t.Errorf("reason %q", r)
@@ -395,6 +404,12 @@ func TestARevokedApplicationHasNoWayOut(t *testing.T) {
 	}
 	if r := ask("shop-web"); r == "workload_revoked" {
 		t.Error("another application was refused")
+	}
+	// Its turn: what was open is cut too.
+	w.p.Source.Revoked().Merge(revocation.Set{Epoch: 2, Workloads: map[string]int64{"shop-web": time.Now().Unix()}})
+	held.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := held.Read(make([]byte, 1)); err == nil || errors.As(err, &ne) && ne.Timeout() {
+		t.Errorf("the open tunnel was not cut: %v", err)
 	}
 	// A sidecar started again afterwards.
 	w.p.Since = time.Now().Add(time.Minute).Unix()

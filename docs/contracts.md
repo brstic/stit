@@ -874,7 +874,7 @@ The key that signs now is refused with `409 key_in_use` unless the body has
 an application holds. It works again with a certificate valid from a later
 time; `stit ca issue` dates certificates back one minute, so issue it a minute
 later. A sidecar egress proxy sees no certificate and counts its own start.
-Tunnels already open through the egress proxy are not cut. With
+Tunnels already open through the egress proxy are cut within a second. With
 `onWeakIsolation: revoke` in the Workload the control plane does the same when
 the host agent of the workload's site reports the sandbox off or a probe
 failing. It then also opens an incident and freezes the services that name the

@@ -268,13 +268,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodConnect {
-		p.connect(w, r, act, workload)
+		p.connect(w, r, act, workload, issued)
 		return
 	}
 	p.forward(w, r, act, workload)
 }
 
-func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, act *enforce.Active, workload string) {
+func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, act *enforce.Active, workload string, issued int64) {
 	host, port, ok := splitTarget(r.Host, "")
 	if !ok {
 		p.refuse(w, workload, r.Host, refusal{status: http.StatusBadRequest, code: "target_malformed"})
@@ -336,7 +336,26 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, act *enforce.Act
 	}
 	go pipe(up, conn, rw.Reader)
 	go pipe(conn, up, up)
-	<-done
+	// A tunnel outlives the request that opened it, so it is asked again.
+	watch := time.NewTicker(time.Second)
+	defer watch.Stop()
+	for open := true; open; {
+		select {
+		case <-done:
+			open = false
+		case <-watch.C:
+			if p.Source.Revoked().WorkloadVoid(workload, issued) {
+				p.count("tunnel_revoked")
+				if p.Events != nil {
+					p.Events(audit.Event{Type: "egress.cut", Subject: "workload:" + workload, Reason: "workload_revoked", Detail: map[string]any{"workload": workload, "target": r.Host}})
+				}
+				conn.Close()
+				up.Close()
+				<-done
+				open = false
+			}
+		}
+	}
 	conn.Close()
 	up.Close()
 	<-done
