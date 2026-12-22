@@ -101,7 +101,8 @@ export function createEndpoints(c: ApiClient) {
     revokeDelegation: (id: string, reason: string, incident?: string) =>
       c.post<{ delegation: string; ended: string[]; epoch: number }>(`/v1/delegations/${enc(id)}/revoke`, { reason, incident: incident ?? '' }),
     approveOperation: (name: string, body: OperationApprovalRequest) =>
-      c.post<T.OperationApproval>(`/v1/operations/${enc(name)}/approvals`, body, { proof: true }),
+      c.post<T.OperationApproval | T.ApprovalRequest>(`/v1/operations/${enc(name)}/approvals`, body, { proof: true }),
+    operationApproval: (id: string) => c.get<T.ApprovalRequest>(`/v1/operation-approvals/${enc(id)}`),
 
     devices: () => c.get<{ devices: T.Device[] }>('/v1/devices'),
     instances: () => c.get<T.InstanceList>('/v1/instances'),

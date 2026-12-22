@@ -251,7 +251,7 @@ given here.
 | No infinite delegation | implemented | `MaxDelegationDepth` (3 by default) |
 | Revoking the parent cuts all related sessions | implemented | `TestT09RevokingAParentEndsEveryDescendant` |
 | The content of documents and tool responses grants no rights | implemented | Rights come only from the delegation record and the policy; there is no path by which content changes `Tools` |
-| A risky order on a separate trusted surface | partial | The approval is bound to the exact amount, recipient and subject ([internal/approval](../internal/approval/)) and is given through the CLI or the console. A separate surface outside the console does not exist |
+| A risky order on a separate trusted surface | implemented | The approval is bound to the exact amount, recipient and subject ([internal/approval](../internal/approval/)). With `approvals.origin` it is given only on a page with an origin, a listener and a program of its own ([internal/control/surface.go](../internal/control/surface.go)): the approver's passkey signs the hash of what the page shows, a signature made on the console's origin or for another request is refused, characters that hide or turn text are written out. `TestOperationsAreApprovedOnThePageOnly`, `scripts/passkey-e2e.sh` in Chrome. The page is served by the control plane itself, so it protects from a console or an application that was taken over, not from a control plane that was; and it runs in the same browser |
 | A data change invalidates the approval | implemented | `TestT07ApprovalIsBoundToWhatWasApproved` |
 
 ### §6.2 Anomaly detection

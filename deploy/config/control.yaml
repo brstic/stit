@@ -188,6 +188,18 @@ rollout:
 #   # a lost one locks nobody out. Revoking, halting, rolling back and emergency
 #   # access never wait for it. Let people register theirs before you set it.
 #   hardwareKeys: 2
+
+# The page on which large business operations are approved, on an origin of its
+# own: it shows the exact operation and the approver's passkey signs that. With
+# it neither the console nor the CLI can approve; they only prepare the request.
+# The origin must be rpID above or a name under it (so choose rpID
+# example.internal for console.example.internal and approve.example.internal)
+# and must not be one of rpOrigins.
+# approvals:
+#   listen: 0.0.0.0:8446
+#   origin: https://approve.example.internal
+#   tls: {cert: /etc/stit/approve.crt, key: /etc/stit/approve.key}
+
 # OpenTelemetry traces over OTLP/HTTP (JSON). Spans carry the method, the
 # route pattern, the status and STIT reason codes - never paths with
 # identifiers, subjects, tokens or bodies. Off when otlpEndpoint is empty.

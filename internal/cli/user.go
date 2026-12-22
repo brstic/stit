@@ -746,6 +746,21 @@ func approveOperation(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if page := str(out, "url"); page != "" {
+		// The key signs on a page of its own; this command only waits.
+		e.errf("compare and approve it here, with your key:\n  %s\n", page)
+		id := str(out, "request")
+		for str(out, "state") == "pending" {
+			time.Sleep(2 * time.Second)
+			out = nil
+			if raw, _, err = s.call(http.MethodGet, "/v1/operation-approvals/"+url.PathEscape(id), nil, false, &out); err != nil {
+				return err
+			}
+		}
+		if state := str(out, "state"); state != "approved" {
+			return fmt.Errorf("the operation was not approved: the request is %s", state)
+		}
+	}
 	if s.json {
 		s.printJSON(raw)
 		return nil

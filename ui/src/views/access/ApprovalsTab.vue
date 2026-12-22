@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
-import type { OperationApproval } from '@/api/types'
+import { computed, onScopeDispose, reactive, ref } from 'vue'
+import type { ApprovalRequest, OperationApproval } from '@/api/types'
 import { api, AUDIT_ROLES, session } from '@/auth/session'
 import DataState from '@/components/DataState.vue'
 import ErrorNote from '@/components/ErrorNote.vue'
@@ -43,10 +43,40 @@ async function approve() {
       params: form.params.trim() ? (JSON.parse(form.params) as unknown) : undefined,
     }),
   )
-  if (r) {
-    result.value = r
-    if (canAudit) await recent.reload()
+  if (!r) return
+  if ('request' in r) return follow(r)
+  result.value = r
+  if (canAudit) await recent.reload()
+}
+
+// Where the approval page is configured, the key signs there and this view
+// only learns of the outcome.
+const waiting = ref<ApprovalRequest | null>(null)
+let timer: ReturnType<typeof setTimeout> | undefined
+onScopeDispose(() => clearTimeout(timer))
+function follow(r: ApprovalRequest) {
+  clearTimeout(timer)
+  result.value = null
+  waiting.value = r
+  const look = async () => {
+    try {
+      const now = await api.operationApproval(r.request)
+      if (waiting.value?.request !== r.request) return
+      waiting.value = { ...now, url: r.url }
+      if (now.state === 'approved' && now.approval && now.claims) {
+        result.value = { approval: now.approval, claims: now.claims }
+        waiting.value = null
+      }
+      if (now.state !== 'pending') {
+        if (canAudit) await recent.reload()
+        return
+      }
+    } catch {
+      // The next look may get through; the request ends by itself.
+    }
+    timer = setTimeout(look, 2000)
   }
+  timer = setTimeout(look, 2000)
 }
 function detailOf(e: { detail?: unknown }): Record<string, unknown> {
   return (e.detail ?? {}) as Record<string, unknown>
@@ -109,9 +139,21 @@ function detailOf(e: { detail?: unknown }): Record<string, unknown> {
           <ErrorNote :error="approving.error.value" />
           <div class="row">
             <button type="submit" class="btn btn-primary" :disabled="!valid || approving.busy.value"><span v-if="approving.busy.value" class="spinner" /><Icon v-else name="check-circle" />Approve operation</button>
-            <span class="muted small">Requires a fresh passkey sign-in and a device key proof.</span>
+            <span class="muted small">Requires your passkey and a device key proof.</span>
           </div>
         </form>
+      </section>
+
+      <section v-if="waiting" class="card" data-test="waiting">
+        <header class="card-head">
+          <h2>{{ waiting.state === 'pending' ? 'Waiting for your key' : 'Not approved' }}</h2>
+          <StatusBadge :tone="waiting.state === 'pending' ? 'info' : 'danger'">{{ waiting.state }}</StatusBadge>
+        </header>
+        <div v-if="waiting.state === 'pending'" class="card-body stack">
+          <p>Operations are approved on a page of their own, which this console cannot change. Compare what stands there with the request you received, then sign it with your key.</p>
+          <div><a :href="waiting.url" target="_blank" rel="noopener noreferrer" class="btn btn-primary">Open the approval page</a></div>
+          <span class="hint">{{ waiting.url }} · until <TimeText :at="waiting.expiresAt" mode="time" /></span>
+        </div>
       </section>
 
       <section v-if="result" class="card">

@@ -107,6 +107,9 @@ type Config struct {
 	// SCIMTokens maps the SHA-256 (hex) of a provisioning token to the
 	// organisation it provisions. Empty turns SCIM off.
 	SCIMTokens map[string]string
+	// ApprovalOrigin is the origin of the approval page (SurfaceHandler).
+	// With it operations are approved there and nowhere else.
+	ApprovalOrigin string
 	// WebAuthn turns on passkeys (step-up for privileged changes) for the
 	// console at these origins. Nil turns them off.
 	WebAuthn *WebAuthnConfig
@@ -720,6 +723,7 @@ func (s *Server) Handler() http.Handler {
 	h("POST /v1/break-glass", s.breakGlass)
 
 	h("POST /v1/operations/{name}/approvals", s.approveOperation)
+	h("GET /v1/operation-approvals/{id}", s.approvalResult)
 	h("POST /v1/delegations", s.createDelegation)
 	h("GET /v1/delegations", s.listDelegations)
 	h("POST /v1/delegations/{id}/revoke", s.revokeDelegation)

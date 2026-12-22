@@ -1776,6 +1776,11 @@ paths:
         requester. It expires after 10 minutes. The operation broker verifies
         it. Writes audit action `operation.approve` (also for refusals
         `self_approval` and `not_an_approver`).
+
+        Where the approval page is configured (`approvals.origin`) nothing is
+        approved here: the answer is 202 with the address of the page, a
+        strong sign-in is not asked for, and the approver's passkey signs the
+        operation there. `params` must then be sent, not their hash.
       x-stit-refused-while-inconsistent: true
       parameters:
         - $ref: '#/components/parameters/OperationName'
@@ -1799,8 +1804,13 @@ paths:
                 properties:
                   approval: {type: string, description: "The signed approval token (compact JWS)."}
                   claims: {$ref: '#/components/schemas/ApprovalClaims'}
+        '202':
+          description: The request waits on the approval page for 10 minutes.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApprovalRequestState'}
         '400':
-          description: Shared 400 codes; `body_malformed` also when `workload`, `resource.id`, `intent`, `requester` or a positive `amount` is missing; `params_malformed` when `params` cannot be canonicalised.
+          description: Shared 400 codes; `body_malformed` also when `workload`, `resource.id`, `intent`, `requester` or a positive `amount` is missing; `params_malformed` when `params` cannot be canonicalised; `params_required` when only their hash was sent and the approval page has to show them.
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '401': {$ref: '#/components/responses/UnauthorizedOrProof'}
         '403':
@@ -1810,7 +1820,7 @@ paths:
           description: "`not_found`: no operation rule with an approval threshold matches the operation, workload and resource type."
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '409':
-          description: "`no_policy`: no policy is released in the environment. Also the shared idempotency conflicts."
+          description: "`no_policy`: no policy is released in the environment; `passkey_none`: the approval page needs a registered key. Also the shared idempotency conflicts."
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
         '422':
@@ -1820,6 +1830,24 @@ paths:
         '503':
           description: "`state_inconsistent` or `replay_store_unavailable`."
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+
+  /v1/operation-approvals/{id}:
+    get:
+      tags: [admin]
+      operationId: getOperationApproval
+      summary: What became of a request on the approval page
+      description: Only for the approver who made the request; anybody else gets 404.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The request, and the approval once it was given.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApprovalRequestState'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
 
   /v1/delegations:
     post:
@@ -3383,6 +3411,16 @@ components:
         amount: {type: integer, format: int64, minimum: 1, description: "Required."}
         intent: {type: string, description: "Intent id of the business effect. Required."}
         requester: {type: string, description: "The person the operation runs for. Required; must differ from the approver."}
+    ApprovalRequestState:
+      type: object
+      required: [request, state, expiresAt]
+      properties:
+        request: {type: string}
+        state: {type: string, enum: [pending, approved, refused, expired]}
+        expiresAt: {type: string, format: date-time}
+        url: {type: string, format: uri, description: "Address of the page; only in the answer that made the request."}
+        approval: {type: string, description: "The signed approval token, when approved."}
+        claims: {$ref: '#/components/schemas/ApprovalClaims'}
     ApprovalClaims:
       type: object
       description: Claims of the approval token (Go type `approval.Claims`).

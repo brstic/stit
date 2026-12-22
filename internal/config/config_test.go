@@ -126,11 +126,29 @@ func TestControlValidation(t *testing.T) {
 	if err := load(bucket(func(*AnchorS3) {})).Validate(false); err != nil {
 		t.Fatalf("a bucket for the checkpoints: %v", err)
 	}
+	approvals := func(origin string, console ...string) func(*Control) {
+		return func(c *Control) {
+			if err := Parse([]byte("webauthn: {rpID: example.internal}\napprovals: {listen: \"0.0.0.0:8446\", tls: {cert: c, key: k}}\n"), c); err != nil {
+				t.Fatal(err)
+			}
+			c.WebAuthn.RPOrigins, c.Approvals.Origin = append(console, "https://console.example.internal"), origin
+		}
+	}
+	if err := load(approvals("https://approve.example.internal")).Validate(false); err != nil {
+		t.Fatalf("an approval page: %v", err)
+	}
 	bad := map[string]func(*Control){
-		"bucket over http":           bucket(func(s *AnchorS3) { s.URL = "http://s3.example/audit" }),
-		"bucket without credentials": bucket(func(s *AnchorS3) { s.SecretKey = "" }),
-		"prefix without a slash":     bucket(func(s *AnchorS3) { s.Prefix = "stit" }),
-		"lock ends before retention": bucket(func(s *AnchorS3) { s.LockDays = 365 }),
+		"approvals on the console":     approvals("https://console.example.internal"),
+		"approvals without TLS":        approvals("http://approve.example.internal"),
+		"approvals on a foreign name":  approvals("https://approve-example.internal"),
+		"approvals with a path":        approvals("https://approve.example.internal/a"),
+		"approvals without an origin":  approvals(""),
+		"approvals without webauthn":   func(c *Control) { approvals("https://approve.example.internal")(c); c.WebAuthn = nil },
+		"one hardware key is no spare": func(c *Control) { approvals("https://approve.example.internal")(c); c.WebAuthn.HardwareKeys = 1 },
+		"bucket over http":             bucket(func(s *AnchorS3) { s.URL = "http://s3.example/audit" }),
+		"bucket without credentials":   bucket(func(s *AnchorS3) { s.SecretKey = "" }),
+		"prefix without a slash":       bucket(func(s *AnchorS3) { s.Prefix = "stit" }),
+		"lock ends before retention":   bucket(func(s *AnchorS3) { s.LockDays = 365 }),
 		"two anchors": func(c *Control) {
 			bucket(func(*AnchorS3) {})(c)
 			c.Audit.AnchorDir = "/var/lib/stit/anchor"

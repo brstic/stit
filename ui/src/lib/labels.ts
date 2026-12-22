@@ -209,6 +209,8 @@ const errors: Record<string, string> = {
   subject_revoked: 'Access for this account has been revoked. Sign in again.',
   strong_authentication_required: 'This change requires signing in with a passkey or a hardware key.',
   spare_key_required: 'This change requires a spare: register another hardware key, so that losing one does not lock you out.',
+  passkey_none: 'Register a key first, under Sessions and permissions → My keys.',
+  params_required: 'State the parameters themselves: the approver has to see them.',
   passkey_required: 'Confirm with a key you already have.',
   self_reset: 'Another person has to reset your keys.',
   fresh_authentication_required: 'This change requires a fresh sign-in. Sign in again and repeat the action.',

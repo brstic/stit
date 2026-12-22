@@ -1153,6 +1153,20 @@ recently, proved possession of their device key and is not the requester.
 Signed with the grant key (`kid` header, never `jwk`). Lifetime 10 min as
 issued; a verifier rejects more than 15 min.
 
+**On the approval page.** With `approvals.origin` configured the call only prepares
+a request (202, `url`), which is open for 10 minutes. The page at
+`<origin>/a/<tenant>/<request>` shows it and asks for a user-verified passkey
+assertion whose challenge is
+
+`SHA-256(JCS({typ: "stit-operation-approval", origin, id, tenant, environment, operation, workload, resourceType, resource, paramsHash, amount, intent, requester, approver, expires}))`
+
+(`amount` and `expires`, Unix seconds, as decimal strings). Only assertions made on
+that origin by a key of the approver count. Policy, revocation of the person and
+their keys are checked again when they sign, and the approval's lifetime starts
+there. The caller reads the outcome from `GET /v1/operation-approvals/{id}`. Codes:
+`params_required`, `passkey_none`, `already_decided`, `passkey_invalid`,
+`wrong_origin`.
+
 Claims (strict): `jti`, `iss`, `aud` (broker audience), `tnt`, `env`, `svc`
 (workload), `op`, `res`, `phash`?, `amt`, `intent`, `sub` (requester), `apr`
 (approver), `iat`, `exp`.

@@ -319,7 +319,7 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 		BundleTTL: cfg.BundleTTL.D(), LeaseTTL: cfg.LeaseTTL.D(),
 		Stages: cfg.Rollout.Stages, Soak: cfg.Rollout.Soak.D(), SilenceHalt: cfg.Rollout.SilenceHalt.D(),
 		MinAgentVersion: cfg.MinAgentVersion, PrivilegedFreshness: cfg.PrivilegedFreshness.D(), MaxDelegationDepth: cfg.MaxDelegationDepth,
-		AuditExport: cfg.Audit.Export.Format != "", Relays: cfg.Relays, SCIMTokens: scimTokens, TenantEnvironments: tenantEnvs, Organisations: orgs, WebAuthn: webAuthn,
+		AuditExport: cfg.Audit.Export.Format != "", Relays: cfg.Relays, SCIMTokens: scimTokens, TenantEnvironments: tenantEnvs, Organisations: orgs, WebAuthn: webAuthn, ApprovalOrigin: cfg.Approvals.Origin,
 	}, st, auth, k, cosigner)
 	srv.Log = log
 	if x := cfg.Audit.AnchorS3; x != nil {
@@ -366,6 +366,26 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 		log.Warn("the user API is served without TLS (accepted with --dev on loopback only)")
 	}
 	g.Serve("user-api", apiSrv, apiLn)
+
+	// The approval page: nothing else is served on its origin.
+	if a := cfg.Approvals; a.Listen != "" {
+		page := &http.Server{Handler: AccessLog(log.With("api", "approvals"), "", srv.SurfaceHandler()), ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
+		if a.TLS.Set() {
+			cert, err := LoadKeypair(a.TLS)
+			if err != nil {
+				apiLn.Close()
+				return err
+			}
+			cert.Log = log
+			page.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cert.Get(), nil }}
+		}
+		ln, err := Listen(a.Listen)
+		if err != nil {
+			apiLn.Close()
+			return err
+		}
+		g.Serve("approval-page", page, ln)
+	}
 
 	// Instance API: mutual TLS, identity from the certificate.
 	instLn, err := Listen(cfg.Instance.Listen)

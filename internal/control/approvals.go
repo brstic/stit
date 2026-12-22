@@ -3,13 +3,12 @@ package control
 import (
 	"context"
 	"encoding/json"
-	"github.com/brstic/stit/internal/authn"
+	"errors"
 	"net/http"
-	"time"
 
 	"github.com/brstic/stit/internal/approval"
+	"github.com/brstic/stit/internal/authn"
 	"github.com/brstic/stit/internal/canon"
-	"github.com/brstic/stit/internal/grant"
 	"github.com/brstic/stit/internal/store"
 )
 
@@ -46,11 +45,15 @@ func (s *Server) approveOperation(c *reqCtx) (*response, error) {
 	if b.Workload == "" || b.Resource.ID == "" || b.Intent == "" || b.Requester == "" || b.Amount <= 0 {
 		return nil, fail(http.StatusBadRequest, "body_malformed", "workload, resource, intent, requester and a positive amount are required")
 	}
-	if !c.p.StrongAuth() {
-		return nil, fail(http.StatusForbidden, "strong_authentication_required", "approving requires a passkey or hardware key sign-in")
-	}
-	if !c.p.Fresh(s.now(), s.Config.PrivilegedFreshness) {
-		return nil, fail(http.StatusForbidden, "fresh_authentication_required", "sign in again to approve")
+	// On the approval page the key signs the operation itself, which is more
+	// than a strong sign-in some minutes ago.
+	if !s.hasSurface() {
+		if !c.p.StrongAuth() {
+			return nil, fail(http.StatusForbidden, "strong_authentication_required", "approving requires a passkey or hardware key sign-in")
+		}
+		if !c.p.Fresh(s.now(), s.Config.PrivilegedFreshness) {
+			return nil, fail(http.StatusForbidden, "fresh_authentication_required", "sign in again to approve")
+		}
 	}
 	if b.Requester == c.p.Subject {
 		s.tx(c, func(tx store.Tx) error {
@@ -69,44 +72,26 @@ func (s *Server) approveOperation(c *reqCtx) (*response, error) {
 		}
 		phash = canon.HashBytes(cn)
 	}
-	var token, refused string
+	var token string
+	var refused *apiError
 	var claims approval.Claims
+	var request *approvalRequest
 	err = s.tx(c, func(tx store.Tx) error {
-		refused = ""
-		eng, _, _, err := s.stable(tx, c.p.Tenant, env)
+		refused, request = nil, nil
+		audience, err := s.approvable(tx, c.p, env, op, b)
+		if errors.As(err, &refused) && refused.Code == "not_an_approver" {
+			// Recorded, and the transaction commits: a refused attempt to
+			// approve is exactly what the trail is for.
+			return tx.AppendAudit(c.audit("operation.approve", "operation/"+op, "deny", refused.Code, map[string]any{"resource": b.Resource.ID, "amount": b.Amount, "requester": b.Requester}))
+		}
 		if err != nil {
 			return err
 		}
-		if eng == nil {
-			return fail(http.StatusConflict, "no_policy", "no policy is released in this environment")
+		if s.hasSurface() {
+			request, err = s.requestApproval(c, tx, env, op, b, phash)
+			return err
 		}
-		id := c.p.Identity(env)
-		audience, allowed, found := "", false, false
-		for _, o := range eng.Set.Operations {
-			if o.Spec.Operation != op || o.Spec.Workload != b.Workload || o.Spec.Resource != b.Resource.Type || o.Spec.Limits.ApprovalAbove == 0 {
-				continue
-			}
-			found = true
-			if b.Amount > o.Spec.Limits.MaxAmount {
-				return fail(http.StatusUnprocessableEntity, "amount_exceeds_limit", "the amount is above what this operation may ever move")
-			}
-			if id.Has(o.Spec.Limits.Approver) {
-				allowed, audience = true, o.Spec.Grant.Audience
-			}
-		}
-		if !found {
-			return fail(http.StatusNotFound, "not_found", "no operation with an approval rule matches")
-		}
-		if !allowed {
-			// Recorded, and the transaction commits: a refused attempt to
-			// approve is exactly what the trail is for.
-			refused = "not_an_approver"
-			return tx.AppendAudit(c.audit("operation.approve", "operation/"+op, "deny", refused, map[string]any{"resource": b.Resource.ID, "amount": b.Amount, "requester": b.Requester}))
-		}
-		now := s.now()
-		claims = approval.Claims{ID: grant.NewID(), Issuer: s.Config.Issuer, Audience: audience, Tenant: c.p.Tenant, Environment: env, Workload: b.Workload, Operation: op,
-			Resource: b.Resource.ID, ParamsHash: phash, Amount: b.Amount, Intent: b.Intent, Requester: b.Requester, Approver: c.p.Subject,
-			IssuedAt: now.Unix(), Expires: now.Add(10 * time.Minute).Unix()}
+		claims = s.approvalClaims(c.p.Tenant, env, op, audience, b, phash, c.p.Subject)
 		token, err = approval.Issue(claims, s.Keys.Grant.ID, s.Keys.Grant.Signer())
 		if err != nil {
 			return err
@@ -116,8 +101,12 @@ func (s *Server) approveOperation(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	if refused != "" {
-		return nil, fail(http.StatusForbidden, refused, "your role may not approve this operation")
+	if refused != nil {
+		return nil, refused
+	}
+	if request != nil {
+		return &response{Status: http.StatusAccepted, Body: map[string]any{"request": request.ID, "state": request.State, "expiresAt": request.Expires,
+			"url": s.Config.ApprovalOrigin + "/a/" + c.p.Tenant + "/" + request.ID}}, nil
 	}
 	return created(map[string]any{"approval": token, "claims": claims})
 }

@@ -156,6 +156,12 @@ can copy a grant from the network or from the client's memory.
   (`PrivilegedFreshness`), 5 minutes for emergency access
   (`fresh_authentication_required`). Proof: `TestPolicyLifecycle`,
   `TestBreakGlassAndContainment`.
+- Where the approval page is configured, a console that was taken over can prepare
+  a misleading request but cannot have it signed as something else: the page has an
+  origin of its own and the passkey signs the hash of what it shows
+  (`TestOperationsAreApprovedOnThePageOnly`). It is served by the control plane, so
+  it is no defence against one that was taken over, nor against a hostile browser
+  or operating system of the approver.
 - A passkey is removed only with another one proved in the same sign-in, and
   what it had confirmed ends with it: whoever finds a lost key cannot remove
   the owner's others (`TestALostKeyIsReplacedWithTheSpare`). Resetting a

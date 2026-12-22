@@ -100,6 +100,46 @@ try {
   await owner.getByText('You have 1 hardware key; keep 2').waitFor()
   assert.equal(await owner.locator(`[title="${lostId}"]`).count(), 0, 'the lost key is gone')
   console.log('ok   a spare key registered, and the lost one removed with it')
+
+  // An operation is approved on an origin of its own: the console prepares
+  // it, the key signs what the page shows.
+  const lead = await person('lena')
+  const cdpLead = await lead.context().newCDPSession(lead)
+  const options = { protocol: 'ctap2', transport: 'usb', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true }
+  await cdpLead.send('WebAuthn.enable')
+  const { authenticatorId: atConsole } = await cdpLead.send('WebAuthn.addVirtualAuthenticator', { options })
+  await lead.goto(`${base}/access/keys`)
+  await lead.getByRole('button', { name: 'Add a key' }).click()
+  await lead.locator('tbody tr').waitFor()
+  await lead.goto(`${base}/access/approvals`)
+  const fields = { 'e.g. order.refund': 'order.refund', 'e.g. orders-api': 'orders-api', 'e.g. order': 'order', 'e.g. o-1001': 'o-1001', "requester's account": 'sava', 'unique intent ID from the request': 'e2e-1' }
+  const fill = async (amount) => {
+    for (const [hint, value] of Object.entries(fields)) await lead.getByPlaceholder(hint, { exact: true }).fill(value)
+    await lead.locator('input[type=number]').fill(String(amount))
+    await lead.getByRole('button', { name: 'Approve operation' }).click()
+    const [page] = await Promise.all([lead.context().waitForEvent('page'), lead.getByRole('link', { name: 'Open the approval page' }).click()])
+    // The key that is plugged in is the same one for every tab.
+    const cdpPage = await lead.context().newCDPSession(page)
+    await cdpPage.send('WebAuthn.enable')
+    const { authenticatorId } = await cdpPage.send('WebAuthn.addVirtualAuthenticator', { options })
+    for (const credential of (await cdpLead.send('WebAuthn.getCredentials', { authenticatorId: atConsole })).credentials) {
+      await cdpPage.send('WebAuthn.addCredential', { authenticatorId, credential: { ...credential, signCount: credential.signCount + 10 } })
+    }
+    return page
+  }
+  const approval = await fill(800000)
+  assert.notEqual(new URL(approval.url()).origin, new URL(base).origin, 'an origin of its own')
+  await approval.getByText('8000.00').waitFor()
+  if (process.env.STIT_SHOT_APPROVAL) await approval.screenshot({ path: process.env.STIT_SHOT_APPROVAL })
+  await approval.getByRole('button', { name: 'Approve with my key' }).click()
+  await approval.getByRole('heading', { name: 'Approved' }).waitFor()
+  await lead.getByRole('heading', { name: 'Approval issued' }).waitFor()
+  fields['unique intent ID from the request'] = 'e2e-2'
+  const unwanted = await fill(900000)
+  await unwanted.getByRole('button', { name: 'This is not right: refuse' }).click()
+  await unwanted.getByRole('heading', { name: 'Refused' }).waitFor()
+  await lead.getByRole('heading', { name: 'Not approved' }).waitFor()
+  console.log('ok   an operation approved with the key on the approval page, another refused')
   console.log('passkey ceremony: passed')
 } finally {
   await browser.close()

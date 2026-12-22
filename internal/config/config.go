@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -479,6 +480,16 @@ type Control struct {
 		// registered to approve and release policy (0: no rule).
 		HardwareKeys int `yaml:"hardwareKeys"`
 	} `yaml:"webauthn"`
+	// Approvals serves the page on which operations are approved, on a
+	// listener and an origin of its own. With it operations are approved
+	// there and nowhere else. Needs webauthn.
+	Approvals struct {
+		Listener `yaml:",inline"`
+		// Origin is what browsers call the page, for example
+		// https://approve.example.internal: webauthn.rpID or a name under
+		// it, and not one of webauthn.rpOrigins.
+		Origin string `yaml:"origin"`
+	} `yaml:"approvals"`
 	// Dev is read only when the binary runs with --dev.
 	Dev struct {
 		// Users replaces the built-in Workshop people.
@@ -706,7 +717,40 @@ func (c *Control) Validate(dev bool) error {
 	if c.Health.Listen != "" {
 		checkListen(&p, "health.listen", c.Health.Listen)
 	}
+	if a := c.Approvals; a.Listen != "" || a.Origin != "" {
+		checkListen(&p, "approvals.listen", a.Listen)
+		if !dev || a.TLS.Cert != "" || a.TLS.Key != "" {
+			a.TLS.check(&p, "approvals.tls", false)
+		} else if !IsLoopback(a.Listen) {
+			p.add("approvals.tls is required unless --dev serves the page on loopback")
+		}
+		rpID, console := "", []string(nil)
+		if w := c.WebAuthn; w != nil {
+			rpID, console = w.RPID, w.RPOrigins
+		}
+		if err := checkApprovalOrigin(a.Origin, rpID, console); err != nil {
+			p.add("approvals.origin %v", err)
+		}
+	}
 	return p.err()
+}
+
+// checkApprovalOrigin reports what is wrong with the origin of the approval
+// page: it has to be one the passkeys work on and not one of the console's.
+func checkApprovalOrigin(origin, rpID string, console []string) error {
+	scheme, host, okay := strings.Cut(origin, "://")
+	name, _, _ := strings.Cut(host, ":")
+	switch {
+	case !okay || host == "" || strings.ContainsAny(host, "/?#@") || scheme != "https" && (scheme != "http" || name != "localhost"):
+		return errors.New("must be an origin such as https://approve.example.internal")
+	case rpID == "":
+		return errors.New("needs webauthn.rpID: operations are approved with passkeys")
+	case name != rpID && !strings.HasSuffix(name, "."+rpID):
+		return fmt.Errorf("must be %s or a name under it, or the passkeys do not work there", rpID)
+	case slices.Contains(console, origin):
+		return errors.New("must not be an origin of the console, which could then change the page")
+	}
+	return nil
 }
 
 // ---- stit-signer -----------------------------------------------------------

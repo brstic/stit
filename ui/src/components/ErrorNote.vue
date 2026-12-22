@@ -49,7 +49,7 @@ const original = computed(() => (props.error && text.value !== props.error.messa
         <span v-if="passkey === 'done'" class="meta">Confirmed. Repeat the action.</span>
         <span v-if="passkey === 'failed'" class="meta">Confirmation failed.</span>
       </div>
-      <div v-if="error.code === 'spare_key_required'"><RouterLink to="/access/keys" class="btn btn-sm">My keys</RouterLink></div>
+      <div v-if="error.code === 'spare_key_required' || error.code === 'passkey_none'"><RouterLink to="/access/keys" class="btn btn-sm">My keys</RouterLink></div>
       <div v-if="needsSignIn">
         <button type="button" class="btn btn-sm" @click="session.reauthenticate(route.fullPath)">Sign in again</button>
       </div>

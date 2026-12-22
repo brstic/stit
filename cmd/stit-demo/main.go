@@ -26,6 +26,7 @@ import (
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8088", "loopback address to listen on")
 	ui := flag.String("ui", "ui/dist", "directory with the built console (pnpm -C ui build)")
+	approvals := flag.String("approvals", "", "loopback address of the page on which operations are approved, an origin of its own; empty: operations are approved in the console")
 	soak := flag.Duration("soak", 10*time.Minute, "how long each stage of the demo rollout stays healthy before the next")
 	quiet := flag.Bool("quiet", false, "log errors only")
 	flag.Parse()
@@ -36,13 +37,13 @@ func main() {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
-	if err := run(*addr, *ui, *soak, log); err != nil {
+	if err := run(*addr, *approvals, *ui, *soak, log); err != nil {
 		log.Error("stit-demo stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(addr, uiDir string, soak time.Duration, log *slog.Logger) error {
+func run(addr, approvals, uiDir string, soak time.Duration, log *slog.Logger) error {
 	// The demo signs device proofs for anybody who can reach it. That is only
 	// acceptable on the machine of the person watching it.
 	if err := requireLoopback(addr); err != nil {
@@ -90,6 +91,19 @@ func run(addr, uiDir string, soak time.Duration, log *slog.Logger) error {
 	signIn.routes(mux)
 	mux.Handle("/", newSPA(uiDir, log))
 
+	if approvals != "" {
+		if err := requireLoopback(approvals); err != nil {
+			return err
+		}
+		pageLn, err := net.Listen("tcp", approvals)
+		if err != nil {
+			return err
+		}
+		h.Server.Config.ApprovalOrigin = fmt.Sprintf("http://localhost:%d", pageLn.Addr().(*net.TCPAddr).Port)
+		page := &http.Server{Handler: loopbackOnly(h.Server.SurfaceHandler()), ReadHeaderTimeout: 10 * time.Second}
+		defer page.Close()
+		go page.Serve(pageLn)
+	}
 	srv := &http.Server{Handler: loopbackOnly(mux), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

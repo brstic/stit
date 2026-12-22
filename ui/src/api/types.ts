@@ -524,6 +524,16 @@ export interface OperationApproval {
   claims: OperationApprovalClaims
 }
 
+/** Where the approval page is configured, a request waits there for the key. */
+export interface ApprovalRequest {
+  request: string
+  state: 'pending' | 'approved' | 'refused' | 'expired'
+  expiresAt: string
+  url?: string
+  approval?: string
+  claims?: OperationApprovalClaims
+}
+
 export interface BreakGlassResult {
   session: Session
   audience: string

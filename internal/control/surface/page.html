@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STIT · Approve an operation</title>
+<link rel="stylesheet" href="/approve.css">
+{{if eq .State "pending"}}<script src="/approve.js" defer></script>{{end}}
+</head>
+<body>
+<main>
+<p class="brand">STIT</p>
+{{if eq .State "unknown"}}
+<h1>No such request</h1>
+<p>It does not exist or was removed. Start again where you came from.</p>
+{{else}}
+<h1>{{if eq .State "pending"}}Approve this operation?{{else if eq .State "approved"}}Approved{{else if eq .State "refused"}}Refused{{else}}Expired{{end}}</h1>
+{{if ne .State "pending"}}<p>{{if eq .State "approved"}}You can close this page.{{else if eq .State "refused"}}Nothing was approved.{{else}}Nothing was approved. Start again where you came from.{{end}}</p>{{end}}
+<dl>
+<dt>Amount</dt><dd class="amount">{{.Major}} <small>({{.Q.Body.Amount}} in the smallest unit)</small></dd>
+<dt>Operation</dt><dd>{{visible .Q.Operation}}</dd>
+<dt>On</dt><dd>{{visible .Q.Body.Resource.Type}} <strong>{{visible .Q.Body.Resource.ID}}</strong></dd>
+<dt>For</dt><dd><strong>{{visible .Q.Body.Requester}}</strong></dd>
+<dt>Carried out by</dt><dd>{{visible .Q.Body.Workload}}</dd>
+<dt>Intent</dt><dd>{{visible .Q.Body.Intent}}</dd>
+<dt>Parameters</dt><dd>{{if .Params}}<pre>{{visible .Params}}</pre>{{else}}none stated{{end}}</dd>
+<dt>Where</dt><dd>{{.Org}} / {{.Q.Environment}}</dd>
+<dt>Approver</dt><dd>{{visible .Q.Approver.Subject}}</dd>
+</dl>
+{{if eq .State "pending"}}
+<p class="note">Compare this with what you were asked for by other means. Your key signs exactly what stands here.</p>
+<div class="row">
+<button id="approve" data-options="{{.Options}}">Approve with my key</button>
+<button id="refuse" class="quiet">This is not right: refuse</button>
+</div>
+<p id="outcome" role="status"></p>
+<noscript><p>This page needs JavaScript to reach your key.</p></noscript>
+{{end}}
+{{end}}
+</main>
+</body>
+</html>

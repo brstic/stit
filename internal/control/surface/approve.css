@@ -1,0 +1,17 @@
+body { margin: 0; background: #f4f5f7; color: #14181f; font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 38rem; margin: 6vh auto; padding: 2rem; background: #fff; border: 1px solid #dfe3ea; border-radius: 14px; }
+.brand { margin: 0; font-weight: 700; letter-spacing: .18em; color: #2140c4; }
+h1 { margin: .4rem 0 1.2rem; font-size: 1.6rem; }
+dl { display: grid; grid-template-columns: 9rem 1fr; gap: .6rem 1rem; margin: 0; }
+dt { color: #5a6475; }
+dd { margin: 0; overflow-wrap: anywhere; }
+.amount { font-size: 1.5rem; font-weight: 700; }
+.amount small { font-size: .85rem; font-weight: 400; color: #5a6475; }
+pre { margin: 0; padding: .7rem; background: #f4f5f7; border-radius: 8px; white-space: pre-wrap; }
+.note { margin: 1.4rem 0; padding: .8rem 1rem; background: #eef2ff; border-radius: 8px; }
+.row { display: flex; flex-wrap: wrap; gap: .8rem; }
+button { padding: .7rem 1.1rem; border: 1px solid #2140c4; border-radius: 8px; background: #2140c4; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+button.quiet { background: #fff; color: #b3261e; border-color: #e3b5b1; }
+button:disabled { opacity: .5; cursor: default; }
+#outcome { min-height: 1.5rem; color: #b3261e; }
+@media (max-width: 34rem) { main { margin: 0; border: 0; border-radius: 0; } dl { grid-template-columns: 1fr; gap: .1rem; } dd { margin-bottom: .7rem; } }

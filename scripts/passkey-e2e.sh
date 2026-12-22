@@ -15,7 +15,7 @@ pnpm -C "$root/ui" build
 
 # The binary is built outside ui/dist: that directory is served to the browser.
 (cd "$root" && go build -o "$tmp/stit-demo" ./cmd/stit-demo)
-"$tmp/stit-demo" -addr "127.0.0.1:$port" -ui "$root/ui/dist" >"$log" 2>&1 &
+"$tmp/stit-demo" -addr "127.0.0.1:$port" -approvals 127.0.0.1:0 -ui "$root/ui/dist" >"$log" 2>&1 &
 demo=$!
 
 i=0
