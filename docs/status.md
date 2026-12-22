@@ -34,8 +34,7 @@ required mechanism is missing.
 
 Parts that exist only as a library with tests, without a binary that runs
 them: the direct path probe ([internal/pathprobe](../internal/pathprobe/), used
-only by test T02) and the generators for the systemd unit and the Kubernetes
-NetworkPolicy ([internal/sandbox](../internal/sandbox/)). The nftables chains
+only by test T02) and the generator for the Kubernetes NetworkPolicy ([internal/sandbox](../internal/sandbox/)). The nftables chains
 are applied by the host agent (`network.apply`). Sending
 revocation notices through the relay (`Relay.Broadcast`) has no caller;
 revocation reaches the connector only through sync. The anomaly detector
@@ -180,11 +179,11 @@ given here.
 | Specification item | Status | Evidence or reason |
 |---|---|---|
 | Declaration of executables, paths, UID/GID, egress and budgets per service | implemented | `Workload.spec.sandbox` in [internal/policy/types.go](../internal/policy/types.go); the launcher profile in [internal/sandbox](../internal/sandbox/sandbox.go); `TestSandboxArtefacts` |
-| The "compatible" profile | partial | By default requires `no_new_privs` and `rlimits`. A systemd unit generator exists (`SystemdUnit`), but only a test calls it. A MAC profile (AppArmor/SELinux) does not exist. cgroups v2 is mentioned only in the generated unit |
+| The "compatible" profile | partial | By default requires `no_new_privs` and `rlimits`. `stit policy unit` writes a systemd unit with the same declaration and cgroups v2 limits; [unit-systemd.sh](../scripts/unit-systemd.sh) tries it from inside on two versions of Ubuntu in CI. A MAC profile (AppArmor/SELinux) does not exist |
 | The "isolated" profile | partial | Landlock (files and TCP ports), seccomp deny list, rlimits, dedicated user ([stit-sandbox](../agent/crates/stit-sandbox/)); `linux_enforcement.rs`, `t04_takeover.rs`. Rootless container, gVisor and a separate network do not exist |
 | The "ephemeral" profile (`ephemeral`) | implemented | A Firecracker machine per job, without a network, with the rest of the profile applied inside ([vm.rs](../agent/crates/stit-sandbox/src/vm.rs), [ADR 0013](adr/0013-ephemeral-profile-in-a-microvm.md)); run with real KVM in CI ([microvm.rs](../agent/crates/stit-sandbox/tests/microvm.rs)). x86-64 only was tested; Firecracker's jailer is not used |
 | Limits on processes, memory, files | implemented | rlimits in the launcher; `no_new_privs_seccomp_and_rlimits_are_visible_to_the_workload` |
-| Limits on CPU, logs and disk space | partial | The fields `cpuPercent`, `logMiB`, `diskMiB` go only into the generated systemd unit |
+| Limits on CPU, logs and disk space | partial | `cpuPercent` is enforced only by the generated systemd unit. `logMiB` there turns on a fixed limit on the rate of log lines, not on their size. `diskMiB` is enforced nowhere |
 | If a required capability is not available, the profile is not active | implemented | Exit status 78 and `{"active": false, "missing": [...]}`; `contract_profile_is_refused_with_every_mechanism_missing`, `an_unknown_requirement_is_never_satisfied` |
 | eBPF monitoring of processes and connections | not implemented | The agent only reports `bpfLsm` as a kernel capability ([caps.rs](../agent/crates/stit-agent/src/inventory/caps.rs)) |
 | Isolation evidence from inside, with the application's identity | implemented | `stit-sandbox probe`, wrapped as evidence in [stit-agent/src/evidence.rs](../agent/crates/stit-agent/src/evidence.rs); `lying_launcher_does_not_pass` |
@@ -478,7 +477,7 @@ listed.
 | 0 · Boundaries and contracts | implemented | [threat-model.md](threat-model.md), [contracts.md](contracts.md), [adr/](adr/), the lab in [internal/lab](../internal/lab/), the example in [examples/workshop](../examples/workshop/) |
 | 1 · Visibility | implemented | Read-only agent, inventory, exposure graph, simulation, CLI |
 | 2 · Private access | implemented | Connector, relay, OIDC, mTLS, authorisation, revocation, audit trail; T01, T02, T10, T11 |
-| 3 · Isolation and public gateway | partial | The gateway and the "isolated" profile exist; T03 and T04. The egress proxy runs as `stit-egress`; the host agent applies the nftables chains; the systemd unit is only generated. T16 was not run on PHP, Node and a native service, but on stand-in services in the test |
+| 3 · Isolation and public gateway | partial | The gateway and the "isolated" profile exist; T03 and T04. The egress proxy runs as `stit-egress`; the host agent applies the nftables chains; `stit policy unit` writes the systemd unit. T16 was not run on PHP, Node and a native service, but on stand-in services in the test |
 | 4 · Operations and budgets | implemented | Order and license broker, delegation, budgets, idempotency; T05–T09, T14 |
 | 5 · Resilience | partial | Several zones, organisation isolation, recovery after a database restore; T12, T13, T15. controlled upgrades and capacity measurement do not exist |
 | 6 · Independent validation | not implemented | No pilot environment and no review in the repository |

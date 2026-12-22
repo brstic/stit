@@ -371,6 +371,22 @@ jobs:
       - run: CGO_ENABLED=0 go build -o /tmp/stit ./cmd/stit
       - run: sudo STIT=/tmp/stit scripts/update-systemd.sh
 
+  unit:
+    name: Workload unit from the policy (systemd, ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The first has a systemd that cannot restrict ports, the second can.
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: CGO_ENABLED=0 go build -o /tmp/stit ./cmd/stit
+      - run: sudo STIT=/tmp/stit scripts/unit-systemd.sh
+
   failover:
     name: Database failover drill (two PostgreSQL servers)
     runs-on: ubuntu-24.04

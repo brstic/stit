@@ -18,6 +18,7 @@ import (
 	"github.com/brstic/stit/internal/compile"
 	"github.com/brstic/stit/internal/jose"
 	"github.com/brstic/stit/internal/keys"
+	"github.com/brstic/stit/internal/sandbox"
 	"github.com/brstic/stit/internal/signer"
 	"github.com/brstic/stit/internal/store"
 )
@@ -244,6 +245,49 @@ func policyValidate(e *Env, args []string) error {
 	if !valid {
 		return &exitError{code: 1, msg: "the policy has errors"}
 	}
+	return nil
+}
+
+// policyUnit compiles locally: the unit is made where the policy files are,
+// and installed by whoever administers the host.
+func policyUnit(e *Env, args []string) error {
+	fs := e.flagSet("policy unit", "policy unit --tenant T [--exec COMMAND] WORKLOAD FILE|DIR...")
+	var u userFlags
+	u.register(e, fs)
+	tenant := fs.String("tenant", "", "organisation the documents belong to")
+	execStart := fs.String("exec", "", "command the unit runs, with an absolute path; without it a drop-in is written")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if *tenant == "" || len(pos) < 2 {
+		return usagef("--tenant, a workload and policy files are required")
+	}
+	if *execStart != "" && !strings.HasPrefix(*execStart, "/") || strings.ContainsAny(*execStart, "\r\n") {
+		return usagef("--exec must be one line that starts with an absolute path")
+	}
+	src, err := readSources(e, pos[1:])
+	if err != nil {
+		return err
+	}
+	res, err := compile.Source(*tenant, u.env, []byte(src))
+	if err != nil {
+		if errors.Is(err, compile.ErrInvalid) {
+			for _, i := range res.Issues {
+				e.errf("  %s\n", i)
+			}
+			return &exitError{code: 1, msg: "the policy has errors"}
+		}
+		return err
+	}
+	w := res.Set.Workloads[pos[0]]
+	if w == nil {
+		return fmt.Errorf("the policy has no workload %q", pos[0])
+	}
+	if w.Spec.Profile == "ephemeral" {
+		return fmt.Errorf("%s runs in a machine of its own per job; a systemd unit cannot give it that", pos[0])
+	}
+	e.outf("%s", sandbox.SystemdUnit(w, *execStart, compile.EgressTargets(res.Set, pos[0])))
 	return nil
 }
 

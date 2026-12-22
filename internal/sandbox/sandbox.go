@@ -130,11 +130,14 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// SystemdUnit renders a drop-in that applies the same containment through
+// SystemdUnit renders a unit that applies the same containment through
 // systemd: a dedicated account, a read-only view of the system, explicit
 // writable directories, resource control through cgroups v2 and a system call
-// filter. execStart is the command the unit runs.
-func SystemdUnit(w *policy.Workload, execStart string) string {
+// filter. execStart is the command the unit runs; without one the result is a
+// drop-in for a unit that has its own. targets are the destinations the
+// egress policy allows: systemd filters by address only, so their ports are
+// left to the nftables chain.
+func SystemdUnit(w *policy.Workload, execStart string, targets []EgressTarget) string {
 	sb := w.Spec.Sandbox
 	var b strings.Builder
 	line := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
@@ -144,10 +147,17 @@ func SystemdUnit(w *policy.Workload, execStart string) string {
 	line("Description=STIT contained workload %s", w.Metadata.Name)
 	line("")
 	line("[Service]")
+	if w.Spec.Profile != "compatible" {
+		// Such a systemd (Ubuntu 24.04 has one) accepts SocketBindDeny= and
+		// does nothing with it. A profile that is not in force must not look
+		// as if it were.
+		line("ExecStartPre=+/bin/sh -c 'systemctl --version | grep -q +BPF_FRAMEWORK || { echo \"this systemd cannot restrict ports: use the stit-sandbox launcher for this workload\" >&2; exit 78; }'")
+	}
 	if execStart != "" {
 		line("ExecStart=%s", execStart)
 	}
 	if sb.User != nil {
+		line("# systemd starts nothing for an account that does not exist, also by number.")
 		line("User=%d", sb.User.UID)
 		line("Group=%d", sb.User.GID)
 	} else {
@@ -183,6 +193,9 @@ func SystemdUnit(w *policy.Workload, execStart string) string {
 	line("SystemCallArchitectures=native")
 	line("SystemCallFilter=@system-service")
 	line("SystemCallFilter=~@privileged @mount @debug @module @reboot @swap @raw-io @cpu-emulation @obsolete")
+	if len(sb.DenySyscall) > 0 {
+		line("SystemCallFilter=~%s", strings.Join(sb.DenySyscall, " "))
+	}
 	line("SystemCallErrorNumber=EPERM")
 	// Nothing outside the declared paths is reachable; code is read-only.
 	line("TemporaryFileSystem=/srv:ro /opt:ro /home:ro /root:ro /mnt:ro /media:ro")
@@ -219,9 +232,12 @@ func SystemdUnit(w *policy.Workload, execStart string) string {
 		line("LogRateLimitBurst=2000")
 	}
 	// The starting state of the network is refusal. Loopback stays open for
-	// the local intermediary; everything else is added by the egress rules.
+	// the local intermediary; beyond it only the egress policy's targets.
 	line("IPAddressDeny=any")
 	line("IPAddressAllow=localhost")
+	for _, t := range targets {
+		line("IPAddressAllow=%s", t.Address)
+	}
 	if len(sb.BindTCP) > 0 {
 		ports := make([]string, len(sb.BindTCP))
 		for i, p := range sb.BindTCP {
@@ -231,6 +247,11 @@ func SystemdUnit(w *policy.Workload, execStart string) string {
 		line("SocketBindAllow=%s", strings.Join(ports, " "))
 	} else {
 		line("SocketBindDeny=any")
+	}
+	if execStart != "" {
+		line("")
+		line("[Install]")
+		line("WantedBy=multi-user.target")
 	}
 	return b.String()
 }

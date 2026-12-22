@@ -3,9 +3,10 @@
 Units for every STIT process, hardened with systemd's sandboxing. They were
 written for systemd 247 or newer (Debian 11+, Ubuntu 22.04+, RHEL 9+).
 
-> These units were reviewed by hand. They were **not** run on a systemd host
-> as part of the repository's checks (the build machine has none): run
-> `systemd-analyze verify` and a start on a test host before relying on them.
+> In CI ([unit-systemd.sh](../../scripts/unit-systemd.sh)) `systemd-analyze
+> verify` accepts every unit on Ubuntu 24.04 and 26.04, and the updater's unit
+> runs. The others were **not** started as they are here: try them on a test
+> host before relying on them.
 
 | Unit | Process | User | State |
 |---|---|---|---|
@@ -26,6 +27,24 @@ Which of them share a host is a security decision, not a convenience:
 - `stit-connector` and `stit-agent` run at the protected site.
 - `stit-relay` and `stit-gateway` face the internet; keep them off the hosts
   that hold signing keys.
+
+## Units for your own applications
+
+`stit policy unit` writes the unit that contains a workload as its Workload
+document declares it (account, paths, ports, limits, allowed destinations):
+
+```sh
+stit policy unit --tenant workshop --env production \
+  --exec "/usr/sbin/php-fpm --nodaemonize" shop-web policy/ \
+  > /etc/systemd/system/shop-web.service
+```
+
+Without `--exec` the result is a drop-in for a unit you already have. The
+account must exist. systemd filters destinations by address; their ports are
+the business of the nftables chain that `stit-agent` applies. A systemd built
+without `BPF_FRAMEWORK`, such as the one of Ubuntu 24.04, accepts port
+restrictions and ignores them: there the unit of an `isolated` workload
+refuses to start, and `stit-sandbox` is the way to run it.
 
 ## Install
 

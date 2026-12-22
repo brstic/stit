@@ -121,6 +121,8 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"sessions", "list"}, 1, "not signed in"},
 		{[]string{"device", "pubkey"}, 1, "no device key"},
 		{[]string{"policy", "release", "one"}, 2, ""},
+		{[]string{"policy", "unit", "shop-web"}, 2, "--tenant"},
+		{[]string{"policy", "unit", "--tenant", "workshop", "--exec", "php-fpm", "shop-web", "."}, 2, "absolute path"},
 		{[]string{"approve", "policy", "1"}, 2, "--hash"},
 		{[]string{"login", "--control", "http://control.example", "--token", "x"}, 2, "plain http"},
 		{[]string{"login", "--control", "https://control.example"}, 2, ""},

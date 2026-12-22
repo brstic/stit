@@ -88,6 +88,7 @@ func commands() []command {
 		{name: "policy", summary: "policy revisions and releases", sub: []command{
 			{name: "validate", summary: "check policy files", run: policyValidate},
 			{name: "propose", summary: "store policy files as a new revision", run: policyPropose},
+			{name: "unit", summary: "write the systemd unit that contains a workload", run: policyUnit},
 			{name: "list", summary: "list revisions", run: policyList},
 			{name: "show", summary: "show one revision", run: policyShow},
 			{name: "release", summary: "start the staged rollout of an approved revision", run: policyRelease},
