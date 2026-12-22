@@ -144,6 +144,44 @@ func TestSandboxArtefacts(t *testing.T) {
 		t.Errorf("the launcher is given %+v", l)
 	}
 
+	run := sandbox.Container{Image: "registry.example/shop", Exec: "/usr/sbin/php-fpm --nodaemonize"}
+	quadlet, err := sandbox.Quadlet(shop, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Image=registry.example/shop@" + shop.Spec.ImageDigest + "\n", "User=2001\n", "UserNS=keep-id\n", "DropCapability=all\n", "ReadOnly=true\n",
+		"Volume=/srv/shop/uploads:/srv/shop/uploads:rw,noexec,nosuid,nodev\n", "Network=pasta:--no-map-gw\n", "PublishPort=127.0.0.1:9000:9000\n",
+		"--pids-limit=64\n", "MemoryMax=512M\n", "CPUQuota=200%\n", "-- /usr/sbin/php-fpm --nodaemonize\n"} {
+		if !strings.Contains(quadlet, want) {
+			t.Errorf("the container lacks %q", want)
+		}
+	}
+	run.GVisor = true
+	if q, err := sandbox.Quadlet(shop, run); err != nil || !strings.Contains(q, "--runtime="+sandbox.RunscPath) || strings.Contains(q, sandbox.LauncherPath) {
+		t.Errorf("under gVisor: %v\n%s", err, q)
+	}
+	run.GVisor = false
+	if q, err := sandbox.Quadlet(&alone, run); err != nil || !strings.Contains(q, "Network=none\n") || strings.Contains(q, "PublishPort") {
+		t.Errorf("a container with a network of its own: %v\n%s", err, q)
+	}
+	if p := sandbox.ContainerProfile(&alone); len(p.Require) == 0 || p.Require[0] != "no_new_privs" || strings.Contains(strings.Join(p.Require, " "), "private_network") {
+		t.Errorf("the launcher in the container is asked for %v", p.Require)
+	}
+	homeless := *shop
+	homeless.Spec.Sandbox.User = nil
+	if _, err := sandbox.Quadlet(&homeless, run); err == nil {
+		t.Error("a rootless container without an account")
+	}
+	if _, err := sandbox.Quadlet(&disk, run); err == nil {
+		t.Error("a disk limit nobody would keep")
+	}
+	for _, c := range []sandbox.Container{{Image: "registry.example/shop:latest", Exec: "/bin/x"}, {Image: "shop", Exec: "/bin/x"}, {Image: "registry.example/shop\nNetwork=host", Exec: "/bin/x"},
+		{Image: "registry.example/shop", Exec: "php-fpm"}, {Image: "registry.example/shop", Exec: "/bin/x\nNetwork=host"}} {
+		if _, err := sandbox.Quadlet(shop, c); err == nil {
+			t.Errorf("accepted: %+v", c)
+		}
+	}
+
 	targets := EgressTargets(res.Set, "shop-web")
 	if len(targets) != 2 || targets[0].Address != "10.0.5.10" || targets[0].Port != 8443 {
 		t.Fatalf("targets: %+v", targets)

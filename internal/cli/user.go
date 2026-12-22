@@ -405,6 +405,63 @@ func policyUnit(e *Env, args []string) error {
 	return nil
 }
 
+// policyContainer writes one of the three files a rootless container needs.
+func policyContainer(e *Env, args []string) error {
+	fs := e.flagSet("policy container", "policy container --tenant T --image HOST/REPOSITORY --exec COMMAND [--gvisor] | --launcher-profile | --nftables WORKLOAD FILE|DIR...")
+	var u userFlags
+	u.register(e, fs)
+	tenant := fs.String("tenant", "", "organisation the documents belong to")
+	var c sandbox.Container
+	fs.StringVar(&c.Image, "image", "", "repository of the image; its digest is the workload's imageDigest")
+	fs.StringVar(&c.Exec, "exec", "", "command inside the container, with an absolute path")
+	fs.BoolVar(&c.GVisor, "gvisor", false, "run it under gVisor ("+sandbox.RunscPath+")")
+	profile := fs.Bool("launcher-profile", false, "write the profile the launcher keeps inside the container")
+	nft := fs.Bool("nftables", false, "write the network rules of the workload's account, for a host without stit-agent")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if *tenant == "" || len(pos) < 2 {
+		return usagef("--tenant, a workload and policy files are required")
+	}
+	unit := c != (sandbox.Container{})
+	if *profile && *nft || unit && (*profile || *nft) {
+		return usagef("one file at a time: the container, --launcher-profile or --nftables")
+	}
+	if !*profile && !*nft && (c.Image == "" || c.Exec == "") {
+		return usagef("--image and --exec are required")
+	}
+	res, err := compileLocal(e, *tenant, u.env, pos[1:])
+	if err != nil {
+		return err
+	}
+	w := res.Set.Workloads[pos[0]]
+	if w == nil {
+		return fmt.Errorf("the policy has no workload %q", pos[0])
+	}
+	switch {
+	case *profile:
+		raw, err := json.MarshalIndent(sandbox.ContainerProfile(w), "", "  ")
+		if err != nil {
+			return err
+		}
+		e.outf("%s\n", raw)
+	case *nft:
+		rules := sandbox.Nftables(w, compile.EgressTargets(res.Set, pos[0]))
+		if rules == "" {
+			return fmt.Errorf("workload %s has no account of its own (sandbox.user)", pos[0])
+		}
+		e.outf("%s", rules)
+	default:
+		text, err := sandbox.Quadlet(w, c)
+		if err != nil {
+			return err
+		}
+		e.outf("%s", text)
+	}
+	return nil
+}
+
 func policyPropose(e *Env, args []string) error {
 	fs := e.flagSet("policy propose", "policy propose [--summary TEXT] FILE|DIR...")
 	var u userFlags

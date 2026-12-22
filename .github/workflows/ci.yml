@@ -86,6 +86,21 @@ jobs:
         run: cargo build --workspace --release
       - name: The job queue under its systemd unit
         run: sudo SANDBOX=agent/target/release/stit-sandbox scripts/jobs-systemd.sh
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: The rootless container of a workload, also under gVisor
+        env:
+          GVISOR: release-20261222.0
+          SHA512: f8ce54cdfd63a4c2a95bc07f38b7b0f6a96c06bc2f7031d8390c1f6745bb6202f74694adae80c803128c4d7364e6e6f42d4bd5889f9df61070e04c022352cbfd
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q podman uidmap passt slirp4netns crun nftables
+          mkdir "$RUNNER_TEMP/gvisor" && cd "$RUNNER_TEMP/gvisor"
+          curl -fsSLo gvisor.tar.zstd "https://github.com/google/gvisor/releases/download/$GVISOR/gvisor-x86_64.tar.zstd"
+          echo "$SHA512  gvisor.tar.zstd" | sha512sum -c -
+          tar --zstd -xf gvisor.tar.zstd && sudo cp -r runsc gvisor-bin /usr/local/bin/
+          cd "$GITHUB_WORKSPACE" && CGO_ENABLED=0 go build -o /tmp/stit ./cmd/stit
+          sudo STIT=/tmp/stit LAUNCHER=agent/target/release/stit-sandbox RUNTIMES="crun gvisor" scripts/container-podman.sh
       - name: The network helper under its systemd unit
         run: sudo NETHELPER=agent/target/release/stit-nethelper FIXTURE=/tmp/nethelper-fixture scripts/nethelper-systemd.sh
       - name: Connections and programs counted in the kernel (root, eBPF)

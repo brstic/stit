@@ -121,6 +121,42 @@ without `BPF_FRAMEWORK`, such as the one of Ubuntu 24.04, accepts port
 restrictions and ignores them: there the unit of an `isolated` workload
 refuses to start, and `stit-sandbox` is the way to run it.
 
+### In a rootless container
+
+`stit policy container` writes the same workload as a container of Podman (4.9 or
+newer, with `pasta`), started by the systemd of the workload's own account. The
+application then sees the files of its image and its writable directories, and
+nothing else of the host. The image is the one of `imageDigest`.
+
+```sh
+loginctl enable-linger shop-web          # needs a home and entries in /etc/subuid, /etc/subgid
+stit policy container --tenant workshop --env production --launcher-profile shop-web policy/ \
+  > /etc/stit-container/shop-web.json
+stit policy container --tenant workshop --env production \
+  --image registry.example/shop --exec "/usr/sbin/php-fpm --nodaemonize" shop-web policy/ \
+  > /etc/containers/systemd/users/2001/shop-web.container
+systemctl --user -M shop-web@ daemon-reload
+systemctl --user -M shop-web@ start shop-web
+```
+
+`stit-sandbox` runs inside and keeps the programs, ports and system calls of the
+policy. Connections leave the host as those of the account, so the nftables chain
+that `stit-agent` applies decides where they may go. **Without the chain the
+container reaches everything**; on a host without the agent, load the output of
+`--nftables`. `sandbox.readOnly` names paths of the image here.
+
+With `--gvisor` the application talks to the kernel of
+[gVisor](https://gvisor.dev) instead of the host's (`runsc` and its `gvisor-bin` in
+`/usr/local/bin`, and `slirp4netns`). That protects against faults of the host's
+kernel, and costs something: gVisor has no Landlock, so ports and programs are not
+checked one by one, and it does not count processes, so too many of them end with
+the memory limit. Without `--gvisor` those are kept.
+
+The log is `~/shop-web.log` of the account, of at most `limits.logMiB`.
+`limits.diskMiB` is refused: the account cannot check its own quota. The probes of
+`stit-agent` run the launcher on the host, not in the container; they say nothing
+about the container.
+
 ## Install
 
 All paths below match the examples in `../config/`.

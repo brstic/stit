@@ -229,7 +229,10 @@ Every example in `config/` passes `<binary> --config <file> --check`
 (`signer.yaml` parses and then stops at the key file that is not there).
 
 - the unit that `stit policy unit` writes contains a program on a real systemd
-  ([`scripts/unit-systemd.sh`](../scripts/unit-systemd.sh)).
+  ([`scripts/unit-systemd.sh`](../scripts/unit-systemd.sh));
+- the container that `stit policy container` writes does the same on a real
+  Podman, with and without gVisor
+  ([`scripts/container-podman.sh`](../scripts/container-podman.sh)).
 
 Not executed: the other systemd units as they are shipped; systemd verifies
 them, no more.
