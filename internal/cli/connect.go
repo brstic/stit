@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/brstic/stit/internal/policy"
 	"github.com/brstic/stit/internal/tunnel"
 )
 
@@ -140,23 +141,30 @@ func (f *forwarder) dial(ctx context.Context) (*tunnel.Conn, error) {
 	return nil, last
 }
 
+// failed says why there is no flow.
+func (f *forwarder) failed(err error) {
+	var ref *tunnel.Refused
+	if !errors.As(err, &ref) {
+		f.e.errf("flow failed: %v\n", err)
+		return
+	}
+	f.e.errf("flow refused: %s (%d)\n", ref.Reason, ref.Status)
+	// The grant itself is no longer accepted: nothing this session can still
+	// do.
+	if ref.Status == http.StatusForbidden {
+		f.end("the grant was refused: " + ref.Reason)
+	}
+}
+
+func isClosed(err error) bool { return errors.Is(err, net.ErrClosed) }
+
 func (f *forwarder) serve(ctx context.Context, local net.Conn) {
 	defer local.Close()
 	f.track(local, true)
 	defer f.track(local, false)
 	up, err := f.dial(ctx)
 	if err != nil {
-		var ref *tunnel.Refused
-		if errors.As(err, &ref) {
-			f.e.errf("flow refused: %s (%d)\n", ref.Reason, ref.Status)
-			// The grant itself is no longer accepted: nothing this session
-			// can still do.
-			if ref.Status == http.StatusForbidden {
-				f.end("the grant was refused: " + ref.Reason)
-			}
-			return
-		}
-		f.e.errf("flow failed: %v\n", err)
+		f.failed(err)
 		return
 	}
 	defer up.Close()
@@ -183,10 +191,11 @@ func (f *forwarder) serve(ctx context.Context, local net.Conn) {
 }
 
 func connect(e *Env, args []string) error {
-	fs := e.flagSet("connect", "connect SERVICE -L [ADDRESS:]PORT [--purpose TEXT] [--relay HOST:PORT]")
+	fs := e.flagSet("connect", "connect SERVICE -L [ADDRESS:]PORT [--udp] [--purpose TEXT] [--relay HOST:PORT]")
 	var u userFlags
 	u.register(e, fs)
 	local := fs.String("L", "", "local port (or address:port) to forward to the service")
+	udp := fs.Bool("udp", false, "forward a UDP port, for a service with protocol udp")
 	purpose := fs.String("purpose", "", "purpose of the access, as the policy names it (for example maintenance)")
 	var relays list
 	fs.Var(&relays, "relay", "relay to use instead of the ones the control plane names (repeatable)")
@@ -218,11 +227,26 @@ func connect(e *Env, args []string) error {
 	}
 	// The local port first: a session is not opened for a forwarder that
 	// cannot listen.
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return err
+	var ln net.Listener
+	var pc *net.UDPConn
+	var at net.Addr
+	var closer io.Closer
+	if *udp {
+		to, err := net.ResolveUDPAddr("udp", addr)
+		if err != nil {
+			return err
+		}
+		if pc, err = net.ListenUDP("udp", to); err != nil {
+			return err
+		}
+		at, closer = pc.LocalAddr(), pc
+	} else {
+		if ln, err = net.Listen("tcp", addr); err != nil {
+			return err
+		}
+		at, closer = ln.Addr(), ln
 	}
-	defer ln.Close()
+	defer closer.Close()
 
 	var out map[string]any
 	if _, _, err := s.call(http.MethodPost, "/v1/sessions", map[string]string{"service": service, "purpose": *purpose}, true, &out); err != nil {
@@ -234,29 +258,46 @@ func connect(e *Env, args []string) error {
 	}
 	sess := obj(out, "session")
 	id := str(sess, "id")
+	leave := func() error {
+		_, _, err := s.call(http.MethodPost, "/v1/sessions/"+url.PathEscape(id)+"/revoke", map[string]string{"reason": "client disconnected"}, false, nil)
+		return err
+	}
+	// One side sending a stream and the other expecting datagrams would only
+	// make noise.
+	if is := str(out, "protocol") == policy.ProtocolUDP; is != *udp {
+		leave()
+		if is {
+			return usagef("%s is reached over UDP: add --udp", service)
+		}
+		return usagef("%s is not reached over UDP: leave out --udp", service)
+	}
 	f := newForwarder(e, s, service, key, pool, out, relays)
 	if len(f.relays) == 0 {
 		return errors.New("the control plane named no relay; pass --relay HOST:PORT")
 	}
 	expires, _ := time.Parse(time.RFC3339Nano, str(out, "expiresAt"))
-	if host, _, _ := net.SplitHostPort(ln.Addr().String()); !net.ParseIP(host).IsLoopback() {
-		e.errf("warning: %s is not a loopback address; everybody who can reach it uses your session\n", ln.Addr())
+	if host, _, _ := net.SplitHostPort(at.String()); !net.ParseIP(host).IsLoopback() {
+		e.errf("warning: %s is not a loopback address; everybody who can reach it uses your session\n", at)
 	}
 	e.errf("session %s for %s, valid until %s\n", id, service, expires.Local().Format("15:04:05"))
 	// One line on standard output, for scripts that wait for the port.
-	e.outf("forwarding %s -> %s\n", ln.Addr(), service)
+	e.outf("forwarding %s -> %s\n", at, service)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
+	if *udp {
+		go (&datagrams{f: f, pc: pc, quiet: udpQuiet}).serve(ctx)
+	} else {
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go f.serve(ctx, c)
 			}
-			go f.serve(ctx, c)
-		}
-	}()
+		}()
+	}
 	// The connector cuts the flows of a revoked or expired session by
 	// itself; the watch only makes the forwarder notice without waiting for
 	// the next connection.
@@ -296,7 +337,7 @@ func connect(e *Env, args []string) error {
 	case <-expired:
 		reason = "the session expired"
 	}
-	ln.Close()
+	closer.Close()
 	f.closeAll()
 	if reason != "" {
 		return &exitError{code: exitSessionEnded, msg: "forwarder stopped: " + reason + " (" + strings.TrimSpace(id) + ")"}
@@ -304,7 +345,7 @@ func connect(e *Env, args []string) error {
 	if !*keep {
 		// Ending our own session is allowed to every user; what was
 		// granted does not outlive its use.
-		if _, _, err := s.call(http.MethodPost, "/v1/sessions/"+url.PathEscape(id)+"/revoke", map[string]string{"reason": "client disconnected"}, false, nil); err != nil {
+		if err := leave(); err != nil {
 			e.errf("the session could not be ended at the control plane: %v\n", err)
 		} else {
 			e.errf("session %s ended\n", id)

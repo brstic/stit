@@ -120,8 +120,12 @@ func Judge(set *policy.Set, r *Report) []Concern {
 		if err != nil || dest.Addr().IsLoopback() {
 			continue
 		}
+		other := "udp"
+		if svc.Protocol == policy.ProtocolUDP {
+			other = "tcp"
+		}
 		for _, o := range r.Openings {
-			if o.Kind == VPN || o.Protocol == "udp" || int(dest.Port()) < o.FromPort || int(dest.Port()) > o.ToPort || !has(o.Addresses, dest.Addr()) {
+			if o.Kind == VPN || o.Protocol == other || int(dest.Port()) < o.FromPort || int(dest.Port()) > o.ToPort || !has(o.Addresses, dest.Addr()) {
 				continue
 			}
 			var wide []string

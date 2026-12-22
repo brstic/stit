@@ -77,7 +77,7 @@ func ValidPrincipal(p string) bool {
 }
 
 var (
-	enumProtocol       = set("tcp", "http", "https", "ssh", "postgres", "mysql", "redis")
+	enumProtocol       = set("tcp", "http", "https", "ssh", "postgres", "mysql", "redis", ProtocolUDP)
 	enumExposure       = set("private", "public")
 	enumClassification = set("public", "internal", "confidential", "restricted")
 	enumRuntime        = set("php-fpm", "node", "jvm", "python", "native", "other")
@@ -296,6 +296,9 @@ func (c *compiler) service(ref string, s *Service) {
 	}
 	c.enum(ref, "protocol", sp.Protocol, enumProtocol)
 	c.enum(ref, "exposure", sp.Exposure, enumExposure)
+	if sp.Protocol == ProtocolUDP && sp.Exposure != "private" {
+		c.err("invalid_value", ref, "a udp service is private: it is reached through the connector, the gateway serves HTTP")
+	}
 	c.enum(ref, "classification", sp.Classification, enumClassification)
 	if sp.Exposure == "private" || sp.Destination != "" {
 		c.destination(ref, sp.Destination)
@@ -880,8 +883,10 @@ func (c *compiler) egress(ref string, e *EgressPolicy) {
 			}
 		}
 		if r.Service != "" {
-			if _, ok := c.set.Services[r.Service]; !ok {
+			if svc, ok := c.set.Services[r.Service]; !ok {
 				c.err("unknown_reference", rref, "service %q is not defined", r.Service)
+			} else if svc.Spec.Protocol == ProtocolUDP {
+				c.err("udp_egress", rref, "service %q is udp; workloads connect out over TCP only", r.Service)
 			}
 			if len(r.Ports) > 0 {
 				c.err("invalid_value", rref, "ports come from the service registry, not from the rule")

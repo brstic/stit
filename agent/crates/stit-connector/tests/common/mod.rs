@@ -13,7 +13,7 @@ use h2::{RecvStream, SendStream};
 use http::{Method, Request};
 use serde_json::{json, Value as Json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::mpsc;
 use tokio_rustls::TlsAcceptor;
 
@@ -76,6 +76,22 @@ pub async fn echo_server() -> (SocketAddr, Arc<AtomicU64>) {
         }
     });
     (addr, connections)
+}
+
+/// Answers every datagram with the same one, and before that with one from
+/// another port, which nobody asked for.
+pub async fn datagram_server() -> SocketAddr {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let stranger = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; 65_535];
+        while let Ok((n, from)) = socket.recv_from(&mut buf).await {
+            let _ = stranger.send_to(b"forged", from).await;
+            let _ = socket.send_to(&buf[..n], from).await;
+        }
+    });
+    addr
 }
 
 /// Sends a greeting, closes its write side at once and then records what the
@@ -416,6 +432,7 @@ pub async fn post_notice(client: &SendRequest<Bytes>, notice: &Envelope) -> Refu
 
 pub struct Destinations {
     pub echo: SocketAddr,
+    pub datagrams: SocketAddr,
     pub echo_connections: Arc<AtomicU64>,
     pub greeter: SocketAddr,
     pub greeter_received: Arc<Mutex<Vec<u8>>>,
@@ -436,7 +453,7 @@ pub struct World {
     pub state: TempDir,
     pub connector: Option<Connector>,
     pub conn: Option<RelayConn>,
-    next_revision: i64,
+    pub next_revision: i64,
 }
 
 impl Drop for World {
@@ -462,6 +479,7 @@ impl World {
         let shared: SharedClock = clock.clone();
         let control = FakeControl::start(&pki, signers.clone(), shared).await;
         let relay = FakeRelay::start(&pki, &pki.relay("eu-1"), &[ALPN_TUNNEL]).await;
+        let datagrams = datagram_server().await;
         let (echo, echo_connections) = echo_server().await;
         let (greeter, greeter_received, greeter_saw_fin) = greeter_server().await;
         let (stalled, stalled_go, stalled_total) = stalled_server().await;
@@ -474,6 +492,7 @@ impl World {
             relay,
             dest: Destinations {
                 echo,
+                datagrams,
                 echo_connections,
                 greeter,
                 greeter_received,
@@ -517,7 +536,8 @@ impl World {
                 {"name": "quiet", "site": SITE, "protocol": "tcp", "policies": ["ops"], "destination": d.echo.to_string(),
                  "limits": {"idleTimeoutSeconds": 1}},
                 {"name": "elsewhere", "site": "novi-sad", "protocol": "tcp", "policies": ["ops"], "destination": d.echo.to_string()},
-                {"name": "datagrams", "site": SITE, "protocol": "udp", "policies": ["ops"], "destination": d.echo.to_string()}
+                {"name": "datagrams", "site": SITE, "protocol": "udp", "policies": ["ops"], "destination": d.datagrams.to_string()},
+                {"name": "newer", "site": SITE, "protocol": "sctp", "policies": ["ops"], "destination": d.echo.to_string()}
             ],
             "workloads": [],
             "sectionForAnotherEnforcementPoint": {"ignored": true}

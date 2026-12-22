@@ -20,6 +20,8 @@ pub struct FlowMeta {
     pub service: String,
     /// The destination the flow was connected to (from the bundle).
     pub destination: String,
+    /// Reached with datagrams rather than a TCP connection.
+    pub datagrams: bool,
     /// The service was critical at admission or the grant says so.
     pub critical: bool,
     pub subject: revocation::Subject,
@@ -135,7 +137,12 @@ impl Flows {
                 Err(r) => Some(*r),
                 Ok(bundle) => match bundle.content.service(&m.service, site) {
                     None => Some("service_unknown"),
-                    Some(s) if s.destination != m.destination => Some("service_changed"),
+                    Some(s)
+                        if s.destination != m.destination
+                            || (s.protocol == crate::datagram::PROTOCOL) != m.datagrams =>
+                    {
+                        Some("service_changed")
+                    }
                     Some(s) if !s.admits(&m.policy) => Some("policy_withdrawn"),
                     Some(s) => {
                         if now >= m.grant_expires {
@@ -230,6 +237,7 @@ mod tests {
             FlowMeta {
                 service: "db".into(),
                 destination: "x:1".into(),
+                datagrams: false,
                 critical: false,
                 subject: Default::default(),
                 grant_expires: 0,

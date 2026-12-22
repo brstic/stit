@@ -408,6 +408,7 @@ func TestEndToEnd(t *testing.T) {
 	ports := freePorts(t, 6)
 	apiPort, instancePort, signerPort, tunnelPort, clientsPort, localPort := ports[0], ports[1], ports[2], ports[3], ports[4], ports[5]
 	dest := newEcho(t)
+	udpDest := newDatagramEcho(t)
 	controlCfg := r.write("config/control.yaml", fmt.Sprintf(`trustDomain: %s
 issuer: stit-control
 store: {driver: memory}
@@ -534,7 +535,30 @@ helloInterval: 300ms
 	if !destLine.MatchString(src) {
 		t.Fatal("the example policy changed: orders-db has another destination")
 	}
-	policy := r.write("policy/workshop.yaml", destLine.ReplaceAllString(src, "${1}"+dest.addr))
+	policy := r.write("policy/workshop.yaml", destLine.ReplaceAllString(src, "${1}"+dest.addr)+fmt.Sprintf(`
+---
+apiVersion: stit/v1
+kind: Service
+metadata: {tenant: %[1]s, environment: %[2]s, name: names}
+spec:
+  owner: team-platform
+  site: belgrade-dc
+  protocol: udp
+  destination: %[3]s
+  exposure: private
+  classification: internal
+---
+apiVersion: stit/v1
+kind: AccessPolicy
+metadata: {tenant: %[1]s, environment: %[2]s, name: dba-names}
+spec:
+  service: names
+  principals: ["group:dba"]
+  purposes: [maintenance]
+  requireDevice: true
+  maxSessionSeconds: 1800
+  onDependencyFailure: deny
+`, tenant, environment, udpDest))
 	if out := r.ok(home("olga"), "policy", "validate", policy); !strings.Contains(out, "valid: sha256:") {
 		t.Fatalf("validate: %s", out)
 	}
@@ -687,6 +711,9 @@ helloInterval: 300ms
 	if n := dest.accepted.Load(); n != 1 {
 		t.Fatalf("the destination saw %d connections in the end, want 1", n)
 	}
+
+	// ---- a service over UDP --------------------------------------------------
+	udpForward(t, r, home("mila"), localPort)
 
 	// ---- audit ---------------------------------------------------------------
 	r.ok(home("oto"), "audit", "checkpoint")

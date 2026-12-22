@@ -45,6 +45,10 @@ type Service struct {
 	Spec     ServiceSpec `yaml:"spec" json:"spec"`
 }
 
+// ProtocolUDP marks a service that is reached with datagrams. All others are
+// byte streams over TCP.
+const ProtocolUDP = "udp"
+
 // ServiceSpec is the body of a Service.
 type ServiceSpec struct {
 	Owner          string        `yaml:"owner" json:"owner"`

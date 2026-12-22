@@ -110,7 +110,8 @@ async fn hello_reports_state_and_services() {
         find("elsewhere").is_none(),
         "services of another site are not this connector's"
     );
-    assert_eq!(find("datagrams").unwrap()["available"], false);
+    assert_eq!(find("datagrams").unwrap()["available"], true);
+    assert_eq!(find("newer").unwrap()["available"], false);
 
     // Other paths and methods.
     assert_eq!(
@@ -143,9 +144,9 @@ async fn unknown_services_are_refused_and_the_destination_comes_from_the_bundle(
         w.connect("elsewhere").await.err().unwrap(),
         refused(403, "service_unknown")
     );
-    // Exists here, but not a TCP service.
+    // Exists here, with a protocol this connector does not know.
     assert_eq!(
-        w.connect("datagrams").await.err().unwrap(),
+        w.connect("newer").await.err().unwrap(),
         refused(403, "service_unknown")
     );
     // No stit-service header at all.
@@ -618,6 +619,78 @@ async fn a_flow_is_closed_when_its_grant_expires() {
     let closed = w.wait_event("flow.close", "grant_expired").await;
     assert_eq!(closed["session"], "sess-short");
     assert_eq!(closed["grant"], short.id.as_str());
+}
+
+/// A datagram as it travels in a flow.
+fn framed(d: &[u8]) -> Vec<u8> {
+    let mut out = u16::try_from(d.len()).unwrap().to_be_bytes().to_vec();
+    out.extend_from_slice(d);
+    out
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn datagrams_keep_their_borders_and_come_from_the_destination_only() {
+    let w = World::start().await;
+    let mut flow = w.connect("datagrams").await.unwrap();
+    // One after another, also empty and large, and none of the forged ones.
+    for d in [&b"one"[..], b"", &[7; 1400], &[9; 9000], b"last"] {
+        flow.echo(&framed(d)).await;
+    }
+    // Two in one piece of the stream, and one in two pieces.
+    flow.write(&[framed(b"a"), framed(b"bc")].concat(), false);
+    let got = flow.read_exact(7).await;
+    assert!(got == [framed(b"a"), framed(b"bc")].concat(), "{got:?}");
+    let d = framed(b"in pieces");
+    flow.write(&d[..1], false);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    flow.write(&d[1..4], false);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    flow.write(&d[4..], false);
+    assert_eq!(flow.read_exact(d.len()).await, d);
+    // The client's end is the end; what it cut off is not sent.
+    flow.write(&[0, 9, b'x'], true);
+    assert_eq!(flow.read_to_end().await, FlowEnd::Eof(vec![]));
+    let closed = w.wait_event("flow.close", "closed").await;
+    assert_eq!(closed["service"], "datagrams");
+    assert_eq!(closed["bytesIn"], 3 + 1400 + 9000 + 4 + 3 + 9);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_datagram_flow_ends_with_its_right_and_not_with_a_lost_answer() {
+    let mut w = World::start().await;
+    // Nobody listens at first: that is no reason to end the flow.
+    let port = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let at = port.local_addr().unwrap();
+    drop(port);
+    w.dest.datagrams = at;
+    let content = w.content();
+    let next = w.next_revision;
+    w.offer_bundle(&content, 3, T0 + 86_400);
+    w.wait_revision(next).await;
+    let mut flow = w.connect("datagrams").await.unwrap();
+    for _ in 0..5 {
+        flow.write(&framed(b"anybody?"), false);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let late = tokio::net::UdpSocket::bind(at).await.unwrap();
+    flow.write(&framed(b"now?"), false);
+    let mut buf = [0u8; 64];
+    let (n, from) = tokio::time::timeout(Duration::from_secs(5), late.recv_from(&mut buf))
+        .await
+        .expect("nothing arrived after the service came back")
+        .unwrap();
+    assert_eq!(&buf[..n], b"now?");
+    late.send_to(b"yes", from).await.unwrap();
+    assert_eq!(flow.read_exact(5).await, framed(b"yes"));
+    // The same address, no longer reached with datagrams.
+    let changed = content.replace("\"protocol\":\"udp\"", "\"protocol\":\"tcp\"");
+    assert_ne!(changed, content);
+    w.offer_bundle(&changed, 3, T0 + 86_400);
+    assert!(matches!(
+        flow.read_to_end().await,
+        FlowEnd::Reset(_, Some(h2::Reason::CANCEL))
+    ));
+    w.wait_event("flow.close", "service_changed").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

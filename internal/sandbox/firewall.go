@@ -11,9 +11,17 @@ import (
 type SiteService struct {
 	Name    string
 	Address netip.AddrPort
+	UDP     bool
 	// Clients are the hosts of workloads whose egress policy names the
 	// service, by workload. The connectors are always let in.
 	Clients map[string][]netip.Addr
+}
+
+func (s *SiteService) proto() string {
+	if s.UDP {
+		return "udp"
+	}
+	return "tcp"
 }
 
 // SiteFirewall describes the router between the segments of a site.
@@ -39,7 +47,7 @@ func (f *SiteFirewall) Nftables() string {
 	fmt.Fprintf(&b, "  chain refuse {\n    limit rate 10/second log prefix \"stit-site-deny \"\n    counter reject with icmpx type admin-prohibited\n  }\n")
 	fmt.Fprintf(&b, "  chain forward {\n    type filter hook forward priority filter; policy accept;\n")
 	fmt.Fprintf(&b, "    ct state established,related accept\n")
-	accept := func(from []netip.Addr, to netip.AddrPort, comment string) {
+	accept := func(from []netip.Addr, to netip.AddrPort, proto, comment string) {
 		var same []string
 		for _, a := range from {
 			if a.Is4() == to.Addr().Is4() {
@@ -48,20 +56,20 @@ func (f *SiteFirewall) Nftables() string {
 		}
 		if len(same) > 0 {
 			fam := family(to.Addr())
-			fmt.Fprintf(&b, "    %s saddr { %s } %s daddr %s tcp dport %d accept comment \"%s\"\n", fam, strings.Join(same, ", "), fam, to.Addr(), to.Port(), comment)
+			fmt.Fprintf(&b, "    %s saddr { %s } %s daddr %s %s dport %d accept comment \"%s\"\n", fam, strings.Join(same, ", "), fam, to.Addr(), proto, to.Port(), comment)
 		}
 	}
 	for _, s := range f.Services {
-		accept(f.Connectors, s.Address, "connectors to "+s.Name)
+		accept(f.Connectors, s.Address, s.proto(), "connectors to "+s.Name)
 		for _, w := range sortedKeys(s.Clients) {
-			accept(s.Clients[w], s.Address, w+" to "+s.Name)
+			accept(s.Clients[w], s.Address, s.proto(), w+" to "+s.Name)
 		}
 	}
 	for _, s := range f.Services {
-		fmt.Fprintf(&b, "    %s daddr %s tcp dport %d jump refuse comment \"%s\"\n", family(s.Address.Addr()), s.Address.Addr(), s.Address.Port(), s.Name)
+		fmt.Fprintf(&b, "    %s daddr %s %s dport %d jump refuse comment \"%s\"\n", family(s.Address.Addr()), s.Address.Addr(), s.proto(), s.Address.Port(), s.Name)
 	}
 	for _, o := range f.Out {
-		accept(f.Connectors, o, "connectors to the relays and the control plane")
+		accept(f.Connectors, o, "tcp", "connectors to the relays and the control plane")
 	}
 	for _, c := range f.Connectors {
 		fam := family(c)

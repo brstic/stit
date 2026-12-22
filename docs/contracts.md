@@ -233,6 +233,7 @@ enforcement points).
   (`reserved_name`).
 - `protocol` is a label. The connector accepts ``, `tcp`, `http`, `https`,
   `ssh`, `postgres`, `mysql` and `redis` (all carried as TCP byte streams) and
+  `udp` (§6.2.1), and
   treats a service with any other label, or with an empty `destination`, as
   unknown.
 - Two services with the same name at one site, or two workloads with the same
@@ -403,6 +404,29 @@ The client never supplies a destination. Once established:
   event (`closed`, `relay_reset` and `destination_error` are the unforced
   endings);
 - the connector never retries or replays application bytes.
+
+#### 6.2.1 Services over UDP
+
+A private service with `protocol: udp` is reached with datagrams. Grant, proof,
+revocation, limits and record are those of every flow. In the flow each datagram
+is preceded by its length: two bytes, most significant first, in both directions.
+
+- The connector's socket is connected to the destination, so nobody else's
+  datagrams come in. The destination is one receiver: multicast and broadcast
+  addresses are refused by the policy and again by the connector.
+- What does not fit through the flow is lost at the socket, as on a network;
+  nothing is stored or sent twice. A flow keeps the order of what it carries, and
+  a lost packet of the tunnel delays what comes after it.
+- `destination_unreachable` only means that the name has no address. That nobody
+  listens does not end a flow: the service may come back.
+- The flow ends when the client ends its direction. A datagram cut off by that is
+  not sent.
+- The answer that opens a session names the service's `protocol`. With `udp`,
+  `stit connect SERVICE --udp -L PORT` forwards a local port. Every local address
+  that sends to it gets a flow of its own, for as long as something passes at
+  least every two minutes; each uses up one of the grant's uses.
+- Not for workloads: an egress rule that names a udp service is an error
+  (`udp_egress`). A connector without this section answers `service_unknown`.
 
 ### 6.3 Client → relay
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/brstic/stit/internal/compile"
+	"github.com/brstic/stit/internal/policy"
 	"github.com/brstic/stit/internal/sandbox"
 )
 
@@ -70,7 +71,7 @@ func policyFirewall(e *Env, args []string) error {
 			e.errf("%s is left out: %q is not an address the router passes on\n", name, svc.Spec.Destination)
 			continue
 		}
-		s := sandbox.SiteService{Name: name, Address: netip.AddrPortFrom(dest.Addr().Unmap(), dest.Port()), Clients: map[string][]netip.Addr{}}
+		s := sandbox.SiteService{Name: name, Address: netip.AddrPortFrom(dest.Addr().Unmap(), dest.Port()), UDP: svc.Spec.Protocol == policy.ProtocolUDP, Clients: map[string][]netip.Addr{}}
 		for _, w := range slices.Sorted(maps.Keys(res.Set.Workloads)) {
 			if !slices.ContainsFunc(compile.EgressTargets(res.Set, w), func(t sandbox.EgressTarget) bool { return t.Comment == "service "+name }) {
 				continue

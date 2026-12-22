@@ -1,7 +1,7 @@
 //! Requests a relay sends over the inverted HTTP/2 connection (contracts
 //! §6.2): `GET /stit/v1/hello`, `POST /stit/v1/revocations` and `CONNECT`.
 
-use std::future::poll_fn;
+use std::future::{poll_fn, Future};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,8 +14,8 @@ use http::{Method, Request, Response, StatusCode};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::net::TcpStream;
-use tokio::sync::watch;
+use tokio::net::{TcpStream, UdpSocket};
+use tokio::sync::{watch, Notify};
 use tokio::time::Instant;
 
 use stit_core::dsse::Envelope;
@@ -25,6 +25,7 @@ use stit_runtime::node::Node;
 use stit_runtime::{debug, info};
 
 use crate::config::Tuning;
+use crate::datagram;
 use crate::flows::{FlowMeta, Flows};
 
 pub const HELLO_PATH: &str = "/stit/v1/hello";
@@ -101,7 +102,7 @@ fn hello(ctx: &Ctx) -> serde_json::Value {
                     let reason = match (&policy, s.critical, &critical) {
                         (Err(r), _, _) => *r,
                         (Ok(_), true, Err(r)) => *r,
-                        _ if !is_tcp(s) => "service_unknown",
+                        _ if !is_carried(s) => "service_unknown",
                         _ => "",
                     };
                     json!({"name": s.name, "critical": s.critical, "available": reason.is_empty(), "reason": reason})
@@ -115,15 +116,30 @@ fn hello(ctx: &Ctx) -> serde_json::Value {
 
 /// The protocol of a service is a label for people and for reports; the
 /// connector carries bytes and understands none of them. The set of labels is
-/// closed and every member runs over TCP. An unknown label is refused rather
-/// than guessed at, so a future datagram protocol cannot be tunnelled by
-/// accident.
+/// closed; these run over TCP, and one more is for datagrams. An unknown label
+/// is refused rather than guessed at.
 const TCP_PROTOCOLS: [&str; 8] = [
     "", "tcp", "http", "https", "ssh", "postgres", "mysql", "redis",
 ];
 
-fn is_tcp(s: &stit_core::bundle::Service) -> bool {
-    TCP_PROTOCOLS.contains(&s.protocol.as_str()) && !s.destination.is_empty()
+fn is_carried(s: &stit_core::bundle::Service) -> bool {
+    (TCP_PROTOCOLS.contains(&s.protocol.as_str()) || s.protocol == datagram::PROTOCOL)
+        && !s.destination.is_empty()
+}
+
+/// The open way to a destination.
+enum Way {
+    Stream(TcpStream),
+    Datagrams(UdpSocket),
+}
+
+async fn dial(svc: &stit_core::bundle::Service) -> std::io::Result<Way> {
+    if svc.protocol == datagram::PROTOCOL {
+        return datagram::open(&svc.destination).await.map(Way::Datagrams);
+    }
+    let tcp = TcpStream::connect(svc.destination.as_str()).await?;
+    let _ = tcp.set_nodelay(true);
+    Ok(Way::Stream(tcp))
 }
 
 /// `POST /stit/v1/revocations`: `204` when merged, `400` + reason otherwise.
@@ -232,7 +248,7 @@ async fn connect(ctx: Arc<Ctx>, req: Request<RecvStream>, mut respond: SendRespo
     let Some(svc) = active
         .content
         .service(service_name, &node.config().site)
-        .filter(|s| is_tcp(s))
+        .filter(|s| is_carried(s))
     else {
         deny!(StatusCode::FORBIDDEN, "service_unknown");
     };
@@ -293,27 +309,23 @@ async fn connect(ctx: Arc<Ctx>, req: Request<RecvStream>, mut respond: SendRespo
     let Some(mut slot) = ctx.flows.reserve(&session_key, max_flows) else {
         deny!(StatusCode::TOO_MANY_REQUESTS, "flow_limit");
     };
-    // 6. TCP connect to the destination from the bundle.
+    // 6. The destination from the bundle. For datagrams there is no answer
+    //    to wait for: this only finds the address.
     let connect_timeout = Duration::from_secs(u64::from(or_default(
         svc.limits.connect_timeout_seconds,
         ctx.tuning.default_connect_timeout_seconds,
     )));
-    let tcp = match tokio::time::timeout(
-        connect_timeout,
-        TcpStream::connect(svc.destination.as_str()),
-    )
-    .await
-    {
-        Ok(Ok(tcp)) => tcp,
+    let way = match tokio::time::timeout(connect_timeout, dial(svc)).await {
+        Ok(Ok(way)) => way,
         _ => deny!(StatusCode::BAD_GATEWAY, "destination_unreachable"),
     };
-    let _ = tcp.set_nodelay(true);
 
     let cancel = ctx.flows.activate(
         &mut slot,
         FlowMeta {
             service: svc.name.clone(),
             destination: svc.destination.clone(),
+            datagrams: matches!(way, Way::Datagrams(_)),
             critical,
             subject: inspected.revocation_subject(),
             grant_expires: claims.expires,
@@ -365,7 +377,7 @@ async fn connect(ctx: Arc<Ctx>, req: Request<RecvStream>, mut respond: SendRespo
         svc.limits.idle_timeout_seconds,
         ctx.tuning.default_idle_timeout_seconds,
     )));
-    let (reason, bytes_in, bytes_out) = relay(recv, send, tcp, cancel, idle).await;
+    let (reason, bytes_in, bytes_out) = relay(recv, send, way, cancel, idle).await;
 
     info!(
         "flow close",
@@ -389,7 +401,7 @@ async fn connect(ctx: Arc<Ctx>, req: Request<RecvStream>, mut respond: SendRespo
 
 /// Why a flow ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum End {
+pub(crate) enum End {
     /// Both directions finished with END_STREAM / FIN.
     Closed,
     /// The registry revoked the flow.
@@ -402,19 +414,65 @@ enum End {
 }
 
 #[derive(Default)]
-struct Counters {
+pub(crate) struct Counters {
     /// Client → destination.
-    bytes_in: AtomicU64,
+    pub(crate) bytes_in: AtomicU64,
     /// Destination → client.
-    bytes_out: AtomicU64,
+    pub(crate) bytes_out: AtomicU64,
     /// Milliseconds since the flow started.
     last_activity: AtomicU64,
 }
 
 impl Counters {
-    fn touch(&self, start: Instant) {
+    pub(crate) fn touch(&self, start: Instant) {
         let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
         self.last_activity.store(ms, Ordering::Relaxed);
+    }
+}
+
+/// Runs both directions until they are finished or the flow has to be closed.
+async fn supervise(
+    up: impl Future<Output = Result<(), End>>,
+    down: impl Future<Output = Result<(), End>>,
+    cancel: &mut watch::Receiver<Option<&'static str>>,
+    counters: &Counters,
+    start: Instant,
+    idle: Duration,
+) -> End {
+    let idle_timer = tokio::time::sleep(idle);
+    tokio::pin!(up, down, idle_timer);
+    let (mut up_done, mut down_done) = (false, false);
+    loop {
+        tokio::select! {
+            r = &mut up, if !up_done => match r {
+                Ok(()) => up_done = true,
+                Err(end) => return end,
+            },
+            r = &mut down, if !down_done => match r {
+                Ok(()) => down_done = true,
+                Err(end) => return end,
+            },
+            changed = cancel.changed() => {
+                if changed.is_err() {
+                    return End::Forced("shutdown");
+                }
+                let reason = *cancel.borrow_and_update();
+                if let Some(reason) = reason {
+                    return End::Forced(reason);
+                }
+            }
+            () = &mut idle_timer => {
+                let last = Duration::from_millis(counters.last_activity.load(Ordering::Relaxed));
+                let quiet = start.elapsed().saturating_sub(last);
+                if quiet >= idle {
+                    return End::Idle;
+                }
+                idle_timer.as_mut().reset(Instant::now() + (idle - quiet));
+            }
+        }
+        if up_done && down_done {
+            return End::Closed;
+        }
     }
 }
 
@@ -423,51 +481,30 @@ impl Counters {
 async fn relay(
     mut recv: RecvStream,
     mut send: SendStream<Bytes>,
-    tcp: TcpStream,
+    way: Way,
     mut cancel: watch::Receiver<Option<&'static str>>,
     idle: Duration,
 ) -> (&'static str, u64, u64) {
     let start = Instant::now();
     let counters = Counters::default();
-    let (mut tcp_read, mut tcp_write) = tcp.into_split();
-
-    let end = {
-        let up = pump_up(&mut recv, &mut tcp_write, &counters, start);
-        let down = pump_down(&mut tcp_read, &mut send, &counters, start);
-        let idle_timer = tokio::time::sleep(idle);
-        tokio::pin!(up, down, idle_timer);
-        let (mut up_done, mut down_done) = (false, false);
-        loop {
-            tokio::select! {
-                r = &mut up, if !up_done => match r {
-                    Ok(()) => up_done = true,
-                    Err(end) => break end,
-                },
-                r = &mut down, if !down_done => match r {
-                    Ok(()) => down_done = true,
-                    Err(end) => break end,
-                },
-                changed = cancel.changed() => {
-                    if changed.is_err() {
-                        break End::Forced("shutdown");
-                    }
-                    let reason = *cancel.borrow_and_update();
-                    if let Some(reason) = reason {
-                        break End::Forced(reason);
-                    }
-                }
-                () = &mut idle_timer => {
-                    let last = Duration::from_millis(counters.last_activity.load(Ordering::Relaxed));
-                    let quiet = start.elapsed().saturating_sub(last);
-                    if quiet >= idle {
-                        break End::Idle;
-                    }
-                    idle_timer.as_mut().reset(Instant::now() + (idle - quiet));
-                }
-            }
-            if up_done && down_done {
-                break End::Closed;
-            }
+    let end = match way {
+        Way::Stream(tcp) => {
+            let (mut read, mut write) = tcp.into_split();
+            let up = pump_up(&mut recv, &mut write, &counters, start);
+            let down = pump_down(&mut read, &mut send, &counters, start);
+            supervise(up, down, &mut cancel, &counters, start, idle).await
+        }
+        Way::Datagrams(socket) => {
+            // Datagrams have no end of their own: the flow ends when the
+            // client ends its direction.
+            let done = Notify::new();
+            let up = async {
+                let r = datagram::pump_up(&mut recv, &socket, &counters, start).await;
+                done.notify_one();
+                r
+            };
+            let down = datagram::pump_down(&socket, &mut send, &done, &counters, start);
+            supervise(up, down, &mut cancel, &counters, start, idle).await
         }
     };
 
@@ -547,23 +584,35 @@ async fn pump_down(
                 .map_err(|_| End::RelayReset)?;
             return Ok(());
         }
-        let mut chunk = Bytes::copy_from_slice(&buf[..n]);
-        while !chunk.is_empty() {
-            send.reserve_capacity(chunk.len());
-            let capacity = match poll_fn(|cx| send.poll_capacity(cx)).await {
-                Some(Ok(capacity)) => capacity,
-                _ => return Err(End::RelayReset),
-            };
-            if capacity == 0 {
-                continue;
-            }
-            let part = chunk.split_to(capacity.min(chunk.len()));
-            let len = part.len() as u64;
-            send.send_data(part, false).map_err(|_| End::RelayReset)?;
+        send_all(send, Bytes::copy_from_slice(&buf[..n]), |len| {
             counters.bytes_out.fetch_add(len, Ordering::Relaxed);
             counters.touch(start);
-        }
+        })
+        .await?;
     }
+}
+
+/// Sends `chunk` as the client takes it.
+pub(crate) async fn send_all(
+    send: &mut SendStream<Bytes>,
+    mut chunk: Bytes,
+    mut sent: impl FnMut(u64),
+) -> Result<(), End> {
+    while !chunk.is_empty() {
+        send.reserve_capacity(chunk.len());
+        let capacity = match poll_fn(|cx| send.poll_capacity(cx)).await {
+            Some(Ok(capacity)) => capacity,
+            _ => return Err(End::RelayReset),
+        };
+        if capacity == 0 {
+            continue;
+        }
+        let part = chunk.split_to(capacity.min(chunk.len()));
+        let len = part.len() as u64;
+        send.send_data(part, false).map_err(|_| End::RelayReset)?;
+        sent(len);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

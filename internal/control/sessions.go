@@ -253,7 +253,7 @@ func (s *Server) openSession(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, fail(http.StatusServiceUnavailable, "audit_unavailable", "the decision could not be recorded, so no grant was issued")
 	}
-	return created(map[string]any{"session": sess, "grant": compact, "audience": d.Grant.Audience, "expiresAt": sess.ExpiresAt, "relays": s.Config.Relays, "decision": d})
+	return created(map[string]any{"session": sess, "grant": compact, "audience": d.Grant.Audience, "protocol": svc.Spec.Protocol, "expiresAt": sess.ExpiresAt, "relays": s.Config.Relays, "decision": d})
 }
 
 func (s *Server) listSessions(c *reqCtx) (*response, error) {
@@ -516,7 +516,7 @@ func (s *Server) breakGlass(c *reqCtx) (*response, error) {
 	}
 	ttl := time.Duration(b.Minutes) * time.Minute
 	var sess Session
-	var compact string
+	var compact, protocol string
 	err = s.tx(c, func(tx store.Tx) error {
 		devs, err := devicesOf(tx, c.p.Subject)
 		if err != nil {
@@ -540,6 +540,7 @@ func (s *Server) breakGlass(c *reqCtx) (*response, error) {
 		if !okSvc || svc.Spec.Exposure != "private" {
 			return errNotFound
 		}
+		protocol = svc.Spec.Protocol
 		id := c.p.Identity(env)
 		if deny := eng.Set.FirstDeny(policy.DenyQuery{Principals: id.Principals(), Service: b.Service, Operation: "connect"}); deny != nil {
 			return fail(http.StatusForbidden, decision.ReasonMandatoryDeny, "%s", deny.Spec.Reason)
@@ -568,7 +569,7 @@ func (s *Server) breakGlass(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	return created(map[string]any{"session": sess, "grant": compact, "audience": "connector:" + sess.Site, "expiresAt": sess.ExpiresAt, "relays": s.Config.Relays})
+	return created(map[string]any{"session": sess, "grant": compact, "audience": "connector:" + sess.Site, "protocol": protocol, "expiresAt": sess.ExpiresAt, "relays": s.Config.Relays})
 }
 
 func itoa(n int64) string {

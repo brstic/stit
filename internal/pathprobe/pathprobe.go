@@ -6,6 +6,9 @@
 // was tried, an attempt that could not leave the machine, a timeout without
 // proof that the host answers at all - each yields "unverified", never
 // "closed". Only "closed" may become evidence that raises a protection level.
+//
+// The attempts are TCP connections. They say nothing about a udp service: do
+// not submit their result for one.
 package pathprobe
 
 import (

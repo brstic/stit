@@ -19,6 +19,7 @@ import (
 	"github.com/brstic/stit/internal/identity"
 	"github.com/brstic/stit/internal/lease"
 	"github.com/brstic/stit/internal/netguard"
+	"github.com/brstic/stit/internal/policy"
 	"github.com/brstic/stit/internal/revocation"
 	"github.com/brstic/stit/internal/store"
 	"github.com/brstic/stit/internal/timing"
@@ -564,10 +565,14 @@ func (s *Server) absorbInventory(tx store.Tx, env string, inst *Instance, raw js
 		if !local[host] && !netguard.IsLoopbackHost(host) {
 			continue // the service does not run on this host
 		}
+		proto := "tcp"
+		if svc.Spec.Protocol == policy.ProtocolUDP {
+			proto = protoUDP
+		}
 		var open []string
 		seen := map[string]bool{}
 		for _, l := range inv.Listeners {
-			if l.Port != port || l.Proto != "tcp" {
+			if l.Port != port || l.Proto != proto {
 				continue
 			}
 			seen[l.Family] = true

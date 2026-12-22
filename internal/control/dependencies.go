@@ -231,7 +231,8 @@ func judgeDependency(set *policy.Set, workload, proto, address string, port int)
 		return err == nil && a.Unmap().String() == address
 	}
 	for _, name := range set.ServiceNames() {
-		if h, p := splitHostPort(set.Services[name].Spec.Destination); p == port && same(h) {
+		svc := set.Services[name].Spec
+		if h, p := splitHostPort(svc.Destination); p == port && same(h) && svc.Protocol != policy.ProtocolUDP {
 			service = name
 			break
 		}

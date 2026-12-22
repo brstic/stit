@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod config;
+pub mod datagram;
 pub mod flows;
 pub mod handler;
 pub mod tunnel;

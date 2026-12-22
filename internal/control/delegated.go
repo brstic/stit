@@ -58,12 +58,13 @@ func (s *Server) delegateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var (
-		dlg     Delegation
-		d       decision.Decision
-		apiErr  *apiError
-		sess    Session
-		compact string
-		req     decision.AccessRequest
+		dlg      Delegation
+		d        decision.Decision
+		apiErr   *apiError
+		sess     Session
+		compact  string
+		protocol string
+		req      decision.AccessRequest
 	)
 	err = s.Store.Tx(ctx, tenant, func(tx store.Tx) error {
 		apiErr = nil
@@ -130,6 +131,7 @@ func (s *Server) delegateSession(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		svc := eng.Set.Services[b.Service]
+		protocol = svc.Spec.Protocol
 		ttl := d.Grant.TTL
 		if left := dlg.ExpiresAt.Sub(now); left < ttl {
 			ttl = left // a session cannot outlive its task
@@ -168,5 +170,5 @@ func (s *Server) delegateSession(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(map[string]any{"session": sess, "grant": compact, "audience": d.Grant.Audience, "expiresAt": sess.ExpiresAt, "relays": s.Config.Relays})
+	json.NewEncoder(w).Encode(map[string]any{"session": sess, "grant": compact, "audience": d.Grant.Audience, "protocol": protocol, "expiresAt": sess.ExpiresAt, "relays": s.Config.Relays})
 }
