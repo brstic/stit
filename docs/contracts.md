@@ -699,8 +699,18 @@ stored twice. An instance whose counter is behind the acknowledged `seq`
  "capabilities": {"cgroupV2": true, "seccomp": true, "landlockAbi": 4, "userNamespaces": false, "systemd": true, "bpfLsm": false, "nftables": true, "kvm": false},
  "listeners": [{"proto": "tcp", "family": "ipv4|ipv6", "address": "0.0.0.0", "port": 5432, "scope": "any|loopback|link-local|private|public", "pid": 123, "process": "postgres", "uid": 70}],
  "unixSockets": [{"path": "/run/php/app.sock", "mode": "0660", "uid": 33, "gid": 33}],
- "interfaces": [{"name": "eth0", "addresses": ["10.0.4.12/24", "fe80::1/64"]}]}
+ "interfaces": [{"name": "eth0", "addresses": ["10.0.4.12/24", "fe80::1/64"]}],
+ "connections": [{"address": "10.0.5.10", "port": 8443, "uid": 2001, "count": 3}]}
 ```
+
+`connections` are the outbound TCP connections that are open or being attempted
+at that moment, per destination and account; loopback is left out. The control
+plane attributes them to the workload of the site whose `sandbox.user` has that
+uid and keeps each destination for seven days after it was last seen, with the
+hosts that saw it (`GET /v1/dependencies`). One that the released EgressPolicy
+does not name is an `unapproved-dependency` finding. Seeing a dependency never
+allows it. A connection shorter than the interval between two reports can be
+missed.
 
 The agent only reads (`/proc`, `/sys`); discovery never opens connections to
 other hosts.

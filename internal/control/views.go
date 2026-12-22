@@ -33,7 +33,7 @@ func (s *Server) exposureInput(tx store.Tx, env string, res *compile.Result, num
 	for _, e := range evs {
 		in.Evidence = append(in.Evidence, e.Evidence)
 	}
-	if in.Findings, err = listEnv[exposure.Finding](tx, kindFinding, env); err != nil {
+	if in.Findings, err = s.findings(tx, env, res); err != nil {
 		return in, err
 	}
 	insts, err := listEnv[Instance](tx, kindInstance, env)
@@ -317,8 +317,11 @@ func (s *Server) listFindings(c *reqCtx) (*response, error) {
 	}
 	var out []exposure.Finding
 	err := s.tx(c, func(tx store.Tx) error {
-		var err error
-		out, err = listEnv[exposure.Finding](tx, kindFinding, c.env)
+		_, res, _, err := s.stable(tx, c.p.Tenant, c.env)
+		if err != nil {
+			return err
+		}
+		out, err = s.findings(tx, c.env, res)
 		return err
 	})
 	if err != nil {

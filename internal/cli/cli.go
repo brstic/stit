@@ -109,6 +109,7 @@ func commands() []command {
 		}},
 		{name: "instances", summary: "enforcement points", sub: []command{
 			{name: "list", summary: "list the instances the control plane has heard from", run: instancesList},
+			{name: "dependencies", summary: "list where the workloads were seen connecting to, and what the policy says of it", run: instancesDependencies},
 			{name: "offline-package", summary: "write a signed offline package for an instance without a control link", run: instancesOfflinePackage},
 		}},
 		{name: "audit", summary: "the audit trail", sub: []command{

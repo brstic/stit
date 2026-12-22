@@ -44,6 +44,7 @@ fn inventory_prints_the_contract_document() {
         [
             "capabilities",
             "collectedAt",
+            "connections",
             "host",
             "interfaces",
             "listeners",

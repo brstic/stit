@@ -319,7 +319,7 @@ Most control plane entities are JSON documents in the `documents` table
 | Organization / Environment | partial | `tenants` table; the environment is a column. Region, owner and retention period are not fields |
 | Site / Connector | implemented | The `instance` document (identity from the certificate, version, last confirmation); `TestInstanceIdentityComesFromTheCertificate` |
 | Workload / Service | implemented | Part of the policy source in `policy_revisions` |
-| Dependency | partial | Dependencies are declared as `holds` and `EgressPolicy`. A separate entity for a learned dependency with evidence provenance and an expiry does not exist |
+| Dependency | implemented | Declared: `holds` and `EgressPolicy`. Learned: the host agent reports outbound connections per account, the control plane keeps them per workload with the hosts that saw them and an expiry of seven days ([dependencies.go](../internal/control/dependencies.go), `GET /v1/dependencies`); one the policy does not name is a finding and allows nothing; `TestLearnedDependenciesNeedApproval`. Connections shorter than the reporting interval, and UDP, are not seen |
 | PolicyRevision / Approval | implemented | Tables `policy_revisions` and `approvals`, composite foreign key on the hash; `TestRevisionsAndApprovals` |
 | Session / Grant | implemented | Documents `session` and `delegation`; `TestSessionsAndRevocation` |
 | Reservation / Outcome | implemented | `budget_windows`, `replay_uses`, the `issuance` document; `TestBudgetLedger`, `TestT14InterruptedIssuanceYieldsOneLicense` |

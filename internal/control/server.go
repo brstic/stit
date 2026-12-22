@@ -641,6 +641,7 @@ func (s *Server) Handler() http.Handler {
 
 	h("GET /v1/instances", s.listInstances)
 	h("GET /v1/findings", s.listFindings)
+	h("GET /v1/dependencies", s.listDependencies)
 	h("POST /v1/evidence", s.submitEvidence)
 	h("GET /v1/evidence", s.listEvidence)
 	h("POST /v1/incidents", s.openIncident)

@@ -349,7 +349,7 @@ fn empty_root_yields_an_empty_inventory() {
             "host": {"hostname": "", "kernel": "", "os": ""},
             "capabilities": {"cgroupV2": false, "seccomp": false, "landlockAbi": 0, "userNamespaces": false,
                              "systemd": false, "bpfLsm": false, "nftables": false, "kvm": false},
-            "listeners": [], "unixSockets": [], "interfaces": []
+            "listeners": [], "unixSockets": [], "interfaces": [], "connections": []
         })
     );
 }
@@ -378,6 +378,7 @@ fn live_host_inventory_is_well_formed() {
         "listeners",
         "unixSockets",
         "interfaces",
+        "connections",
     ] {
         assert!(v.get(key).is_some(), "missing {key}");
     }

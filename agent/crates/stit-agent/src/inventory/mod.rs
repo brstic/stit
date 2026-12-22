@@ -34,6 +34,7 @@ pub struct Inventory {
     pub listeners: Vec<Listener>,
     pub unix_sockets: Vec<UnixSocket>,
     pub interfaces: Vec<Interface>,
+    pub connections: Vec<Connection>,
 }
 
 /// Identity of the host.
@@ -100,6 +101,15 @@ pub struct Interface {
     pub addresses: Vec<String>,
 }
 
+/// Open outbound TCP connections to one destination by one account.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Connection {
+    pub address: String,
+    pub port: u16,
+    pub uid: u32,
+    pub count: u32,
+}
+
 /// Collects the inventory of the host whose file system is mounted at `root`.
 ///
 /// System calls that describe the *running* machine (`getifaddrs`, the
@@ -114,6 +124,7 @@ pub fn collect(root: &Path, now_unix: i64) -> Inventory {
         listeners: net::collect_listeners(root),
         unix_sockets: unixsock::collect(root),
         interfaces: ifaces::collect(root, live),
+        connections: net::collect_connections(root),
     }
 }
 
@@ -255,6 +266,12 @@ mod tests {
                 name: "eth0".into(),
                 addresses: vec!["10.0.4.12/24".into(), "fe80::1/64".into()],
             }],
+            connections: vec![Connection {
+                address: "10.0.5.10".into(),
+                port: 8443,
+                uid: 2001,
+                count: 3,
+            }],
         };
         let got = serde_json::to_value(&inv).unwrap();
         let want = serde_json::json!({
@@ -265,7 +282,8 @@ mod tests {
             "listeners": [{"proto": "tcp", "family": "ipv4", "address": "0.0.0.0", "port": 5432, "scope": "any",
                            "pid": 123, "process": "postgres", "uid": 70}],
             "unixSockets": [{"path": "/run/php/app.sock", "mode": "0660", "uid": 33, "gid": 33}],
-            "interfaces": [{"name": "eth0", "addresses": ["10.0.4.12/24", "fe80::1/64"]}]
+            "interfaces": [{"name": "eth0", "addresses": ["10.0.4.12/24", "fe80::1/64"]}],
+            "connections": [{"address": "10.0.5.10", "port": 8443, "uid": 2001, "count": 3}]
         });
         assert_eq!(got, want);
     }

@@ -1798,6 +1798,32 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '500': {$ref: '#/components/responses/Internal'}
 
+  /v1/dependencies:
+    get:
+      tags: [admin]
+      operationId: listDependencies
+      summary: Destinations the workloads were seen connecting to
+      description: "Collected by host agents and compared with the released EgressPolicy. Seeing a dependency allows nothing. Roles: any of `service-owner`, `security-reviewer`, `operator`, `auditor`."
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: Dependencies that have not expired.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, dependencies]
+                properties:
+                  environment: {type: string}
+                  dependencies:
+                    type: array
+                    items: {$ref: '#/components/schemas/Dependency'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
   /v1/findings:
     get:
       tags: [admin]
@@ -3550,6 +3576,36 @@ components:
         confirmed: {type: boolean, description: "False for a possible link that depends on unknown application logic."}
         condition: {type: string}
         severity: {type: string}
+    Dependency:
+      type: object
+      required: [workload, address, port, state, firstSeen, lastSeen, expiresAt, sources]
+      properties:
+        workload: {type: string}
+        address: {type: string}
+        port: {type: integer}
+        service: {type: string, description: "The registered service at this address, if there is one."}
+        state: {type: string, enum: [approved, unapproved, undetermined], description: "`undetermined`: the policy allows a host name on this port, and the agent sees addresses only."}
+        note: {type: string}
+        firstSeen: {type: string, format: date-time}
+        lastSeen: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time, description: "Seven days after it was last seen."}
+        sources:
+          type: array
+          description: Which host saw it.
+          items:
+            type: object
+            required: [instance, workload, address, port, connections, firstSeen, lastSeen, expiresAt]
+            properties:
+              instance: {type: string}
+              host: {type: string}
+              workload: {type: string}
+              address: {type: string}
+              port: {type: integer}
+              connections: {type: integer, description: "Open at the same time in the last report that had any."}
+              firstSeen: {type: string, format: date-time}
+              lastSeen: {type: string, format: date-time}
+              expiresAt: {type: string, format: date-time}
+              full: {type: boolean, description: "The limit of 200 destinations per workload and host was reached here."}
     Finding:
       type: object
       required: [id, kind, subject, detail, severity, seenAt]

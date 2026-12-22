@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -803,6 +804,43 @@ func instancesOfflinePackage(e *Env, args []string) error {
 	}
 	e.outf("offline package for %s written to %s\n", pos[0], *out)
 	return nil
+}
+
+// instancesDependencies shows what host agents saw the workloads connect to.
+func instancesDependencies(e *Env, args []string) error {
+	fs := e.flagSet("instances dependencies", "instances dependencies")
+	var u userFlags
+	u.register(e, fs)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if err := want(fs, pos, 0, 0); err != nil {
+		return err
+	}
+	s, err := open(e, &u)
+	if err != nil {
+		return err
+	}
+	var out map[string]any
+	raw, _, err := s.call(http.MethodGet, "/v1/dependencies", nil, false, &out)
+	if err != nil {
+		return err
+	}
+	if s.json {
+		s.printJSON(raw)
+		return nil
+	}
+	w := s.table()
+	fmt.Fprintln(w, "WORKLOAD\tDESTINATION\tSERVICE\tSTATE\tHOSTS\tLAST SEEN")
+	for _, x := range arr(out, "dependencies") {
+		service := str(x, "service")
+		if service == "" {
+			service = "-"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\n", str(x, "workload"), net.JoinHostPort(str(x, "address"), strconv.FormatInt(int64(num(x, "port")), 10)), service, str(x, "state"), len(arr(x, "sources")), shortTime(x["lastSeen"]))
+	}
+	return w.Flush()
 }
 
 // instancesList shows the enforcement points of an environment. A release

@@ -1,18 +1,25 @@
-//! Listening sockets from `/proc/net/{tcp,tcp6,udp,udp6}`.
+//! Listening sockets and outbound connections from `/proc/net/{tcp,tcp6,udp,udp6}`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
 use serde::Serialize;
 
-use super::{at, procfs, read_capped, Listener};
+use super::{at, procfs, read_capped, Connection, Listener};
 
 /// Upper bound on the bytes read from one `/proc/net` table.
 const MAX_TABLE_BYTES: u64 = 32 << 20;
 /// Upper bound on the listeners reported.
 const MAX_LISTENERS: usize = 16_384;
 
+/// Upper bound on the distinct destinations reported.
+const MAX_CONNECTIONS: usize = 4096;
+
+/// `TCP_ESTABLISHED`.
+const TCP_ESTABLISHED: u8 = 0x01;
+/// `TCP_SYN_SENT`: a connection that is being attempted, perhaps in vain.
+const TCP_SYN_SENT: u8 = 0x02;
 /// `TCP_LISTEN` in the kernel's socket state enumeration.
 const TCP_LISTEN: u8 = 0x0A;
 /// `TCP_CLOSE`: what an unconnected (bound) UDP socket reports.
@@ -99,6 +106,7 @@ fn classify_v4(v4: Ipv4Addr) -> Scope {
 pub(crate) struct SocketRow {
     pub addr: IpAddr,
     pub port: u16,
+    pub remote: (IpAddr, u16),
     pub state: u8,
     pub uid: u32,
     pub inode: u64,
@@ -150,7 +158,7 @@ pub(crate) fn parse_row(line: &str, v6: bool) -> Option<SocketRow> {
         return None;
     }
     let (addr, port) = parse_endpoint(f.next()?, v6)?;
-    parse_endpoint(f.next()?, v6)?;
+    let remote = parse_endpoint(f.next()?, v6)?;
     let state = f.next()?;
     if !is_hex(state) || state.len() > 2 {
         return None;
@@ -168,6 +176,7 @@ pub(crate) fn parse_row(line: &str, v6: bool) -> Option<SocketRow> {
     Some(SocketRow {
         addr,
         port,
+        remote,
         state,
         uid: uid.parse().ok()?,
         inode: inode.parse().ok()?,
@@ -184,6 +193,53 @@ pub(crate) fn listening_rows(table: &str, proto: Proto, v6: bool) -> Vec<SocketR
             Proto::Udp => r.state == UDP_UNCONNECTED && r.port != 0,
         })
         .collect()
+}
+
+/// Destinations of outbound connections with the account that opened them. A
+/// connection whose local port has a listener came in from outside.
+pub(crate) fn outbound(rows: &[SocketRow]) -> Vec<Connection> {
+    let served: BTreeSet<u16> = rows
+        .iter()
+        .filter(|r| r.state == TCP_LISTEN)
+        .map(|r| r.port)
+        .collect();
+    let mut found: BTreeMap<(IpAddr, u16, u32), u32> = BTreeMap::new();
+    for r in rows {
+        if !matches!(r.state, TCP_ESTABLISHED | TCP_SYN_SENT) || served.contains(&r.port) {
+            continue;
+        }
+        let address = r.remote.0.to_canonical();
+        if matches!(classify(address), Scope::Loopback | Scope::Any) {
+            continue;
+        }
+        let key = (address, r.remote.1, r.uid);
+        if found.len() >= MAX_CONNECTIONS && !found.contains_key(&key) {
+            continue;
+        }
+        *found.entry(key).or_default() += 1;
+    }
+    found
+        .into_iter()
+        .map(|((address, port, uid), count)| Connection {
+            address: address.to_string(),
+            port,
+            uid,
+            count,
+        })
+        .collect()
+}
+
+pub(crate) fn collect_connections(root: &Path) -> Vec<Connection> {
+    let mut rows = Vec::new();
+    for (file, v6) in [("/proc/net/tcp", false), ("/proc/net/tcp6", true)] {
+        let text = at(root, file).and_then(|p| read_capped(&p, MAX_TABLE_BYTES));
+        rows.extend(
+            text.iter()
+                .flat_map(|t| t.lines())
+                .filter_map(|l| parse_row(l, v6)),
+        );
+    }
+    outbound(&rows)
 }
 
 pub(crate) fn collect_listeners(root: &Path) -> Vec<Listener> {
@@ -327,10 +383,45 @@ mod tests {
             Some(SocketRow {
                 addr: v4("10.0.4.12"),
                 port: 5432,
+                remote: (v4("0.0.0.0"), 0),
                 state: 0x0A,
                 uid: 70,
                 inode: 9120
             })
+        );
+    }
+
+    #[test]
+    fn outbound_connections_are_counted_per_destination_and_account() {
+        let row = |port, remote: (&str, u16), state, uid| SocketRow {
+            addr: v4("10.0.3.10"),
+            port,
+            remote: (remote.0.parse().unwrap(), remote.1),
+            state,
+            uid,
+            inode: 1,
+        };
+        let got = outbound(&[
+            row(9000, ("0.0.0.0", 0), 0x0A, 2001),
+            row(9000, ("10.0.3.2", 51000), 0x01, 2001), // came in
+            row(40001, ("10.0.5.10", 8443), 0x01, 2001),
+            row(40002, ("::ffff:10.0.5.10", 8443), 0x01, 2001),
+            row(40003, ("10.0.5.10", 8443), 0x01, 2002),
+            row(40004, ("10.0.4.12", 5432), 0x02, 2001), // attempted
+            row(40005, ("10.0.4.13", 5432), 0x06, 0),    // over
+            row(40006, ("127.0.0.1", 6379), 0x01, 2001),
+        ]);
+        let got: Vec<_> = got
+            .iter()
+            .map(|c| (c.address.as_str(), c.port, c.uid, c.count))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("10.0.4.12", 5432, 2001, 1),
+                ("10.0.5.10", 8443, 2001, 2),
+                ("10.0.5.10", 8443, 2002, 1)
+            ]
         );
     }
 

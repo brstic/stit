@@ -103,6 +103,13 @@ type Inventory struct {
 		Name      string   `json:"name"`
 		Addresses []string `json:"addresses"`
 	} `json:"interfaces"`
+	// Connections are the outbound TCP connections open at that moment.
+	Connections []struct {
+		Address string `json:"address"`
+		Port    int    `json:"port"`
+		UID     int    `json:"uid"`
+		Count   int    `json:"count"`
+	} `json:"connections"`
 }
 
 func instanceError(w http.ResponseWriter, status int, code string) {
@@ -424,6 +431,9 @@ func (s *Server) absorbInventory(tx store.Tx, env string, inst *Instance, raw js
 	}
 	_, res, _, err := s.stable(tx, tx.Tenant(), env)
 	if err != nil || res == nil {
+		return err
+	}
+	if err := s.absorbConnections(tx, env, inst, res, &inv); err != nil {
 		return err
 	}
 	local := map[string]bool{}
