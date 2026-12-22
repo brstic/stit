@@ -459,58 +459,74 @@ func TestReferenceLoad(t *testing.T) {
 	peakFlows := flowsUp.Load()
 	_, _, fdsPeak := selfUsage()
 	var lost, notBack atomic.Int64
-	var back time.Duration
+	var back, relayGone time.Duration
 	backLat := &latencies{}
 	if zoneLoss {
 		time.Sleep(time.Until(deadline.Add(-time.Duration(seconds) * time.Second / 2)))
 		gone := time.Now()
 		zoneGone.Store(true)
-		edges[0].Stop()
-		l.Relays[0].Stop()
+		// The clients do not wait for the zone to finish dying.
+		var died sync.WaitGroup
+		died.Go(func() {
+			edges[0].Stop()
+			l.Relays[0].Stop()
+			relayGone = time.Since(gone)
+		})
 		// Every client looks after its own flow: one that was cut is opened
 		// again, with a session of its own per perSession flows.
-		var rwg sync.WaitGroup
-		for w := 0; w < flowWorkers; w++ {
-			rwg.Add(1)
-			go func(w int) {
-				defer rwg.Done()
-				var s *Session
-				used := perSession
-				for i := w; i < len(held); i += flowWorkers {
-					if echo(held[i], "are you there") == nil {
-						continue
-					}
-					lost.Add(1)
-					held[i].Close()
-					var err error
-					for time.Now().Before(deadline) {
-						if used >= perSession {
-							if s, err = l.Open("oto", "orders-broker", "incident"); err != nil {
-								time.Sleep(50 * time.Millisecond)
-								continue
-							}
-							used = 0
+		look := func() {
+			var rwg sync.WaitGroup
+			for w := 0; w < flowWorkers; w++ {
+				rwg.Add(1)
+				go func(w int) {
+					defer rwg.Done()
+					var s *Session
+					used := perSession
+					for i := w; i < len(held); i += flowWorkers {
+						if echo(held[i], "are you there") == nil {
+							continue
 						}
-						used++
-						var c *tunnel.Conn
-						if c, _, err = pool.Dial(context.Background(), "orders-broker", s.Grant, s.Audience, s.Key); err == nil {
-							if err = echo(c, "hello again"); err == nil {
-								held[i] = c
-								backLat.add(time.Since(gone))
-								break
+						lost.Add(1)
+						held[i].Close()
+						var err error
+						for time.Now().Before(deadline) {
+							if used >= perSession {
+								if s, err = l.Open("oto", "orders-broker", "incident"); err != nil {
+									time.Sleep(50 * time.Millisecond)
+									continue
+								}
+								used = 0
 							}
-							c.Close()
+							used++
+							var c *tunnel.Conn
+							if c, _, err = pool.Dial(context.Background(), "orders-broker", s.Grant, s.Audience, s.Key); err == nil {
+								if err = echo(c, "hello again"); err == nil {
+									held[i] = c
+									backLat.add(time.Since(gone))
+									break
+								}
+								c.Close()
+							}
+							note("flow opened again", err)
 						}
-						note("flow opened again", err)
+						if err != nil {
+							notBack.Add(1)
+						}
 					}
-					if err != nil {
-						notBack.Add(1)
-					}
-				}
-			}(w)
+				}(w)
+			}
+			rwg.Wait()
 		}
-		rwg.Wait()
+		look()
 		back = time.Since(gone)
+		died.Wait()
+		// A flow looked at before its relay had closed it was still there
+		// then: once more, now that the zone is gone.
+		before := lost.Load()
+		look()
+		if lost.Load() > before {
+			back = time.Since(gone)
+		}
 	}
 	wg.Wait()
 	elapsed := time.Duration(seconds) * time.Second
@@ -568,6 +584,7 @@ func TestReferenceLoad(t *testing.T) {
 		resources["zoneFlowsBackP50Seconds"] = backLat.pct(.5).Seconds()
 		resources["zoneFlowsBackP95Seconds"] = backLat.pct(.95).Seconds()
 		resources["zoneAllFlowsBackSeconds"] = back.Seconds()
+		resources["zoneStoppedAfterSeconds"] = relayGone.Seconds()
 		resources["zoneHTTPClientsMoved"] = httpMoved.Load()
 	}
 	var out strings.Builder

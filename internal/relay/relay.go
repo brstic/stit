@@ -236,12 +236,13 @@ func (r *Relay) attach(raw net.Conn, cfg *tls.Config) {
 		return
 	}
 	tr := &http2.Transport{ReadIdleTimeout: 15 * time.Second, PingTimeout: 10 * time.Second, StrictMaxConcurrentStreams: true}
-	cc, err := tr.NewClientConn(tc)
+	conn := &tunnelConn{Conn: tc}
+	cc, err := tr.NewClientConn(conn)
 	if err != nil {
 		tc.Close()
 		return
 	}
-	c := &connector{id: id, raw: tc, cc: cc, since: r.now()}
+	c := &connector{id: id, raw: conn, cc: cc, since: r.now()}
 	if err := r.refresh(c); err != nil {
 		r.count("tunnel_refused:hello")
 		r.log().Warn("connector hello failed", "connector", id.String(), "error", err.Error())

@@ -193,7 +193,9 @@ runs): half-way, one of two relays and one of two gateways are taken away. About
 flows are cut, and their clients had all of them open again after 7, 13 and 22 s; the
 HTTP clients went on at the other gateway. Over the whole minute 10,004 requests/s and
 201 sessions/s were reached and no request or session failed. The control plane and its
-database are not part of what is lost here, and both zones are on one machine.
+database are not part of what is lost here, and both zones are on one machine. Opening
+the flows again is processor work (a TLS handshake, a key and signatures per
+flow): with the same machine busy with something else it took 30 s and more.
 
 **Two hours under load** (CI workflow *soak*, 4-core Linux runner): 500 HTTP requests/s
 (3.6 million in total), 5,063 private flows held open for the whole two hours, 20 new
@@ -206,7 +208,8 @@ The reference load found defects that the functional tests did not, all fixed:
 - the connector wrote its event counter with an fsync while holding its main lock, serialising every new flow (64 concurrent flow setups: 550 ms → 115 ms mean);
 - the relay dropped a connector — with all its flows — when a health check queued behind flows at the stream limit (`TestRelayKeepsABusyConnector`);
 - the connector's HTTP/2 server used library defaults meant for one client with a few requests (1,024 locally reset streams per connection lifetime, 20 streams reset before acceptance, ≈ 25 KB of small-frame overhead) and closed the relay connection with `ENHANCE_YOUR_CALM` under thousands of flows, cutting all of them;
-- the control plane read the whole policy, a megabyte with 5,000 rules, from the database for every decision: under the full load it reached 45 sessions/s instead of 200 and everything together took more than twice the processor time (`TestDecisionsDoNotReadThePolicyAgain`).
+- the control plane read the whole policy, a megabyte with 5,000 rules, from the database for every decision: under the full load it reached 45 sessions/s instead of 200 and everything together took more than twice the processor time (`TestDecisionsDoNotReadThePolicyAgain`);
+- when a relay lost a connector, the work grew with the square of its flows: 8,000 streams took 0.3 to 0.4 s to end on an idle machine and seconds on a busy one, now 0.02 s (`TestLosingAConnectorWithManyFlows`).
 
 ## Console
 
