@@ -544,8 +544,10 @@ export interface BreakGlassResult {
 /** A key the signed-in person has registered. */
 export interface Passkey {
   id: string
-  /** Bound to its device, by the authenticator's own word (not attested). */
+  /** Bound to its device: by its maker's word with attestation, by its own without. */
   hardware: boolean
+  /** The model its maker names, if that is one configured. */
+  model?: string
   created?: string
   lastUsed?: string
 }
@@ -554,4 +556,6 @@ export interface PasskeyList {
   passkeys: Passkey[]
   /** Hardware keys needed to approve and release policy; 0: no such rule. */
   required: number
+  /** Only keys whose maker vouches for them count as hardware keys. */
+  attestation?: boolean
 }

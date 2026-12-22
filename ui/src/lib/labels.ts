@@ -209,6 +209,7 @@ const errors: Record<string, string> = {
   token_rejected: 'Your sign-in is no longer valid. Sign in again.',
   subject_revoked: 'Access for this account has been revoked. Sign in again.',
   strong_authentication_required: 'This change requires signing in with a passkey or a hardware key.',
+  hardware_key_required: 'Confirm this change with one of your hardware keys; the passkey you used is not one.',
   spare_key_required: 'This change requires a spare: register another hardware key, so that losing one does not lock you out.',
   passkey_none: 'Register a key first, under Sessions and permissions → My keys.',
   params_required: 'State the parameters themselves: the approver has to see them.',

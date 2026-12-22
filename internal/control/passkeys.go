@@ -46,6 +46,9 @@ type WebAuthnConfig struct {
 	// Required: the identity provider's claim about how somebody signed in
 	// is not enough for administrators' changes and emergency access.
 	Required bool
+	// Attestation: only keys whose maker vouches for them are hardware keys.
+	// Nil takes the key's own word.
+	Attestation *KeyAttestation
 }
 
 type passkeyUser struct {
@@ -64,6 +67,8 @@ type storedPasskey struct {
 	Credential webauthn.Credential `json:"credential"`
 	Created    time.Time           `json:"created"`
 	LastUsed   time.Time           `json:"lastUsed,omitempty"`
+	// Attested: a maker trusted when the key was registered vouched for it.
+	Attested bool `json:"attested,omitempty"`
 }
 
 type stepUp struct {
@@ -177,7 +182,11 @@ func (s *Server) passkeyBeginRegistration(c *reqCtx) (*response, error) {
 	for _, cr := range user.creds {
 		exclude = append(exclude, cr.Descriptor())
 	}
-	creation, session, err := rp.BeginRegistration(user, webauthn.WithExclusions(exclude),
+	conveyance := protocol.PreferNoAttestation
+	if s.Config.WebAuthn.Attestation != nil {
+		conveyance = protocol.PreferDirectAttestation
+	}
+	creation, session, err := rp.BeginRegistration(user, webauthn.WithExclusions(exclude), webauthn.WithConveyancePreference(conveyance),
 		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{UserVerification: protocol.VerificationRequired, ResidentKey: protocol.ResidentKeyRequirementPreferred}))
 	if err != nil {
 		return nil, err
@@ -228,6 +237,7 @@ func (s *Server) passkeyFinishRegistration(c *reqCtx) (*response, error) {
 		return nil, fail(http.StatusBadRequest, "passkey_invalid", "the registration response cannot be read")
 	}
 	var cred *webauthn.Credential
+	var stored storedPasskey
 	err = s.tx(c, func(tx store.Tx) error {
 		session, err := s.takeCeremony(tx, c.p.Subject, "register")
 		if err != nil {
@@ -241,15 +251,21 @@ func (s *Server) passkeyFinishRegistration(c *reqCtx) (*response, error) {
 		if err != nil {
 			return fail(http.StatusForbidden, "passkey_invalid", "the registration was not accepted")
 		}
-		if _, err := tx.PutDoc(kindPasskey, credKey(c.p.Subject, cred.ID), storedPasskey{Subject: c.p.Subject, Credential: *cred, Created: s.now()}, store.MustCreate); err != nil {
+		stored = storedPasskey{Subject: c.p.Subject, Credential: *cred, Created: s.now()}
+		detail := map[string]any{"credential": stored.id(), "count": len(user.creds) + 1}
+		if a := s.Config.WebAuthn.Attestation; a != nil {
+			stored.Attested = a.vouched(parsed, cred, s.now())
+			detail["attested"] = stored.Attested
+		}
+		if _, err := tx.PutDoc(kindPasskey, credKey(c.p.Subject, cred.ID), stored, store.MustCreate); err != nil {
 			return err
 		}
-		return tx.AppendAudit(c.audit("passkey.register", "subject/"+c.p.Subject, "ok", "", map[string]any{"credential": base64.RawURLEncoding.EncodeToString(cred.ID), "count": len(user.creds) + 1}))
+		return tx.AppendAudit(c.audit("passkey.register", "subject/"+c.p.Subject, "ok", "", detail))
 	})
 	if err != nil {
 		return nil, auditRefusal(s, c, err, "passkey.register")
 	}
-	return created(map[string]any{"credential": base64.RawURLEncoding.EncodeToString(cred.ID)})
+	return created(map[string]any{"credential": stored.id(), "hardware": s.Config.WebAuthn.hardware(stored)})
 }
 
 func (s *Server) passkeyBeginAssertion(c *reqCtx) (*response, error) {

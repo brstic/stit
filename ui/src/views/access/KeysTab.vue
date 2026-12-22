@@ -20,6 +20,11 @@ const off = computed(() => keys.error.value?.code === 'passkeys_off')
 const hardware = computed(() => list.value.filter((k) => k.hardware).length)
 const wanted = computed(() => Math.max(SPARE_KEYS, keys.data.value?.required ?? 0))
 
+function kind(k: Passkey): string {
+  if (k.hardware) return k.model ?? 'Bound to its device'
+  return keys.data.value?.attestation ? 'Not a recognised hardware key' : 'Synchronised'
+}
+
 const adding = useAction()
 async function add() {
   const done = await adding.run(async () => {
@@ -79,6 +84,7 @@ async function reset(p: { reason: string }) {
             <div>
               You have {{ count(hardware, 'hardware key', 'hardware keys') }}; keep {{ wanted }}, in two places. With a single key, losing it locks you out until somebody else resets your keys.
               <template v-if="keys.data.value.required">Approving and releasing policy needs {{ keys.data.value.required }}.</template>
+              <template v-if="keys.data.value.attestation">Only models your organisation accepts count. When the browser asks whether this site may see the make and model of your key, allow it.</template>
             </div>
           </div>
           <ErrorNote :error="adding.error.value" />
@@ -98,7 +104,7 @@ async function reset(p: { reason: string }) {
               <tbody>
                 <tr v-for="k in list" :key="k.id">
                   <td class="mono" :title="k.id">{{ k.id.slice(0, 12) }}…</td>
-                  <td><StatusBadge :tone="k.hardware ? 'ok' : 'neutral'">{{ k.hardware ? 'Bound to its device' : 'Synchronised' }}</StatusBadge></td>
+                  <td><StatusBadge :tone="k.hardware ? 'ok' : 'neutral'">{{ kind(k) }}</StatusBadge></td>
                   <td class="nowrap"><TimeText v-if="k.created" :at="k.created" mode="datetime" /><template v-else>—</template></td>
                   <td class="nowrap"><TimeText v-if="k.lastUsed" :at="k.lastUsed" /><span v-else class="muted">never tried</span></td>
                   <td class="actions"><button v-if="list.length > 1" type="button" class="btn btn-danger-quiet btn-sm" @click="removing.reset(); target = k"><Icon name="ban" />Remove</button></td>

@@ -304,6 +304,15 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 	var webAuthn *control.WebAuthnConfig
 	if w := cfg.WebAuthn; w != nil && w.RPID != "" {
 		webAuthn = &control.WebAuthnConfig{RPID: w.RPID, RPDisplayName: w.RPDisplayName, RPOrigins: w.RPOrigins, HardwareKeys: w.HardwareKeys, Required: w.Required}
+		if a := w.Attestation; a != nil {
+			roots, err := os.ReadFile(a.Roots)
+			if err != nil {
+				return err
+			}
+			if webAuthn.Attestation, err = control.NewKeyAttestation(roots, a.Models); err != nil {
+				return fmt.Errorf("webauthn.attestation: %w", err)
+			}
+		}
 	}
 	scimTokens, tenantEnvs, orgs := map[string]string{}, map[string][]string{}, map[string]control.Organisation{}
 	for _, t := range cfg.Tenants {

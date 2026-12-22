@@ -188,6 +188,14 @@ rollout:
 #   # a lost one locks nobody out. Revoking, halting, rolling back and emergency
 #   # access never wait for it. Let people register theirs before you set it.
 #   hardwareKeys: 2
+#   # Which keys are hardware keys, by the word of their makers instead of the
+#   # keys' own: the makers' attestation CAs (Yubico publishes its own at
+#   # https://developers.yubico.com/PKI/yubico-ca-certs.txt) and the models by
+#   # AAGUID. Set it before people register; earlier keys do not count.
+#   attestation:
+#     roots: /etc/stit/key-makers.pem
+#     models:
+#       fa2b99dc-9e39-4257-8f92-4a30d23c4118: YubiKey 5 NFC
 #   # Administrators confirm every change, and emergency access, with a passkey
 #   # registered here; what the identity provider says about the sign-in (amr) is
 #   # not enough. The CLI cannot ask for a passkey, so those changes, revoking

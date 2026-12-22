@@ -167,7 +167,9 @@ can copy a grant from the network or from the client's memory.
   the owner's others (`TestALostKeyIsReplacedWithTheSpare`). Resetting a
   person's keys takes a security reviewer who is somebody else, so the reviewer
   must make sure who asks. Whether a key is bound to its device is the
-  authenticator's own word; there is no attestation.
+  authenticator's own word unless `webauthn.attestation` is set; then its maker
+  has to vouch for it (`TestHardwareKeysAreThoseTheirMakerVouchesFor`), and a
+  maker whose attestation key leaks is a risk that remains.
 - A session lasts as long as the rule allows, and never longer than 12 h
   (`grant_lifetime_exceeded`).
 - Revocation of a session or subject: the connector answers `grant_revoked` and

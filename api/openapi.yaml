@@ -631,6 +631,8 @@ paths:
         reviewed; the author of a revision cannot approve it. Writes audit
         action `policy.approve`. An optional `signature` is stored and later
         handed to the independent signer with the bundle. 403
+        `hardware_key_required` when the change was confirmed with a passkey
+        that is not a hardware key,
         `spare_key_required` when `webauthn.hardwareKeys` asks for more
         hardware keys than the caller has.
       x-stit-refused-while-inconsistent: true
@@ -789,6 +791,8 @@ paths:
         Privileged. Role: `security-reviewer`. Send `If-Match` with the version
         that was read, or `If-None-Match: *` to create. Writes audit action
         `management.update`. A body without `limits` keeps the stored ones. 403
+        `hardware_key_required` when the change was confirmed with a passkey
+        that is not a hardware key,
         `spare_key_required` when `webauthn.hardwareKeys` asks for more
         hardware keys than the caller has.
       parameters:
@@ -879,6 +883,8 @@ paths:
         it. Writes audit action `release.start`; a refusal with
         `release_breaks_management` or `approval_required` writes
         `release.refuse`. 403
+        `hardware_key_required` when the change was confirmed with a passkey
+        that is not a hardware key,
         `spare_key_required` when `webauthn.hardwareKeys` asks for more
         hardware keys than the caller has; a revision that has
         been fully released before is exempt.
@@ -1421,9 +1427,11 @@ paths:
       operationId: listPasskeys
       summary: The caller's own keys
       description: |
-        `hardware` says that the authenticator declared the key bound to its
-        device (not backup eligible). It is the authenticator's own word; STIT
-        asks for no attestation. `required` is `webauthn.hardwareKeys`.
+        `hardware` says that the key is bound to its device (not backup
+        eligible). Without `webauthn.attestation` that is the authenticator's
+        own word. With it (`attestation` is true) the maker has to vouch for the
+        key, and `model` is the name configured for it. `required` is
+        `webauthn.hardwareKeys`.
         404 `passkeys_off` when passkeys are not configured.
       responses:
         '200':
@@ -1432,9 +1440,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [passkeys, required]
+                required: [passkeys, required, attestation]
                 properties:
                   required: {type: integer}
+                  attestation: {type: boolean}
                   passkeys:
                     type: array
                     items:
@@ -1443,6 +1452,7 @@ paths:
                       properties:
                         id: {type: string}
                         hardware: {type: boolean}
+                        model: {type: string}
                         created: {type: string, format: date-time}
                         lastUsed: {type: string, format: date-time}
         '400': {$ref: '#/components/responses/BadRequest'}

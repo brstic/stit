@@ -880,7 +880,13 @@ single-use record cannot be written.
 
 With `webauthn.hardwareKeys: N`, approving a revision, writing the management
 document and starting a release answer 403 `spare_key_required` to a person
-with fewer than N registered keys that are bound to their device. Exempt are the
+with fewer than N registered keys that are bound to their device, and 403
+`hardware_key_required` if the change was confirmed with a passkey that is not
+one of them. With `webauthn.attestation` a key is bound to its device when its
+registration carries a `packed` attestation whose certificate chains to one of
+the configured makers and names (extension `1.3.6.1.4.1.45724.1.1.4`) a
+configured model; without it, when the key says so. A model taken off the list
+stops counting at once. Exempt are the
 release of a revision that has been fully released before, and everything that
 revokes, halts, contains, reconciles or opens emergency access.
 

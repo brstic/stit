@@ -132,6 +132,11 @@ keeps **two hardware keys**: one in daily use, one in a safe place elsewhere.
   approves or releases policy without a spare. Revoking, halting, returning to a
   policy that was in force and emergency access never wait for the second key, so
   check by hand that those with `break-glass` have theirs.
+- **Buy one or two models** and name them in `webauthn.attestation` with the
+  certificates of their maker, before anybody registers: then a program that says
+  it is a key does not count as one, and neither does a passkey in an account.
+  Keys registered earlier have to be removed and registered again. When a maker
+  withdraws a model, take it off the list; its keys stop counting at the restart.
 - With `webauthn.required: true` administrators confirm in the console only. The
   commands in this document that revoke or halt are then refused; use the same
   action in the console, and rehearse it.

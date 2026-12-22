@@ -482,6 +482,9 @@ type Control struct {
 		// Required: administrators confirm changes and emergency access
 		// with a passkey in STIT; the provider's amr claim is not enough.
 		Required bool `yaml:"required"`
+		// Attestation: a key counts as a hardware key only if its maker
+		// vouches for it.
+		Attestation *KeyAttestation `yaml:"attestation"`
 	} `yaml:"webauthn"`
 	// Approvals serves the page on which operations are approved, on a
 	// listener and an origin of its own. With it operations are approved
@@ -617,6 +620,16 @@ func (c *Control) Validate(dev bool) error {
 	if w := c.WebAuthn; w != nil && (w.HardwareKeys < 0 || w.HardwareKeys == 1 || w.HardwareKeys > 5) {
 		p.add("webauthn.hardwareKeys must be 0 (no rule) or from 2 to 5")
 	}
+	if w := c.WebAuthn; w != nil && w.Attestation != nil {
+		a := w.Attestation
+		p.require("webauthn.attestation.roots", a.Roots)
+		if len(a.Models) == 0 {
+			p.add("webauthn.attestation.models must name the models of keys that count")
+		}
+		if w.HardwareKeys == 0 {
+			p.add("webauthn.attestation has an effect only with webauthn.hardwareKeys")
+		}
+	}
 	c.Keys.Vault.check(&p, "keys.vault")
 	c.Keys.HSM.check(&p, "keys.hsm", c.Keys.Vault)
 	longest := 0
@@ -736,6 +749,14 @@ func (c *Control) Validate(dev bool) error {
 		}
 	}
 	return p.err()
+}
+
+// KeyAttestation names the makers and models of hardware keys.
+type KeyAttestation struct {
+	// Roots is a PEM file with the makers' attestation CAs.
+	Roots string `yaml:"roots"`
+	// Models maps the AAGUID of a model to the name shown for it.
+	Models map[string]string `yaml:"models"`
 }
 
 // checkApprovalOrigin reports what is wrong with the origin of the approval

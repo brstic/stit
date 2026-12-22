@@ -38,16 +38,25 @@ func personalKeys(tx store.Tx, subject string) ([]storedPasskey, error) {
 	return out, nil
 }
 
-// bound: the key cannot be copied off its device, by its own word; STIT asks
-// for no attestation.
-func (p storedPasskey) bound() bool { return !p.Credential.Flags.BackupEligible }
+// hardware reports whether the key cannot be copied off its device: by the
+// word of its maker if attestation is asked for, by its own otherwise.
+func (w *WebAuthnConfig) hardware(p storedPasskey) bool {
+	if p.Credential.Flags.BackupEligible {
+		return false
+	}
+	if w.Attestation == nil {
+		return true
+	}
+	_, ok := w.Attestation.model(p)
+	return ok
+}
 
 func (p storedPasskey) id() string {
 	return base64.RawURLEncoding.EncodeToString(p.Credential.ID)
 }
 
 // spareKey refuses a change to those who hold fewer hardware keys than
-// asked for. It stands before approving and releasing policy and before the
+// asked for, and one confirmed with a key that is not among them. It stands before approving and releasing policy and before the
 // management document, never before what takes rights away, halts, rolls
 // back or opens emergency access: those cannot wait for a second key.
 func (s *Server) spareKey(c *reqCtx) error {
@@ -55,13 +64,16 @@ func (s *Server) spareKey(c *reqCtx) error {
 	if w == nil || w.HardwareKeys <= 0 {
 		return nil
 	}
-	n := 0
+	n, used := 0, s.steppedUpWith(c, s.Config.PrivilegedFreshness)
+	soft := false
 	if err := s.tx(c, func(tx store.Tx) error {
-		n = 0
+		n, soft = 0, false
 		keys, err := personalKeys(tx, c.p.Subject)
 		for _, k := range keys {
-			if k.bound() {
+			if w.hardware(k) {
 				n++
+			} else if k.id() == used {
+				soft = true
 			}
 		}
 		return err
@@ -70,6 +82,9 @@ func (s *Server) spareKey(c *reqCtx) error {
 	}
 	if n < w.HardwareKeys {
 		return fail(http.StatusForbidden, "spare_key_required", "this change needs %d registered hardware keys, so that losing one does not lock you out; you have %d", w.HardwareKeys, n)
+	}
+	if soft {
+		return fail(http.StatusForbidden, "hardware_key_required", "confirm this change with one of your hardware keys; the passkey you confirmed with is not one")
 	}
 	return nil
 }
@@ -86,7 +101,12 @@ func (s *Server) listPasskeys(c *reqCtx) (*response, error) {
 			return err
 		}
 		for _, k := range keys {
-			m := map[string]any{"id": k.id(), "hardware": k.bound()}
+			m := map[string]any{"id": k.id(), "hardware": s.Config.WebAuthn.hardware(k)}
+			if a := s.Config.WebAuthn.Attestation; a != nil {
+				if name, ok := a.model(k); ok {
+					m["model"] = name
+				}
+			}
 			for name, at := range map[string]time.Time{"created": k.Created, "lastUsed": k.LastUsed} {
 				if !at.IsZero() {
 					m[name] = at
@@ -99,7 +119,7 @@ func (s *Server) listPasskeys(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ok(map[string]any{"passkeys": out, "required": s.Config.WebAuthn.HardwareKeys})
+	return ok(map[string]any{"passkeys": out, "required": s.Config.WebAuthn.HardwareKeys, "attestation": s.Config.WebAuthn.Attestation != nil})
 }
 
 // removePasskey takes away a lost key. It needs another one, proved in this
