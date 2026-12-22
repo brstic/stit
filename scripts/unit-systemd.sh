@@ -139,6 +139,46 @@ alone -p AppArmorProfile=stit-shop-web /usr/bin/python3 -I -S /srv/shop/code/alo
 [ "$(grep ': yes' "$work/with")" = "$(printf 'write uploads: yes\nread own code: yes\nconnect: yes')" ] || exit 1
 [ "$(grep -c ': no' "$work/with")" = 5 ] || exit 1
 
+echo "== the disk limit"
+sed -i '/name: shop-web}/,/^---/s/logMiB: 100}/logMiB: 100, diskMiB: 20}/' "$work"/policy/*.yaml
+cat > /srv/shop/code/fill.py <<'PY'
+import errno
+def fill(d):
+    n = 0
+    try:
+        with open(d + "/fill", "wb", buffering=0) as f:
+            for _ in range(40): f.write(b"x" * (1 << 20)); n += 1
+    except OSError as e: return n, errno.errorcode[e.errno]
+    return n, None
+a, why = fill("/srv/shop/uploads")
+print("uploads:", a, "MiB,", why)
+b, _ = fill("/srv/shop/tmp")
+print("tmp, on the same file system:", b, "MiB more")
+assert 18 <= a <= 20 and why == "EDQUOT" and b <= 1
+PY
+"$stit" policy unit --tenant workshop --env production --exec "/usr/bin/python3 /srv/shop/code/fill.py" shop-web "$work/policy" > /etc/systemd/system/shop-disk.service
+printf '[Service]\nType=oneshot\n' >> /etc/systemd/system/shop-disk.service
+systemctl daemon-reload
+command -v setquota > /dev/null || apt-get install -y -q quota > /dev/null
+modprobe quota_v2 2> /dev/null || apt-get install -y -q "linux-modules-extra-$(uname -r)" > /dev/null
+# The root file system has no quotas: the limit would be a wish.
+if systemctl start shop-disk.service 2> /dev/null; then echo "started without a quota"; exit 1; fi
+journalctl -u shop-disk --no-pager -o cat | grep "would not be in force"
+truncate -s 200M "$work/disk.img"
+mkfs.ext4 -q -O quota "$work/disk.img"
+mkdir "$work/disk"
+mount -o loop,usrquota "$work/disk.img" "$work/disk"
+mkdir "$work/disk/uploads" "$work/disk/tmp"
+chown 2001:2001 "$work/disk/uploads" "$work/disk/tmp"
+cp -a /srv/shop/code "$work/disk/code"
+umount "$work/disk"
+mount -o loop,usrquota "$work/disk.img" /srv/shop
+systemctl reset-failed shop-disk.service
+ok=yes; systemctl start shop-disk.service || ok=no
+journalctl -u shop-disk --no-pager -o cat | tail -12
+[ $ok = yes ] || exit 1
+umount /srv/shop
+
 echo "== the shipped units"
 for b in $(grep -ho '/usr/local/bin/stit[a-z-]*' deploy/systemd/*.service | sort -u); do [ -e "$b" ] || install -m 0755 /bin/true "$b"; done
 install -m 0644 deploy/systemd/stit.sysusers.conf /usr/lib/sysusers.d/stit.conf

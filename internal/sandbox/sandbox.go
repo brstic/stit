@@ -50,6 +50,10 @@ type Limits struct {
 	MaxProcesses int   `json:"maxProcesses"`
 	MaxOpenFiles int   `json:"maxOpenFiles"`
 	MaxFileBytes int64 `json:"maxFileBytes"`
+	// DiskBytes is the space a machine of its own gets for what it writes.
+	// Only the ephemeral profile has it: outside a machine the launcher
+	// has no means to keep it.
+	DiskBytes int64 `json:"diskBytes,omitempty"`
 }
 
 type Seccomp struct {
@@ -120,6 +124,9 @@ func ForWorkload(w *policy.Workload) Profile {
 	if p.Limits.MaxOpenFiles == 0 {
 		p.Limits.MaxOpenFiles = 1024
 	}
+	if w.Spec.Profile == "ephemeral" {
+		p.Limits.DiskBytes = int64(sb.Limits.DiskMiB) << 20
+	}
 	if sb.User != nil {
 		p.User = &User{UID: sb.User.UID, GID: sb.User.GID}
 	}
@@ -158,6 +165,16 @@ func SystemdUnit(w *policy.Workload, execStart string, targets []EgressTarget) s
 		// as if it were.
 		line("ExecStartPre=+/bin/sh -c 'systemctl --version | grep -q +BPF_FRAMEWORK || { echo \"this systemd cannot restrict ports: use the stit-sandbox launcher for this workload\" >&2; exit 78; }'")
 	}
+	disk := int64(sb.Limits.DiskMiB)
+	if disk > 0 && sb.User != nil && len(sb.ReadWrite) > 0 {
+		// The account is the application's own, so its quota is the
+		// application's. A file system without quotas would accept
+		// everything; then the unit does not start. The command looks from
+		// the host's mount namespace: in the unit's own, every directory
+		// is a mount point by itself and no quota tool knows it.
+		line("ExecStartPre=+/usr/bin/nsenter -t 1 -m /bin/sh -c 'for d in %s; do m=$$(stat -c %%%%m \"$$d\") && setquota -u %d 0 %d 0 %d \"$$m\" && quotaon -pu \"$$m\" | grep -q \"is on\" || { echo \"no user quota on the file system of $$d: limits.diskMiB would not be in force\" >&2; exit 78; }; done'",
+			strings.Join(sb.ReadWrite, " "), sb.User.UID, disk<<10, max(disk*64, 1024))
+	}
 	if execStart != "" {
 		line("ExecStart=%s", execStart)
 	}
@@ -173,7 +190,12 @@ func SystemdUnit(w *policy.Workload, execStart string, targets []EgressTarget) s
 	line("AmbientCapabilities=")
 	line("ProtectSystem=strict")
 	line("ProtectHome=yes")
-	line("PrivateTmp=yes")
+	if disk > 0 {
+		line("# In memory, and counted there: a private /tmp on disk would be outside the quota.")
+		line("TemporaryFileSystem=/tmp:mode=1777,size=%dM /var/tmp:mode=1777,size=%dM", min(disk, 64), min(disk, 64))
+	} else {
+		line("PrivateTmp=yes")
+	}
 	line("PrivateDevices=yes")
 	line("ProtectKernelTunables=yes")
 	line("ProtectKernelModules=yes")

@@ -171,6 +171,25 @@ fn a_job_runs_on_another_kernel_with_only_what_it_was_granted() {
 }
 
 #[test]
+fn the_disk_ends_where_the_policy_says() {
+    let Some(mut lab) = Lab::new("vm-disk") else {
+        return;
+    };
+    // The job writes 60 MiB. The host's default is not what decides.
+    let script = format!(
+        "head -c 62914560 /dev/zero > {0}/big && echo fits || echo full",
+        lab.dir.str("out")
+    );
+    for (host, policy, want) in [(256, 8 << 20, "full\n"), (8, 96 << 20, "fits\n")] {
+        lab.config["scratchMib"] = json!(host);
+        let p = lab.profile(|p| p["limits"]["diskBytes"] = json!(policy));
+        let args = ["run", "--profile", p.to_str().unwrap(), "--", "sh", "-c"];
+        let r = lab.call(&[&args[..], &[script.as_str()]].concat());
+        assert_eq!(r.text(), want, "{policy} bytes: {}", r.stderr);
+    }
+}
+
+#[test]
 fn the_job_is_not_root_in_its_machine_and_sees_no_other_process() {
     let Some(lab) = Lab::new("vm-ids") else {
         return;

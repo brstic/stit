@@ -176,7 +176,7 @@ impl Host {
         }
 
         let image = dir.0.join("disk.ext4");
-        let (size, inodes) = stage.disk(self.config.scratch_mib << 20);
+        let (size, inodes) = stage.disk(self.config.scratch_bytes(profile));
         File::create_new(&image)
             .and_then(|f| f.set_len(size))
             .map_err(text)?;

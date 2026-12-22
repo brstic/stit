@@ -87,6 +87,14 @@ impl Config {
         Ok(c)
     }
 
+    /// Free space on the machine's disk: the workload's limit when it has one.
+    pub fn scratch_bytes(&self, profile: &Profile) -> u64 {
+        match profile.limits.map_or(0, |l| l.disk_bytes) {
+            0 => self.scratch_mib << 20,
+            n => n,
+        }
+    }
+
     /// Memory of the machine: the workload's limit plus room for the kernel.
     pub fn machine_mib(&self, profile: &Profile) -> u64 {
         match profile.limits.map_or(0, |l| l.memory_bytes) {

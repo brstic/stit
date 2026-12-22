@@ -105,6 +105,23 @@ func TestSandboxArtefacts(t *testing.T) {
 		t.Error("W^X not enforced for a runtime without JIT")
 	}
 
+	if strings.Contains(unit, "setquota") {
+		t.Error("a quota without limits.diskMiB")
+	}
+	disk := *shop
+	disk.Spec.Sandbox.Limits.DiskMiB = 20
+	unit = sandbox.SystemdUnit(&disk, "", nil)
+	if !strings.Contains(unit, "stat -c %%m") || !strings.Contains(unit, "setquota -u 2001 0 20480 0 1280 ") || strings.Contains(unit, "PrivateTmp=yes") {
+		t.Errorf("the disk limit is not in the unit:\n%s", unit)
+	}
+	if n := sandbox.ForWorkload(&disk).Limits.DiskBytes; n != 0 {
+		t.Errorf("the launcher is given a disk limit it cannot keep: %d", n)
+	}
+	disk.Spec.Profile = "ephemeral"
+	if n := sandbox.ForWorkload(&disk).Limits.DiskBytes; n != 20<<20 {
+		t.Errorf("a machine of its own gets %d bytes", n)
+	}
+
 	targets := EgressTargets(res.Set, "shop-web")
 	if len(targets) != 2 || targets[0].Address != "10.0.5.10" || targets[0].Port != 8443 {
 		t.Fatalf("targets: %+v", targets)

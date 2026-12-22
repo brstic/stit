@@ -49,6 +49,12 @@ stit policy unit --tenant workshop --env production \
   > /etc/systemd/system/shop-web.service
 ```
 
+`limits.diskMiB` is kept as the quota of the application's account, over all
+files it owns on the file systems of its writable directories. Those need user
+quotas (ext4: `mkfs.ext4 -O quota` or `tune2fs -O quota`, mounted with `usrquota`;
+the `quota` package). Without them the unit refuses to start. `/tmp` is then in
+memory and counts there.
+
 Where AppArmor runs, a profile of the same workload adds a layer that another
 part of the kernel keeps. It also refuses what the unit cannot: programs of the
 system the policy does not name, a shell among them.

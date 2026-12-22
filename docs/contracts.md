@@ -575,7 +575,8 @@ the profile is applied inside it. The host's part is `/etc/stit/microvm.json`
 
 `init` is a statically linked `stit-sandbox` (`stit-sandbox-static` in a
 release). None of these files may be writable by others. `memoryMib` counts when
-the profile sets no `memoryBytes`. Standard output, standard error and the exit
+the profile sets no `memoryBytes`, and `scratchMib` when it sets no `diskBytes`
+(`limits.diskMiB` of the policy; only this profile has it). Standard output, standard error and the exit
 status are passed on; standard input is empty and what the job writes to disk is
 discarded. A profile that lists TCP ports is refused (`microvm:net`; policy error
 `microvm_no_network`). Further exit statuses of `run`: 70 when the machine was

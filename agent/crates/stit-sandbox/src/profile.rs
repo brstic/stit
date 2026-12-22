@@ -24,6 +24,10 @@ pub const REQ_LANDLOCK_NET: &str = "landlock_net";
 pub const REQ_SECCOMP: &str = "seccomp";
 pub const REQ_NO_EXEC_MEMORY: &str = "no_exec_memory";
 
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 fn null_default<'de, D, T>(d: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
@@ -126,6 +130,13 @@ pub struct Net {
 pub struct Limits {
     #[serde(default, deserialize_with = "null_default")]
     pub memory_bytes: u64,
+    /// Space for what the workload writes; kept only in a machine of its own.
+    #[serde(
+        default,
+        deserialize_with = "null_default",
+        skip_serializing_if = "is_zero"
+    )]
+    pub disk_bytes: u64,
     #[serde(default, deserialize_with = "null_default")]
     pub max_processes: u64,
     #[serde(default, deserialize_with = "null_default")]
@@ -357,6 +368,7 @@ mod tests {
         assert_eq!(
             p.limits,
             Some(Limits {
+                disk_bytes: 0,
                 memory_bytes: 536870912,
                 max_processes: 64,
                 max_open_files: 1024,

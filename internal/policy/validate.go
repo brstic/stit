@@ -437,7 +437,13 @@ func (c *compiler) workload(ref string, w *Workload) {
 		c.err("invalid_value", ref, "sandbox.require no_exec_memory contradicts allowJit")
 	}
 	if sb.Limits.DiskMiB > 0 {
-		c.warn("limit_not_enforced", ref, "nothing enforces limits.diskMiB; give the writable directories a file system or a quota of that size")
+		switch {
+		case sp.Profile == "ephemeral":
+		case sb.User == nil:
+			c.err("missing_field", ref, "limits.diskMiB needs sandbox.user: the limit is kept as the quota of that account")
+		default:
+			c.warn("limit_only_in_unit", ref, "limits.diskMiB is kept by the unit of `stit policy unit`, on file systems with user quotas; the stit-sandbox launcher does not keep it")
+		}
 	}
 	if !sb.AllowJIT && (sp.Runtime == "node" || sp.Runtime == "jvm") {
 		c.warn("jit_runtime_without_jit", ref, "runtime %s compiles code at run time; the ban on executable memory will break it; set allowJit", sp.Runtime)
