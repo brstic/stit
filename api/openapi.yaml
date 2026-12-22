@@ -1332,6 +1332,59 @@ paths:
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '500': {$ref: '#/components/responses/Internal'}
 
+  /v1/workloads/{name}/revoke:
+    post:
+      tags: [admin]
+      operationId: revokeWorkload
+      summary: Void the certificates of an application
+      description: |
+        Privileged. Role: `operator`. Brokers, the egress proxy, the gateway
+        and the control plane refuse the workload until it presents a
+        certificate valid from a later time. Writes audit action
+        `workload.revoke`.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: {type: string}
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: {type: string}
+                incident: {type: string, description: "Incident id the action belongs to."}
+      responses:
+        '202':
+          description: The revocation was published.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workload, epoch, confirmations]
+                properties:
+                  workload: {type: string}
+                  epoch: {type: integer, format: int64}
+                  confirmations: {type: string, description: "`/v1/revocations?epoch=<epoch>`."}
+        '400':
+          description: Shared 400 codes.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PrivilegedForbidden'}
+        '404':
+          description: No released workload has this name.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+
   /v1/instances/{name}/offline-package:
     post:
       tags: [admin]
@@ -3658,6 +3711,7 @@ components:
         id: {type: string}
         title: {type: string}
         service: {type: string}
+        workload: {type: string, description: "The application whose isolation is not in force, when that opened the incident."}
         severity: {type: string}
         openedBy: {type: string}
         openedAt: {type: string, format: date-time}

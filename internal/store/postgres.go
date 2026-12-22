@@ -449,6 +449,11 @@ func (t *pgTx) AppendRevocation(env string, delta revocation.Set) (revocation.Se
 			return revocation.Set{}, err
 		}
 	}
+	for w, cutoff := range delta.Workloads {
+		if err := add("workload", w, cutoff); err != nil {
+			return revocation.Set{}, err
+		}
+	}
 	return t.Revocations(env)
 }
 
@@ -484,6 +489,11 @@ func (t *pgTx) Revocations(env string) (revocation.Set, error) {
 				set.Subjects = map[string]int64{}
 			}
 			set.Subjects[value] = cutoff
+		case "workload":
+			if set.Workloads == nil {
+				set.Workloads = map[string]int64{}
+			}
+			set.Workloads[value] = cutoff
 		}
 	}
 	return set, rows.Err()

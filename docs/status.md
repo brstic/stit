@@ -369,7 +369,7 @@ helper modules.
 | A possible, unconfirmed connection shown separately | implemented | `Unknown` in the report; `TestFindingsAndUnverifiedSites` |
 | Onboarding wizard | partial | `OnboardingView.vue` exists. Gradual enablement by percentage is done by releases; showing the rollback command per step is not checked by a test |
 | Incident center | implemented | `IncidentsView.vue`, `IncidentDetailView.vue`; actions `freeze-service`, `end-sessions`, `unfreeze-service`; `TestBreakGlassAndContainment` |
-| Isolation of a single workload | partial | Freezing a service stops new sessions and ends existing ones. Process isolation on the host does not exist |
+| Isolation of a single workload | partial | `stit revoke workload` takes its rights away everywhere they are checked (`TestAPersonRevokesAnApplication`); freezing a service stops new sessions and ends existing ones. The process itself is not stopped on the host |
 | Separate time of the command and confirmation of execution | implemented | `RevocationProgress.vue`, `GET /v1/revocations` |
 | Protection of the management channel from self-isolation | implemented | The management document and the `release_breaks_management` check; `TestReleaseThatBreaksManagementIsRefused`, `TestT11PolicyThatCutsManagementDoesNotSpread` |
 | Policies, releases, audit trail, instances | implemented | `PoliciesView.vue`, `ReleaseView.vue`, `AuditView.vue`, `InstancesView.vue` |
@@ -410,7 +410,7 @@ Behaviour per enforcement point, reason codes and tests are in
 |---|---|---|
 | Control API unavailable | implemented | `TestT10ControlLinkLost`, `TestStillValid` |
 | IdP unavailable | implemented | Nobody new can sign in (`identity_provider_unavailable`); tokens signed with a key already known work until they expire. The control plane and the gateway also start without it, so revocations, leases and policy keep flowing; `TestIdentityProviderUnavailable`, and in CI with Keycloak switched off ([k8s-kind.sh](../scripts/k8s-kind.sh)) |
-| Agent reports a weaker profile | partial | The `sandbox-isolation` evidence fails and the protection level is removed; a `sandbox.inactive` event goes to the trail. Isolating the service is a manual action in an incident |
+| Agent reports a weaker profile | implemented | The evidence fails and the protection level is removed. With `onWeakIsolation: revoke` in the Workload its certificates are void at the brokers, the egress proxy, the gateway (mutual TLS) and the control plane, its services are frozen and an incident is open; `TestAWeakSandboxCostsTheApplicationItsRights`, `TestTheGatewayLeavesARevokedApplication`, `TestARevokedApplicationHasNoWayOut`. It is a choice per workload, not the default |
 | Broker or quota store unavailable | implemented | `TestUnavailableFailsClosed`, `TestT13NoBindingEffectWithoutARecord` |
 | Audit destination unavailable, local queue full | implemented | `TestQueueFailsClosedWhenFull`, `TestT13NoPrivilegedChangeWithoutARecord`, `a_full_event_queue_refuses_new_flows`. The Go queue is encrypted on disk (`TestQueuePersistenceIsEncryptedAndGapFree`); the connector's queue is in memory, only the counter is persistent |
 | Relay failure | implemented | `TestT15ZoneOutageAccess`, `restart_keeps_policy_and_redial_recovers_the_tunnel` |

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/brstic/stit/internal/anomaly"
 	"io"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"github.com/brstic/stit/internal/audit"
 	"github.com/brstic/stit/internal/bundle"
 	"github.com/brstic/stit/internal/exposure"
+	"github.com/brstic/stit/internal/grant"
 	"github.com/brstic/stit/internal/identity"
 	"github.com/brstic/stit/internal/lease"
 	"github.com/brstic/stit/internal/netguard"
@@ -153,7 +155,8 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	now := s.now()
 	var resp SyncResponse
-	var epoch int64
+	// held is the epoch before the evidence of this report was looked at.
+	var epoch, held int64
 
 	err = s.Store.Tx(ctx, tenant, func(tx store.Tx) error {
 		var inst Instance
@@ -283,6 +286,14 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
+		held = math.MaxInt64
+		if len(req.Evidence) > 0 {
+			before, err := tx.Revocations(env)
+			if err != nil {
+				return err
+			}
+			held = before.Epoch
+		}
 		for _, ev := range req.Evidence {
 			if err := s.absorbProbe(tx, env, &inst, ev); err != nil {
 				return err
@@ -308,6 +319,9 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 		s.Log.Error("sync failed", "instance", peer.Name, "error", err)
 		instanceError(w, http.StatusServiceUnavailable, "control_unavailable")
 		return
+	}
+	if epoch > held {
+		s.hub.wake(tenant + "/" + env)
 	}
 	s.Tick(ctx, tenant, env)
 	for _, m := range measured.sorted() {
@@ -421,7 +435,62 @@ func (s *Server) absorbProbe(tx store.Tx, env string, inst *Instance, p ProbeEvi
 	if !doc.Passed {
 		outcome = "deny"
 	}
+	if !doc.Passed {
+		if err := s.reactToWeakIsolation(tx, env, inst, p.Workload, doc.Detail); err != nil {
+			return err
+		}
+	}
 	return tx.AppendAudit(&store.AuditEvent{Source: inst.Name, Actor: inst.Identity, Action: "evidence.sandbox", Resource: "workload/" + p.Workload, Outcome: outcome, Reason: doc.Detail, Detail: mustJSON(map[string]any{"imageDigest": p.ImageDigest, "policyHash": hash, "active": p.Active, "passed": p.Passed})})
+}
+
+// reactToWeakIsolation cuts off a workload whose policy asks for that. Only
+// the agent of the workload's own site is believed. Every failing report moves
+// the cut-off on, so a certificate renewed by a machine meanwhile is void too;
+// the services are frozen once per incident, so that a person who unfreezes
+// one is not overruled by the next report.
+func (s *Server) reactToWeakIsolation(tx store.Tx, env string, inst *Instance, workload, why string) error {
+	_, res, _, err := s.stable(tx, tx.Tenant(), env)
+	if err != nil || res == nil {
+		return err
+	}
+	w := res.Set.Workloads[workload]
+	if w == nil || w.Spec.OnWeakIsolation != "revoke" || w.Spec.Site != inst.Site {
+		return nil
+	}
+	const by = "weak-isolation"
+	epoch, err := s.revoke(tx, env, revocation.Set{Workloads: map[string]int64{workload: s.now().Unix()}})
+	if err != nil {
+		return err
+	}
+	incidents, err := listEnv[Incident](tx, kindIncident, env)
+	if err != nil {
+		return err
+	}
+	for _, x := range incidents {
+		if x.Workload == workload && x.OpenedBy == by && x.ClosedAt == nil {
+			return nil
+		}
+	}
+	inc := Incident{ID: "inc-" + grant.NewID()[:12], Title: "Isolation of " + workload + " is not in force", Workload: workload, Severity: "high", OpenedBy: by, OpenedAt: s.now()}
+	var frozen, ended []string
+	for _, name := range res.Set.ServiceNames() {
+		if res.Set.Services[name].Spec.Workload != workload {
+			continue
+		}
+		x, e, err := s.contain(tx, env, name, inc.ID, by, why, true)
+		if err != nil {
+			return err
+		}
+		frozen, ended, epoch = append(frozen, name), append(ended, x...), max(epoch, e)
+	}
+	if len(frozen) > 0 {
+		inc.Service = frozen[0]
+	}
+	if _, err := tx.PutDoc(kindIncident, envID(env, inc.ID), inc, store.MustCreate); err != nil {
+		return err
+	}
+	return tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: by, Action: "workload.revoke", Resource: "workload/" + workload, Outcome: "ok", Reason: why,
+		Detail: mustJSON(map[string]any{"incident": inc.ID, "agent": inst.Name, "frozen": frozen, "ended": ended, "epoch": epoch})})
 }
 
 // absorbInventory compares what the host reports with what policy declares.

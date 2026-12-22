@@ -59,6 +59,7 @@ const (
 	CodeMalformed    = "request_malformed"
 	CodeNoPolicy     = "policy_unavailable"
 	CodeLease        = "lease_expired"
+	CodeWorkload     = "workload_revoked"
 	CodeAudit        = "audit_unavailable"
 	CodeBinding      = "grant_not_bound_to_request"
 	CodeApprovalNeed = "approval_required"
@@ -324,6 +325,10 @@ func (b *Broker) execute(r *http.Request, opName string) (*Response, *Failure) {
 		// Without recent contact with the control plane this broker cannot
 		// know about revocations; it stops instead of guessing.
 		return deny(refuse(http.StatusServiceUnavailable, CodeLease, ""), nil)
+	}
+
+	if b.Source.Revoked().WorkloadVoid(peer.Name, identity.IssuedAt(r.TLS)) {
+		return deny(refuse(http.StatusForbidden, CodeWorkload, ""), nil)
 	}
 
 	// The grant: signature, audience, lifetime, revocation, proof of

@@ -31,6 +31,11 @@ pub struct Set {
     /// `"tenant/subject"` → Unix time; grants issued at or before it are void.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub subjects: BTreeMap<String, i64>,
+    /// Workload name → Unix time; certificates issued to it at or before it
+    /// are void. The connector passes no such certificate; it keeps the entry
+    /// so that a snapshot is complete.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub workloads: BTreeMap<String, i64>,
 }
 
 /// In place of a subject name (`"tenant/*"`) voids everything issued to
@@ -56,6 +61,7 @@ struct Inner {
     sessions: BTreeSet<String>,
     keys: BTreeSet<String>,
     subjects: BTreeMap<String, i64>,
+    workloads: BTreeMap<String, i64>,
 }
 
 /// A concurrency safe, monotonic view of a [`Set`].
@@ -108,6 +114,13 @@ impl List {
                 }
             }
         }
+        for (k, &t) in &s.workloads {
+            let cur = l.workloads.entry(k.clone()).or_insert(i64::MIN);
+            if t > *cur {
+                *cur = t;
+                changed = true;
+            }
+        }
         if s.epoch > l.epoch {
             l.epoch = s.epoch;
             changed = true;
@@ -142,6 +155,7 @@ impl List {
             sessions: l.sessions.iter().cloned().collect(),
             keys: l.keys.iter().cloned().collect(),
             subjects: l.subjects.clone(),
+            workloads: l.workloads.clone(),
         }
     }
 }

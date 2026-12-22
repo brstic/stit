@@ -97,6 +97,11 @@ type WorkloadSpec struct {
 	Sandbox     Sandbox   `yaml:"sandbox" json:"sandbox"`
 	Holds       []Holding `yaml:"holds,omitempty" json:"holds,omitempty"`
 	Probes      []Probe   `yaml:"probes,omitempty" json:"probes,omitempty"`
+	// OnWeakIsolation says what happens when the host agent finds the sandbox
+	// off or one of the probes failing: "report" (default), or "revoke": the
+	// workload's certificates are void and its services frozen until people
+	// put it right.
+	OnWeakIsolation string `yaml:"onWeakIsolation,omitempty" json:"onWeakIsolation,omitempty"`
 }
 
 // Holding is a right the process itself possesses (a database role, a key, a

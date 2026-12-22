@@ -22,6 +22,7 @@ import (
 	"github.com/brstic/stit/internal/audit"
 	"github.com/brstic/stit/internal/budget"
 	"github.com/brstic/stit/internal/enforce"
+	"github.com/brstic/stit/internal/revocation"
 )
 
 // names is the resolver of the test: what each name answers.
@@ -373,3 +374,31 @@ type bufConn struct {
 }
 
 func (b *bufConn) Read(p []byte) (int, error) { return b.r.Read(p) }
+
+// A revoked application gets nothing out, and the others are not touched.
+func TestARevokedApplicationHasNoWayOut(t *testing.T) {
+	w := newWorld(t)
+	ask := func(workload string) string {
+		_, reason, _, _ := w.tunnel(workload, "cdn.updates.example:443")
+		return reason
+	}
+	if r := ask("orders-api"); r == "workload_revoked" {
+		t.Fatal("refused before it was revoked")
+	}
+	w.p.Source.Revoked().Merge(revocation.Set{Epoch: 1, Workloads: map[string]int64{"orders-api": time.Now().Unix()}})
+	before := len(w.dials())
+	if r := ask("orders-api"); r != "workload_revoked" {
+		t.Errorf("reason %q", r)
+	}
+	if len(w.dials()) != before {
+		t.Error("the proxy still connected")
+	}
+	if r := ask("shop-web"); r == "workload_revoked" {
+		t.Error("another application was refused")
+	}
+	// A sidecar started again afterwards.
+	w.p.Since = time.Now().Add(time.Minute).Unix()
+	if r := ask("orders-api"); r == "workload_revoked" {
+		t.Error("refused after a new start")
+	}
+}

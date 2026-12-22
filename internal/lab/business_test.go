@@ -27,13 +27,18 @@ var labStart = time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 // brokers on it.
 func business(t *testing.T, o BusinessOptions) *Business {
 	t.Helper()
+	return businessWith(t, examples.Workshop("target"), o)
+}
+
+func businessWith(t *testing.T, policy []byte, o BusinessOptions) *Business {
+	t.Helper()
 	h := control.NewHarness(nil, labStart)
 	for _, u := range []string{"olga", "vera", "oto", "lena", "sava", "s-2"} {
 		if r := h.RegisterDevice(u); r.Status >= 300 {
 			t.Fatalf("device of %s: %d %s", u, r.Status, r.Raw)
 		}
 	}
-	if _, r := h.Release(examples.Workshop("target")); r.Status != http.StatusAccepted {
+	if _, r := h.Release(policy); r.Status != http.StatusAccepted {
 		t.Fatalf("release: %d %s", r.Status, r.Raw)
 	}
 	b, err := NewBusiness(h, o)

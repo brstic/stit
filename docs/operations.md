@@ -35,6 +35,7 @@ who can reach the hosts when STIT is down, and where the keys are.
 
 ```sh
 stit revoke subject --reason "stolen laptop" --wait 30s mila
+stit revoke workload --reason "taken over" --wait 30s shop-web   # back with a new certificate
 ```
 
 `--wait` ends when every enforcement point has confirmed. Block the person at

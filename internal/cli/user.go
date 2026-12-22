@@ -832,6 +832,10 @@ func revokeKey(e *Env, args []string) error {
 	return revokeCommand(e, "revoke key", "revoke key [--in-use] [--reason TEXT] [--incident ID] [--wait 30s] KEY-ID", "key", args)
 }
 
+func revokeWorkload(e *Env, args []string) error {
+	return revokeCommand(e, "revoke workload", "revoke workload [--reason TEXT] [--incident ID] [--wait 30s] WORKLOAD", "workload", args)
+}
+
 // ---- stit audit ------------------------------------------------------------
 
 // ---- stit instances ----------------------------------------------------------

@@ -520,6 +520,40 @@ func (s *Server) getIncident(c *reqCtx) (*response, error) {
 	return ok(map[string]any{"incident": inc, "timeline": timeline, "serviceFrozen": frozen})
 }
 
+// contain ends the sessions to a service and, with freeze, keeps new ones from
+// starting.
+func (s *Server) contain(tx store.Tx, env, service, incident, by, reason string, freeze bool) (ended []string, epoch int64, err error) {
+	now := s.now()
+	if freeze {
+		if _, err := tx.PutDoc(kindFrozen, envID(env, service), map[string]any{"incident": incident, "by": by, "at": now}, store.AnyVersion); err != nil {
+			return nil, 0, err
+		}
+	}
+	sessions, err := listEnv[Session](tx, kindSession, env)
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, x := range sessions {
+		if x.Service != service || x.State(now) != "active" {
+			continue
+		}
+		var cur Session
+		ver, err := tx.GetDoc(kindSession, envID(env, x.ID), &cur)
+		if err != nil {
+			return nil, 0, err
+		}
+		cur.RevokedAt, cur.RevokedBy, cur.Reason, cur.Incident = &now, by, reason, incident
+		if _, err := tx.PutDoc(kindSession, envID(env, x.ID), cur, ver); err != nil {
+			return nil, 0, err
+		}
+		ended = append(ended, x.ID)
+	}
+	if len(ended) > 0 {
+		epoch, err = s.revoke(tx, env, revocation.Set{Sessions: ended})
+	}
+	return ended, epoch, err
+}
+
 // containIncident applies a containment action. Freezing a service stops new
 // sessions and ends the existing ones; it does not change policy and is
 // undone with the matching unfreeze.
@@ -556,35 +590,10 @@ func (s *Server) containIncident(c *reqCtx) (*response, error) {
 		}
 		switch b.Action {
 		case "freeze-service":
-			if _, err := tx.PutDoc(kindFrozen, envID(c.env, b.Service), map[string]any{"incident": id, "by": c.p.Subject, "at": s.now()}, store.AnyVersion); err != nil {
-				return err
-			}
 			fallthrough
 		case "end-sessions":
-			sessions, err := listEnv[Session](tx, kindSession, c.env)
-			if err != nil {
+			if ended, epoch, err = s.contain(tx, c.env, b.Service, id, c.p.Subject, b.Reason, b.Action == "freeze-service"); err != nil {
 				return err
-			}
-			now := s.now()
-			for _, x := range sessions {
-				if x.Service != b.Service || x.State(now) != "active" {
-					continue
-				}
-				var cur Session
-				ver, err := tx.GetDoc(kindSession, envID(c.env, x.ID), &cur)
-				if err != nil {
-					return err
-				}
-				cur.RevokedAt, cur.RevokedBy, cur.Reason, cur.Incident = &now, c.p.Subject, b.Reason, id
-				if _, err := tx.PutDoc(kindSession, envID(c.env, x.ID), cur, ver); err != nil {
-					return err
-				}
-				ended = append(ended, x.ID)
-			}
-			if len(ended) > 0 {
-				if epoch, err = s.revoke(tx, c.env, revocation.Set{Sessions: ended}); err != nil {
-					return err
-				}
 			}
 		case "unfreeze-service":
 			if err := tx.DeleteDoc(kindFrozen, envID(c.env, b.Service)); err != nil && !errors.Is(err, store.ErrNotFound) {

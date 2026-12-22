@@ -240,16 +240,22 @@ enforcement points).
 
 ### 4.3 Revocation notice — `application/vnd.stit.revocations.v1+json`
 
-Payload (strict): `{"tenant", "environment", "issuedAt", "set": {epoch, grants, sessions, keys, subjects}}`.
+Payload (strict): `{"tenant", "environment", "issuedAt", "set": {epoch, grants, sessions, keys, subjects, workloads}}`.
 Verified against the *revocation* trust root (threshold normally 1) and the
 instance's tenant/environment. Merging is monotonic: entries are only added,
-subject cut-offs only move forward, the epoch only increases.
+subject and workload cut-offs only move forward, the epoch only increases.
 
 `subjects` maps `"<tenant>/<subject>"` to a Unix time; grants of that subject
 issued at or before it are void. The subject name `*` (`"<tenant>/*"`) is a
 wildcard: everything issued to anyone in the organisation at or before the
 instant is void. The control plane writes it when an operator reconciles after
 a restore (§10.2).
+
+`workloads` maps a workload's name to a Unix time; certificates of it with a
+`notBefore` at or before that time are void: `workload_revoked` at the broker,
+the egress proxy, the control plane, and as a backend of the gateway over mutual
+TLS. The key is absent while empty. An enforcement point older than this field
+refuses a notice that carries it, so upgrade all of them before the first use.
 
 Epoch rules on the issuing side (the store): every change takes the next
 epoch. A change may carry its own `epoch`; the store then uses
@@ -863,6 +869,17 @@ answers `202 {"subject", "epoch", "confirmations"}`. Consequences:
 that key and cuts the flows under them, in this organisation and environment.
 The key that signs now is refused with `409 key_in_use` unless the body has
 `"inUse": true`. The procedure is in [operations.md](operations.md).
+
+`POST /v1/workloads/{name}/revoke` (same authentication) voids the certificates
+an application holds. It works again with a certificate valid from a later
+time; `stit ca issue` dates certificates back one minute, so issue it a minute
+later. A sidecar egress proxy sees no certificate and counts its own start.
+Tunnels already open through the egress proxy are not cut. With
+`onWeakIsolation: revoke` in the Workload the control plane does the same when
+the host agent of the workload's site reports the sandbox off or a probe
+failing. It then also opens an incident and freezes the services that name the
+workload, once per open incident; every further failing report moves the cut-off
+on.
 
 `GET /v1/revocations?epoch=N` lists which instances have reported an epoch
 ≥ N (`confirmed`, `pending`, `complete`). A revocation is done when every

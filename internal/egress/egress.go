@@ -78,6 +78,10 @@ type Proxy struct {
 	Timeout     time.Duration
 	IdleTimeout time.Duration
 
+	// Since is the unix time a sidecar started: without a certificate to look
+	// at, a revoked workload comes back when both are started again.
+	Since int64
+
 	mu     sync.Mutex
 	counts map[string]int64
 }
@@ -253,6 +257,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	act := p.Source.Current()
 	if act == nil {
 		p.refuse(w, workload, r.Host, refusal{status: http.StatusServiceUnavailable, code: "no_policy"})
+		return
+	}
+	issued := identity.IssuedAt(r.TLS)
+	if r.TLS == nil {
+		issued = p.Since // a sidecar: one workload, started with it
+	}
+	if p.Source.Revoked().WorkloadVoid(workload, issued) {
+		p.refuse(w, workload, r.Host, refusal{status: http.StatusForbidden, code: "workload_revoked"})
 		return
 	}
 	if r.Method == http.MethodConnect {

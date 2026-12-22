@@ -309,6 +309,7 @@ var urgentWork = map[string]bool{
 	"POST /v1/sessions/{id}/revoke":      true,
 	"POST /v1/subjects/{subject}/revoke": true,
 	"POST /v1/keys/{kid}/revoke":         true,
+	"POST /v1/workloads/{name}/revoke":   true,
 	"POST /v1/delegations/{id}/revoke":   true,
 	"POST /v1/incidents/{id}/contain":    true,
 	"POST /v1/releases/{id}/halt":        true,
@@ -628,6 +629,7 @@ func (s *Server) Handler() http.Handler {
 	h("POST /v1/sessions/{id}/revoke", s.revokeSession)
 	h("POST /v1/subjects/{subject}/revoke", s.revokeSubject)
 	h("POST /v1/keys/{kid}/revoke", s.revokeKey)
+	h("POST /v1/workloads/{name}/revoke", s.revokeWorkload)
 	h("POST /v1/instances/{name}/offline-package", s.offlinePackage)
 	h("GET /v1/revocations", s.revocationStatus)
 	h("GET /v1/recovery", s.getRecovery)

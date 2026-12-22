@@ -241,12 +241,12 @@ func TestRevocationsOnlyGrow(t *testing.T) {
 	each(t, func(t *testing.T, s Store) {
 		tenant := uniq("t")
 		s.Tx(ctx, tenant, func(tx Tx) error {
-			set, err := tx.AppendRevocation("production", revocation.Set{Sessions: []string{"s1"}, Grants: []string{"g1"}, Subjects: map[string]int64{"t/u": 100}})
+			set, err := tx.AppendRevocation("production", revocation.Set{Sessions: []string{"s1"}, Grants: []string{"g1"}, Subjects: map[string]int64{"t/u": 100}, Workloads: map[string]int64{"w": 100}})
 			if err != nil || set.Epoch != 1 {
 				t.Fatalf("first: %+v %v", set, err)
 			}
-			set, err = tx.AppendRevocation("production", revocation.Set{Sessions: []string{"s1", "s2"}, Keys: []string{"k1"}, Subjects: map[string]int64{"t/u": 50}})
-			if err != nil || set.Epoch != 2 || len(set.Sessions) != 2 || len(set.Grants) != 1 || len(set.Keys) != 1 || set.Subjects["t/u"] != 100 {
+			set, err = tx.AppendRevocation("production", revocation.Set{Sessions: []string{"s1", "s2"}, Keys: []string{"k1"}, Subjects: map[string]int64{"t/u": 50}, Workloads: map[string]int64{"w": 50}})
+			if err != nil || set.Epoch != 2 || len(set.Sessions) != 2 || len(set.Grants) != 1 || len(set.Keys) != 1 || set.Subjects["t/u"] != 100 || set.Workloads["w"] != 100 {
 				t.Fatalf("second: %+v %v", set, err)
 			}
 			other, _ := tx.Revocations("test")

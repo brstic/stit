@@ -269,21 +269,16 @@ and the running binary is started by the smoke test.
 
 ## 12. Identity provider unavailable
 
-The code has no separate branch and no separate reason code for this failure.
-There is no test.
-
 | Enforcement point | Behaviour | Reason code | Limit |
 |---|---|---|---|
-| control plane at startup | `authn.NewOIDC` returns an error if issuer discovery fails | — | — |
-| control plane, a token that cannot be verified | refusal | `token_rejected` (401) | — |
-| gateway, a token that cannot be verified | refusal | `invalid_token` (401) | — |
-| connector, operation broker | do not call the provider; grants already issued are valid until they expire | — | grant lifetime, at most 12 h |
-| revocation | the check itself does not depend on the provider, but the operator must have a valid token to call it | — | — |
+| control plane, gateway at startup | start without the provider and keep trying to reach it | — | — |
+| control plane, gateway, a token signed with a key already known | accepted | — | until the token expires |
+| control plane, gateway, any other token | refusal | `identity_provider_unavailable` | until the provider is back |
+| connector, operation broker | do not call the provider; grants already issued stay valid | — | grant lifetime, at most 12 h |
+| revocations, leases, policy | keep flowing; an operator needs a sign-in that is still valid to request a revocation | — | — |
 
-Whether the provider's already loaded keys are used while it is unavailable
-depends on the `go-oidc` library and has not been checked. The specification
-requires active sessions to last "at most until a short defined expiry"; in
-the code that limit is the grant lifetime set by the rule.
+Test: `TestIdentityProviderUnavailable`, and in CI with Keycloak switched off
+([k8s-kind.sh](../scripts/k8s-kind.sh)).
 
 ## 13. Agent reports a weaker sandbox profile
 
@@ -292,43 +287,39 @@ the code that limit is the grant lifetime set by the rule.
 | sandbox launcher | does not start the process if a required mechanism is missing; no silent downgrade | exit code 78 | — | `an_unknown_requirement_is_never_satisfied` |
 | sandbox launcher, probe | reports the actual outcome; a mechanism that does not mediate an action gives `passed: false` | exit code 1 | — | `pathname_unix_sockets_are_reported_truthfully` |
 | host agent | sends evidence with `active: false`, `passed: false` and one `sandbox.inactive` event per bundle and reason | reason e.g. `missing:landlock,landlock_net` | — | `inventory_evidence_and_inactive_events_reach_the_control_plane` |
+| control plane, `onWeakIsolation: revoke` in the Workload | revokes the workload's certificates, freezes its services, ends their sessions, opens an incident | `workload_revoked`, `service_frozen` | until a passing report **and** a new certificate; services until a person unfreezes them | `TestAWeakSandboxCostsTheApplicationItsRights` |
 | control plane | stores the evidence; the trail records `evidence.sandbox` with outcome `deny`; the service's protection level drops | — | until new evidence | `TestInventoryFindingsAndCoverage` (from level 3 to 1) |
 
-Deviation from the specification: the control plane does not withdraw grants
-or secrets and does not isolate the service when weaker evidence arrives. The
-outcome is a lower displayed level and a record in the trail. Stopping is only
-local: the launcher refuses to start the process.
+Deviation from the specification: the withdrawal has to be chosen per workload,
+because a probe that times out would otherwise stop an application. Without it
+the outcome is a lower displayed level and a record in the trail. Secrets the
+application read earlier are not taken back, the process is not stopped, and a
+gateway backend without mutual TLS has no certificate that could be refused.
+Whoever takes over the agent of a site can use this to stop the applications of
+that site which chose it.
 
 ## Mapping to specification §10.3
 
 | Row in §10.3 | Section | State |
 |---|---|---|
 | Control API unavailable | [1](#1-control-plane-unreachable) | implemented; "standard sessions until the locally signed policy expires" = the bundle's `notAfter` |
-| IdP unavailable | [12](#12-identity-provider-unavailable) | no specific behaviour; no test |
-| Agent reports a weaker profile | [13](#13-agent-reports-a-weaker-sandbox-profile) | partial: the launcher does not start the process; the control plane does not withdraw grants |
+| IdP unavailable | [12](#12-identity-provider-unavailable) | implemented |
+| Agent reports a weaker profile | [13](#13-agent-reports-a-weaker-sandbox-profile) | implemented, chosen per workload with `onWeakIsolation` |
 | Broker or quota store unavailable | [6](#6-budget-ledger-or-use-store-unavailable) | refusal for everything; no frozen quotas for reads |
 | Audit destination unavailable | [5](#5-audit-trail-unavailable-and-full-local-queue) | implemented; the connector's queue is not encrypted; revocation is refused as well |
 | Relay failure | [2](#2-relay-or-zone-lost) | implemented in the lab with three zones |
-| Suspected issuer key compromise | — | not implemented as an action (see below) |
-| Impermissible clock skew | [9](#9-clock-skew) | refusal through the existing checks; no warning |
+| Suspected issuer key compromise | — | implemented: `stit revoke key`, `TestRevokingAGrantKeyCutsItsFlows` |
+| Impermissible clock skew | [9](#9-clock-skew) | refusal through the existing checks; the control plane records `instance.clock` and shows the instance as `clock-skew` |
 
 Sections 3, 4, 7, 8, 10 and 11 have no row of their own in §10.3. They cover
 tests T10, T11, T12 and T14 from chapter 12 of the specification.
 
 ## What from §10.3 is not implemented or differs
 
-- **Issuer key revocation.** The revocation list has a `keys` field, and the
-  grant check honours it. No control plane route fills it. There is no key
-  rotation through the API and no "less than 60 s" test.
 - **Revocation independent of the audit trail.** The control plane refuses
   revocation while the trail does not accept records.
 - **Encrypted local queue on the connector.** The queue is in memory.
 - **Frozen local quotas for reads.** They do not exist.
-- **Withdrawal of grants and secrets after weaker isolation evidence.** It does
-  not exist.
-- **Clock skew warning.** It does not exist.
-- **Behaviour when the identity provider is unavailable.** Not specifically
-  implemented or tested.
 - **Pushing revocation through the relay.** `Relay.Broadcast` has no caller.
   Revocation arrives through synchronisation; instances waiting in a long poll
   are woken immediately (`TestRevocationWakesWaitingInstances`).

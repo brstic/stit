@@ -9,6 +9,7 @@ import (
 	"crypto"
 	"encoding/json"
 	"errors"
+	"maps"
 	"sort"
 	"sync"
 
@@ -28,6 +29,9 @@ type Set struct {
 	// Subjects maps "tenant/subject" to a unix time; grants issued at or
 	// before that instant are void.
 	Subjects map[string]int64 `json:"subjects,omitempty"`
+	// Workloads maps a workload's name to a unix time; certificates issued to
+	// it at or before that instant are void. It comes back with a new one.
+	Workloads map[string]int64 `json:"workloads,omitempty"`
 }
 
 // AllSubjects in place of a subject name ("tenant/*") voids everything issued
@@ -48,21 +52,23 @@ type Subject struct {
 
 // List is a concurrency safe, monotonic view of a Set.
 type List struct {
-	mu       sync.RWMutex
-	epoch    int64
-	grants   map[string]struct{}
-	sessions map[string]struct{}
-	keys     map[string]struct{}
-	subjects map[string]int64
+	mu        sync.RWMutex
+	epoch     int64
+	grants    map[string]struct{}
+	sessions  map[string]struct{}
+	keys      map[string]struct{}
+	subjects  map[string]int64
+	workloads map[string]int64
 }
 
 // NewList returns an empty list.
 func NewList() *List {
 	return &List{
-		grants:   map[string]struct{}{},
-		sessions: map[string]struct{}{},
-		keys:     map[string]struct{}{},
-		subjects: map[string]int64{},
+		grants:    map[string]struct{}{},
+		sessions:  map[string]struct{}{},
+		keys:      map[string]struct{}{},
+		subjects:  map[string]int64{},
+		workloads: map[string]int64{},
 	}
 }
 
@@ -103,6 +109,12 @@ func (l *List) Merge(s Set) bool {
 			changed = true
 		}
 	}
+	for k, t := range s.Workloads {
+		if cur, ok := l.workloads[k]; !ok || t > cur {
+			l.workloads[k] = t
+			changed = true
+		}
+	}
 	if s.Epoch > l.epoch {
 		l.epoch = s.Epoch
 		changed = true
@@ -137,6 +149,15 @@ func (l *List) Revoked(s Subject) bool {
 	return false
 }
 
+// WorkloadVoid reports whether a certificate issued to the workload at that
+// unix time is void. For a caller without a certificate the time is 0.
+func (l *List) WorkloadVoid(name string, issuedAt int64) bool {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	t, ok := l.workloads[name]
+	return ok && issuedAt <= t
+}
+
 // SessionRevoked is a shortcut used by data planes that track live flows.
 func (l *List) SessionRevoked(session string) bool {
 	return l.Revoked(Subject{Session: session})
@@ -164,6 +185,9 @@ func (l *List) Snapshot() Set {
 		for k, v := range l.subjects {
 			s.Subjects[k] = v
 		}
+	}
+	if len(l.workloads) > 0 {
+		s.Workloads = maps.Clone(l.workloads)
 	}
 	return s
 }

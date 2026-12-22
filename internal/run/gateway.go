@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/brstic/stit/internal/audit"
@@ -19,6 +20,7 @@ import (
 	"github.com/brstic/stit/internal/config"
 	"github.com/brstic/stit/internal/gateway"
 	"github.com/brstic/stit/internal/identity"
+	"github.com/brstic/stit/internal/revocation"
 )
 
 // loadSecrets reads every configured secret once at start. A secret that
@@ -60,6 +62,41 @@ func backendTransport(tlsConfig *tls.Config) *http.Transport {
 		DialContext:  (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		MaxIdleConns: 4096, MaxIdleConnsPerHost: 1024, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 60 * time.Second,
 	}
+}
+
+// revocable is the way to an application whose certificate may be revoked.
+type revocable struct {
+	*http.Transport
+	void func(issuedAt int64) bool
+	// issued is when the certificate of the newest connection was issued.
+	issued atomic.Int64
+}
+
+// refuseRevoked makes connections with tc end at a revoked certificate, and
+// closes the ones that were open when it was revoked.
+func refuseRevoked(tc *tls.Config, name string, list func() *revocation.List) *revocable {
+	t := &revocable{void: func(at int64) bool { return list().WorkloadVoid(name, at) }}
+	verify := tc.VerifyConnection
+	tc.VerifyConnection = func(cs tls.ConnectionState) error {
+		if err := verify(cs); err != nil {
+			return err
+		}
+		at := identity.IssuedAt(&cs)
+		if t.void(at) {
+			return errors.New("the certificate of the workload is revoked")
+		}
+		t.issued.Store(at)
+		return nil
+	}
+	t.Transport = backendTransport(tc)
+	return t
+}
+
+func (t *revocable) RoundTrip(r *http.Request) (*http.Response, error) {
+	if at := t.issued.Load(); at != 0 && t.void(at) {
+		t.CloseIdleConnections()
+	}
+	return t.Transport.RoundTrip(r)
 }
 
 // GatewayInstance is a configured gateway and the enforcement point that
@@ -129,7 +166,7 @@ func BuildGateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, l
 		case b.MTLS:
 			// The application must hold the workload certificate of this name.
 			tc := ClientTLS(pt.Leaf, pt.Pool, cfg.TrustDomain, identity.RoleWorkload, name, "http/1.1")
-			be.Transport = backendTransport(tc)
+			be.Transport = refuseRevoked(tc, name, pt.Runner.Revoked)
 			host := u.Host
 			if u.Port() == "" {
 				host = net.JoinHostPort(u.Hostname(), "443")

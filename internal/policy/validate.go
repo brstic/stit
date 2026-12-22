@@ -378,6 +378,9 @@ func (c *compiler) workload(ref string, w *Workload) {
 	}
 	c.enum(ref, "runtime", sp.Runtime, enumRuntime)
 	c.enum(ref, "profile", sp.Profile, enumProfile)
+	if sp.OnWeakIsolation != "" {
+		c.enum(ref, "onWeakIsolation", sp.OnWeakIsolation, set("report", "revoke"))
+	}
 	if !digestRE.MatchString(sp.ImageDigest) {
 		c.err("invalid_value", ref, "imageDigest must be sha256:<64 hex>; evidence is tied to an exact image")
 	}

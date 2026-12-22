@@ -48,6 +48,7 @@ func Egress(ctx context.Context, cfg *config.Egress, log *slog.Logger) error {
 	if cfg.Workload != "" {
 		// A sidecar: the loopback listener belongs to one workload.
 		workload := cfg.Workload
+		p.Since = time.Now().Unix()
 		p.Peer = func(*http.Request) (string, error) { return workload, nil }
 	} else {
 		// Workloads present their certificates; the name comes from there.

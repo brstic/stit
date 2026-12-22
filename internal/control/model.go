@@ -209,6 +209,7 @@ type Incident struct {
 	ID        string     `json:"id"`
 	Title     string     `json:"title"`
 	Service   string     `json:"service,omitempty"`
+	Workload  string     `json:"workload,omitempty"`
 	Severity  string     `json:"severity"`
 	OpenedBy  string     `json:"openedBy"`
 	OpenedAt  time.Time  `json:"openedAt"`

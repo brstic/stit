@@ -56,14 +56,36 @@ func (s *Server) instanceFail(w http.ResponseWriter, e *apiError) {
 	s.writeError(w, grant.NewID(), e)
 }
 
+// workloadPeer is the workload that calls, unless its certificate is void.
+func (s *Server) workloadPeer(w http.ResponseWriter, r *http.Request) (identity.ID, bool) {
+	peer, err := s.Peer(r)
+	if err != nil || peer.Role != identity.RoleWorkload {
+		s.instanceFail(w, fail(http.StatusUnauthorized, "identity_required", "a workload certificate is required"))
+		return peer, false
+	}
+	var set revocation.Set
+	if err := s.Store.Tx(r.Context(), peer.Tenant, func(tx store.Tx) error {
+		var err error
+		set, err = tx.Revocations(peer.Environment)
+		return err
+	}); err != nil {
+		s.instanceFail(w, mapError(err))
+		return peer, false
+	}
+	if t, ok := set.Workloads[peer.Name]; ok && identity.IssuedAt(r.TLS) <= t {
+		s.instanceFail(w, fail(http.StatusForbidden, "workload_revoked", "the certificate of %s was revoked; it needs a new one", peer.Name))
+		return peer, false
+	}
+	return peer, true
+}
+
 // authorizeOperation is called by a workload (identified by its certificate)
 // on behalf of a user it is serving. The issuer decides everything that can
 // be decided without the object; the broker that receives the grant decides
 // on the object itself.
 func (s *Server) authorizeOperation(w http.ResponseWriter, r *http.Request) {
-	peer, err := s.Peer(r)
-	if err != nil || peer.Role != identity.RoleWorkload {
-		s.instanceFail(w, fail(http.StatusUnauthorized, "identity_required", "a workload certificate is required"))
+	peer, ok := s.workloadPeer(w, r)
+	if !ok {
 		return
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
@@ -343,9 +365,8 @@ func (s *Server) createDelegation(c *reqCtx) (*response, error) {
 // outlive the parent, cannot hold more budget than the parent has left, and
 // the chain has a fixed maximum depth.
 func (s *Server) delegateChild(w http.ResponseWriter, r *http.Request) {
-	peer, err := s.Peer(r)
-	if err != nil || peer.Role != identity.RoleWorkload {
-		s.instanceFail(w, fail(http.StatusUnauthorized, "identity_required", "a workload certificate is required"))
+	peer, ok := s.workloadPeer(w, r)
+	if !ok {
 		return
 	}
 	raw, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))

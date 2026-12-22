@@ -410,6 +410,39 @@ func (s *Server) revokeKey(c *reqCtx) (*response, error) {
 	return accepted(map[string]any{"key": kid, "epoch": epoch, "confirmations": "/v1/revocations?epoch=" + itoa(epoch)})
 }
 
+// revokeWorkload voids every certificate a workload holds: brokers, the
+// egress proxy, the gateway and the control plane refuse it until it presents
+// one issued later.
+func (s *Server) revokeWorkload(c *reqCtx) (*response, error) {
+	if err := s.privileged(c, authn.RoleOperator); err != nil {
+		return nil, err
+	}
+	var b revokeBody
+	if err := c.decode(&b); err != nil {
+		return nil, err
+	}
+	name := c.r.PathValue("name")
+	var epoch int64
+	err := s.tx(c, func(tx store.Tx) error {
+		_, res, _, err := s.stable(tx, c.p.Tenant, c.env)
+		if err != nil {
+			return err
+		}
+		if res == nil || res.Set.Workloads[name] == nil {
+			return errNotFound
+		}
+		if epoch, err = s.revoke(tx, c.env, revocation.Set{Workloads: map[string]int64{name: s.now().Unix()}}); err != nil {
+			return err
+		}
+		return tx.AppendAudit(c.audit("workload.revoke", "workload/"+name, "ok", b.Reason, map[string]any{"incident": b.Incident, "epoch": epoch}))
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.hub.wake(c.p.Tenant + "/" + c.env)
+	return accepted(map[string]any{"workload": name, "epoch": epoch, "confirmations": "/v1/revocations?epoch=" + itoa(epoch)})
+}
+
 // revocationStatus shows which instances have confirmed an epoch: a
 // revocation is done when every enforcement point holds it, not when it was
 // requested.

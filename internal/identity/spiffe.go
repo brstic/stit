@@ -148,3 +148,12 @@ func PeerID(cs tls.ConnectionState, trustDomain string) (ID, error) {
 	}
 	return FromCertificate(cs.VerifiedChains[0][0], trustDomain)
 }
+
+// IssuedAt is the unix time from which the caller's certificate is valid, 0
+// without one. It is what a revocation of a workload is compared with.
+func IssuedAt(cs *tls.ConnectionState) int64 {
+	if cs == nil || len(cs.PeerCertificates) == 0 {
+		return 0
+	}
+	return cs.PeerCertificates[0].NotBefore.Unix()
+}

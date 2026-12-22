@@ -7,7 +7,6 @@ import (
 
 	"github.com/brstic/stit/internal/decision"
 	"github.com/brstic/stit/internal/grant"
-	"github.com/brstic/stit/internal/identity"
 	"github.com/brstic/stit/internal/simulate"
 	"github.com/brstic/stit/internal/store"
 )
@@ -29,9 +28,8 @@ type delegatedSessionBody struct {
 // The grant carries the task as its parent, so ending the task or any of its
 // ancestors closes the flows.
 func (s *Server) delegateSession(w http.ResponseWriter, r *http.Request) {
-	peer, err := s.Peer(r)
-	if err != nil || peer.Role != identity.RoleWorkload {
-		s.instanceFail(w, fail(http.StatusUnauthorized, "identity_required", "a workload certificate is required"))
+	peer, ok := s.workloadPeer(w, r)
+	if !ok {
 		return
 	}
 	raw, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
