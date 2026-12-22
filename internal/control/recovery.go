@@ -119,11 +119,17 @@ func (s *Server) getRecovery(c *reqCtx) (*response, error) {
 // People sign in again; what was revoked before the restore stays revoked,
 // because enforcement points never drop an entry and nothing older than now
 // is honoured anywhere.
+//
+// With "everything" it does the same without a recovery: after keys were
+// stolen the database knows it all, and what was issued is void all the same.
 func (s *Server) reconcile(c *reqCtx) (*response, error) {
 	if err := s.privileged(c, authn.RoleOperator); err != nil {
 		return nil, err
 	}
-	var b revokeBody
+	var b struct {
+		revokeBody
+		Everything bool `json:"everything"`
+	}
 	if err := c.decode(&b); err != nil {
 		return nil, err
 	}
@@ -133,8 +139,10 @@ func (s *Server) reconcile(c *reqCtx) (*response, error) {
 	var epoch int64
 	var rec Recovery
 	err := s.tx(c, func(tx store.Tx) error {
-		ver, err := tx.GetDoc(kindRecovery, envID(c.env, "state"), &rec)
-		if err != nil {
+		rec = Recovery{}
+		_, err := tx.GetDoc(kindRecovery, envID(c.env, "state"), &rec)
+		open := err == nil
+		if err != nil && !(b.Everything && errors.Is(err, store.ErrNotFound)) {
 			return err
 		}
 		set, err := tx.AppendRevocation(c.env, revocation.Set{Epoch: rec.Reported + 1, Subjects: map[string]int64{c.p.Tenant + "/" + revocation.AllSubjects: s.now().Unix()}})
@@ -142,9 +150,10 @@ func (s *Server) reconcile(c *reqCtx) (*response, error) {
 			return err
 		}
 		epoch = set.Epoch
-		_ = ver
-		if err := tx.DeleteDoc(kindRecovery, envID(c.env, "state")); err != nil {
-			return err
+		if open {
+			if err := tx.DeleteDoc(kindRecovery, envID(c.env, "state")); err != nil {
+				return err
+			}
 		}
 		return tx.AppendAudit(c.audit("control.reconcile", "environment/"+c.env, "ok", b.Reason, map[string]any{"held": rec.Held, "reported": rec.Reported, "epoch": epoch, "incident": b.Incident}))
 	})

@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -1140,5 +1141,71 @@ func TestRolloutHaltsWhenTheCandidateRefusesMore(t *testing.T) {
 				t.Fatalf("reason: %v", relView["reason"])
 			}
 		})
+	}
+}
+
+// After the CA and the keys were given up the database stays: its records of
+// instances, what it issued and the checkpoints the old key signed.
+func TestANewInstallationTakesOverTheDatabase(t *testing.T) {
+	h, c := released(t)
+	revoke := func(body map[string]any) Result { return h.Do("oto", "POST", "/v1/recovery/reconcile", body) }
+	want(t, revoke(map[string]any{"reason": "stolen"}), 404, "not_found")
+	want(t, h.Do("ana", "POST", "/v1/recovery/reconcile", map[string]any{"reason": "stolen", "everything": true}), 403, "forbidden")
+	want(t, revoke(map[string]any{"reason": "stolen", "everything": true}), 202, "")
+	h.Store.Tx(context.Background(), "workshop", func(tx store.Tx) error {
+		set, err := tx.Revocations("production")
+		if err != nil || set.Subjects["workshop/*"] != h.Now().Unix() {
+			t.Errorf("cut-off %v, %v", set.Subjects, err)
+		}
+		return nil
+	})
+
+	if _, err := h.Server.Checkpoint(context.Background(), "workshop"); err != nil {
+		t.Fatal(err)
+	}
+	verifies := func() bool {
+		r := h.Do("ana", "GET", "/v1/audit/verify", nil)
+		want(t, r, 200, "")
+		return r.Body["result"].(map[string]any)["ok"].(bool)
+	}
+	old := h.Server.Keys.Audit
+	h.Server.Keys.Audit = keys.FromSeed(keys.Audit, 78)
+	if verifies() {
+		t.Error("a checkpoint of an unknown key was accepted")
+	}
+	h.Server.Keys.FormerAudit = map[string]ed25519.PublicKey{old.ID: old.Public()}
+	if !verifies() {
+		t.Error("the trail does not verify across the change of the key")
+	}
+
+	// The same name under another site is refused as ever; under another
+	// trust domain it is the instance that has come instead.
+	other := c.ID
+	other.Site = "elsewhere"
+	sync := func(id identity.ID) Result {
+		return h.AsPeer(id, "POST", "/agent/v1/sync", SyncRequest{Instance: id.Name, Version: "1.0.0"})
+	}
+	want(t, sync(other), 403, "instance_mismatch")
+	h.Store.Tx(context.Background(), "workshop", func(tx store.Tx) error {
+		var inst Instance
+		ver, err := tx.GetDoc(kindInstance, envID("production", c.ID.Name), &inst)
+		if err != nil {
+			return err
+		}
+		was := c.ID
+		was.TrustDomain = "old.test"
+		inst.Identity = was.String()
+		_, err = tx.PutDoc(kindInstance, envID("production", c.ID.Name), inst, ver)
+		return err
+	})
+	r := sync(c.ID)
+	want(t, r, 200, "")
+	var resp SyncResponse
+	r.Into(&resp)
+	if resp.Bundle == nil {
+		t.Error("the new instance got no policy")
+	}
+	if n := len(h.Do("ana", "GET", "/v1/audit?action=instance.replaced", nil).Body["events"].([]any)); n != 1 {
+		t.Errorf("%d records of the replacement", n)
 	}
 }

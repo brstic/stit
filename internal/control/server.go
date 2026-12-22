@@ -10,6 +10,7 @@ package control
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -157,6 +158,9 @@ type Keys struct {
 	Revocation *keys.Key
 	Bundle     *keys.Key
 	Audit      *keys.Key
+	// FormerAudit are public halves of audit keys used before: what they
+	// signed stays part of the trail.
+	FormerAudit map[string]ed25519.PublicKey
 }
 
 // Server is the control plane.

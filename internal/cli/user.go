@@ -779,15 +779,24 @@ func revokeCommand(e *Env, name, synopsis, what string, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := want(fs, pos, 1, 1); err != nil {
+	names := 1
+	if what == "everything" {
+		names = 0
+	}
+	if err := want(fs, pos, names, names); err != nil {
 		return err
 	}
 	s, err := open(e, &u)
 	if err != nil {
 		return err
 	}
-	path := "/v1/" + what + "s/" + url.PathEscape(pos[0]) + "/revoke"
 	body := map[string]any{"reason": *reason, "incident": *incident}
+	path, said := "/v1/recovery/reconcile", "everything issued so far is"
+	if what == "everything" {
+		body["everything"] = true
+	} else {
+		path, said = "/v1/"+what+"s/"+url.PathEscape(pos[0])+"/revoke", what+" "+pos[0]
+	}
 	if inUse {
 		body["inUse"] = true
 	}
@@ -800,7 +809,7 @@ func revokeCommand(e *Env, name, synopsis, what string, args []string) error {
 	if s.json {
 		s.printJSON(raw)
 	} else {
-		e.outf("%s %s revoked (revocation epoch %d)\n", what, pos[0], epoch)
+		e.outf("%s revoked (revocation epoch %d)\n", said, epoch)
 	}
 	if *wait <= 0 {
 		return nil
@@ -837,6 +846,10 @@ func revokeKey(e *Env, args []string) error {
 
 func revokeWorkload(e *Env, args []string) error {
 	return revokeCommand(e, "revoke workload", "revoke workload [--reason TEXT] [--incident ID] [--wait 30s] WORKLOAD", "workload", args)
+}
+
+func revokeEverything(e *Env, args []string) error {
+	return revokeCommand(e, "revoke everything", "revoke everything --reason TEXT [--incident ID] [--wait 30s]", "everything", args)
 }
 
 // ---- stit audit ------------------------------------------------------------

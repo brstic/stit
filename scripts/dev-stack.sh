@@ -24,6 +24,9 @@
 #                       (default: an echo server started here with python3)
 #   STIT_DEV_API_PORT   user API port (default 8443); the other ports follow
 #                       from STIT_DEV_PORT_BASE (default 17400)
+#   STIT_DEV_TRUST_DOMAIN, STIT_DEV_DATABASE_URL (PostgreSQL in place of memory),
+#   STIT_DEV_ANCHOR (directory of the audit checkpoints), STIT_DEV_FORMER_KEYS
+#   (audit.formerKeys, as JSON): for scripts/key-recovery.sh
 #   STIT_CONNECTOR_BIN  stit-connector binary (default: agent/target, built
 #                       with cargo when missing)
 set -euo pipefail
@@ -35,12 +38,12 @@ for arg in "$@"; do
   case "$arg" in
     --bootstrap) BOOTSTRAP=1 ;;
     --keep) KEEP=1 ;;
-    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "dev-stack: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
 
-TD=stit.test
+TD=${STIT_DEV_TRUST_DOMAIN:-stit.test}
 TENANT=workshop
 ENVIRONMENT=production
 SITE=belgrade-dc
@@ -125,10 +128,14 @@ done
 VERA_KEY=$("$STIT" device pubkey --home "$DIR/users/vera")
 
 # ---- configuration -----------------------------------------------------------
+STORE="{driver: memory}"
+if [ -n "${STIT_DEV_DATABASE_URL:-}" ]; then
+  STORE="{driver: postgres, url: \"$STIT_DEV_DATABASE_URL\", migrate: true}"
+fi
 cat >"$DIR/config/control.yaml" <<YAML
 trustDomain: $TD
 issuer: stit-control
-store: {driver: memory}
+store: $STORE
 keys: {dir: $DIR/keys/control}
 api:
   listen: 127.0.0.1:$API_PORT
@@ -140,7 +147,7 @@ signer: {url: "https://127.0.0.1:$SIGNER_PORT", name: policy}
 relays: ["127.0.0.1:$RELAY_A_CLIENTS", "127.0.0.1:$RELAY_B_CLIENTS"]
 tenants:
   - {name: $TENANT, environments: [$ENVIRONMENT]}
-audit: {anchorDir: $DIR/state/anchor, checkpointInterval: 1m}
+audit: {anchorDir: "${STIT_DEV_ANCHOR:-$DIR/state/anchor}", checkpointInterval: 1m, formerKeys: ${STIT_DEV_FORMER_KEYS:-"{}"}}
 rollout: {tickInterval: 500ms}
 YAML
 cat >"$DIR/config/signer.yaml" <<YAML

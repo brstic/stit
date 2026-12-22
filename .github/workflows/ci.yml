@@ -473,6 +473,34 @@ jobs:
       - run: CGO_ENABLED=0 go build -o /tmp/stit ./cmd/stit
       - run: sudo STIT=/tmp/stit scripts/unit-systemd.sh
 
+  key-recovery:
+    name: Key recovery drill (new CA and keys on the same database)
+    runs-on: ubuntu-24.04
+    needs: agent
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: stit
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: agent-linux-amd64
+          path: agent/target/release
+      - run: chmod +x agent/target/release/stit-*
+      - run: DATABASE_URL="postgres://postgres:stit@127.0.0.1:5432/postgres?sslmode=disable" scripts/key-recovery.sh
+
   failover:
     name: Database failover drill (two PostgreSQL servers)
     runs-on: ubuntu-24.04

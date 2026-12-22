@@ -161,7 +161,15 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 	err = s.Store.Tx(ctx, tenant, func(tx store.Tx) error {
 		var inst Instance
 		ver, err := tx.GetDoc(kindInstance, envID(env, peer.Name), &inst)
-		if errors.Is(err, store.ErrNotFound) {
+		if was, perr := identity.Parse(inst.Identity); err == nil && perr == nil && was.TrustDomain != peer.TrustDomain {
+			// The record is of an installation whose CA was given up; the
+			// one in use signs for its own trust domain only. Nothing the
+			// record says holds for the instance that has come instead.
+			if err := tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: peer.String(), Action: "instance.replaced", Resource: "instance/" + peer.Name, Outcome: "ok", Reason: "trust_domain_changed", Detail: mustJSON(map[string]any{"was": inst.Identity})}); err != nil {
+				return err
+			}
+			inst = Instance{Name: peer.Name, Kind: peer.Role, Site: peer.Site, Environment: env, Identity: peer.String(), FirstSeen: now, Order: instanceOrder(peer.Name)}
+		} else if errors.Is(err, store.ErrNotFound) {
 			ver = store.MustCreate
 			inst = Instance{Name: peer.Name, Kind: peer.Role, Site: peer.Site, Environment: env, Identity: peer.String(), FirstSeen: now, Order: instanceOrder(peer.Name)}
 			if err := tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: peer.String(), Action: "instance.join", Resource: "instance/" + peer.Name, Outcome: "ok", Detail: mustJSON(map[string]any{"kind": peer.Role, "site": peer.Site, "version": req.Version})}); err != nil {

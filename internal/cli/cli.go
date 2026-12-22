@@ -110,6 +110,7 @@ func commands() []command {
 			{name: "subject", summary: "cut off everything issued to a person", run: revokeSubject},
 			{name: "key", summary: "void every grant a signing key issued", run: revokeKey},
 			{name: "workload", summary: "void the certificates of an application", run: revokeWorkload},
+			{name: "everything", summary: "void every session, grant and task issued so far", run: revokeEverything},
 		}},
 		{name: "instances", summary: "enforcement points", sub: []command{
 			{name: "list", summary: "list the instances the control plane has heard from", run: instancesList},

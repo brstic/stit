@@ -92,11 +92,18 @@ Start a new trust domain; a CA cannot be repaired from inside.
    other way round.
 2. New certificates and trust files for every component. The database can stay:
    it holds no private keys. `stit audit verify` first, against the anchored
-   checkpoints.
-3. Start the control plane, then `POST /v1/recovery/reconcile`: everything issued
-   before is void.
-4. Users sign in again and register their devices again if those are in doubt.
+   checkpoints. Put `audit` of the old trust file into `audit.formerKeys` of the
+   control plane's configuration, or the old checkpoints no longer verify.
+3. Start the control plane, then void everything issued before:
+   `stit revoke everything --reason "keys stolen" --wait 60s`.
+   Instances keep their names; the first sync under the new trust domain replaces
+   the old record (`instance.replaced`).
+4. Users sign in again and register their devices again if those are in doubt. The
+   released policy stays in force; the new signer signs it again.
 5. Switch the old control plane and relays off.
+
+[key-recovery.sh](../scripts/key-recovery.sh) is this procedure as a drill, with the
+shipped programs on one machine. Run it before you need it.
 
 ## A key is lost
 

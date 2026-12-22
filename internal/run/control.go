@@ -226,6 +226,9 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 	if err != nil {
 		return err
 	}
+	if k.FormerAudit, err = keys.Publics(cfg.Audit.FormerKeys); err != nil {
+		return err
+	}
 	pool, err := LoadPool(cfg.Instance.TLS.CA)
 	if err != nil {
 		return err

@@ -27,6 +27,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/brstic/stit/internal/keys"
 )
 
 // Duration is a time.Duration written as "15m", "90s", "250ms".
@@ -434,6 +436,9 @@ type Control struct {
 		// AnchorS3 keeps them in a bucket with Object Lock instead.
 		AnchorS3           *AnchorS3 `yaml:"anchorS3"`
 		CheckpointInterval Duration  `yaml:"checkpointInterval"`
+		// FormerKeys are the public halves of audit keys that were
+		// replaced (key id to base64url, as in the trust file).
+		FormerKeys map[string]string `yaml:"formerKeys"`
 		// RetentionDays deletes audit events older than this many days,
 		// up to an anchored checkpoint (at least 30; 0 keeps everything).
 		// Needs an anchor: the checkpoints vouch for the deleted part.
@@ -612,6 +617,9 @@ func (c *Control) Validate(dev bool) error {
 			p.add("audit.anchorDir and audit.anchorS3 exclude each other")
 		}
 		s.check(&p, longest)
+	}
+	if _, err := keys.Publics(c.Audit.FormerKeys); err != nil {
+		p.add("audit.formerKeys: %v", err)
 	}
 	c.Audit.Export.check(&p)
 	c.Store.check(&p, "store", "STIT_DATABASE_URL")

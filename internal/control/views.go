@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"sort"
 	"strconv"
@@ -753,6 +754,7 @@ func (s *Server) verifyAudit(c *reqCtx) (*response, error) {
 	var root dsse.TrustRoot
 	if s.Keys.Audit != nil {
 		root = dsse.TrustRoot{Keys: map[string]ed25519.PublicKey{s.Keys.Audit.ID: s.Keys.Audit.Public()}, Threshold: 1}
+		maps.Copy(root.Keys, s.Keys.FormerAudit)
 	}
 	res := audit.VerifyFrom(evs, cps, root, c.p.Tenant, through, boundary)
 	return ok(map[string]any{"result": res, "anchored": anchored})

@@ -144,6 +144,9 @@ func pubMap(ks ...*Key) map[string]string {
 	return m
 }
 
+// Publics decodes public halves written as in the trust file.
+func Publics(m map[string]string) (map[string]ed25519.PublicKey, error) { return decode(m) }
+
 func decode(m map[string]string) (map[string]ed25519.PublicKey, error) {
 	out := map[string]ed25519.PublicKey{}
 	for id, v := range m {

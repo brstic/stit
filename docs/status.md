@@ -465,7 +465,7 @@ They are skipped if the binary has not been built (`cargo build -p stit-connecto
 | Independent security review | not implemented | There is no record of a review |
 | Rollback to the previous version test | implemented | `TestRollback`, `TestRollbackKeepsRevocations` |
 | Zone loss drill | partial | `TestT15…` in the lab; not on separate hosts |
-| Key recovery drill | partial | Keys are replaced, not recovered: procedure in [operations.md](operations.md), the grant key tested by `TestReplacingAGrantKey` |
+| Key recovery drill | implemented | Keys are replaced, not recovered: procedure in [operations.md](operations.md). [key-recovery.sh](../scripts/key-recovery.sh) drills the worst case with the shipped programs: CA and all keys given up, a new trust domain on the same database and checkpoints; what was issued is void, people get back in, policy can change and the trail verifies across it. Run locally with development sign-in; its CI job has not run. A single grant key: `TestReplacingAGrantKey` |
 
 ## §13 Delivery plan
 

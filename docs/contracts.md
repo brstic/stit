@@ -497,7 +497,9 @@ it are re-sent.
 The identity of the caller is the client certificate. Roles `connector`,
 `agent`, `gateway` and `broker` may sync (`role_not_allowed` otherwise);
 `instance` must equal the name in the certificate, and a name that was first
-seen with another identity is refused (`instance_mismatch`). `kind` is
+seen with another identity is refused (`instance_mismatch`), unless that one is
+of another trust domain: then the record is of an installation that was given up,
+and starts anew (`instance.replaced`). `kind` is
 informational: the role recorded is the certificate's. `inventory` is taken
 only from an agent. The body is limited to 8 MiB. The server decodes it
 leniently: unknown members are ignored.

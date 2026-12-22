@@ -1561,12 +1561,24 @@ paths:
         `reported + 1`, deletes the recovery record and wakes waiting
         instances. Every grant of the organisation issued up to now is void;
         people sign in again. Writes audit action `control.reconcile`.
+
+        Without an open recovery it does so only with `everything: true`, as after
+        keys were stolen.
       parameters:
         - $ref: '#/components/parameters/Environment'
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
-        content: {application/json: {schema: {$ref: '#/components/schemas/RevokeBody'}}}
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: {type: string}
+                incident: {type: string}
+                everything: {type: boolean, description: "Also when no recovery is open."}
       responses:
         '202':
           description: The reconciling revocation was published.
@@ -1587,7 +1599,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/PrivilegedForbidden'}
         '404':
-          description: "`not_found`: no recovery is open for the environment."
+          description: "`not_found`: no recovery is open for the environment, and `everything` is not set."
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '409': {$ref: '#/components/responses/IdempotencyConflict'}
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
