@@ -97,7 +97,9 @@ Details: [architecture](docs/architecture.md) · [wire contracts](docs/contracts
 The specification (chapter 12) defines sixteen delivery criteria. Each one is an
 automated test that runs in CI. T01–T16 (except T04) run the real Rust
 connector, real relays and the control plane on PostgreSQL; T04 runs on a Linux
-kernel, both as an unprivileged user and as root.
+kernel, both as an unprivileged user and as root. T01, T03, T04 and T16 are
+repeated with the application under the `compatible` and the `isolated` profile
+([`profile_linux_test.go`](internal/lab/profile_linux_test.go)).
 
 | | Criterion | Test | What is checked |
 |---|---|---|---|

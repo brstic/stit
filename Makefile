@@ -37,7 +37,7 @@ test-agent:
 # is reported as not run.
 acceptance: build-agent
 	mkdir -p $(REPORT)
-	STIT_REPORT_DIR=$(REPORT) $(GO) test -count=1 -v -run 'TestT[0-9][0-9]' \
+	STIT_REPORT_DIR=$(REPORT) $(GO) test -count=1 -v -run 'TestT[0-9][0-9]|TestScenariosPerProfile' \
 		./internal/lab/ ./internal/control/ ./internal/gateway/ | tee $(REPORT)/go.log
 	cd agent && $(CARGO) test -p stit-sandbox --test t04_takeover -- --nocapture | tee $(REPORT)/t04.log
 	@echo "report: $(REPORT)"

@@ -217,6 +217,15 @@ jobs:
         run: go build -o bin/ ./cmd/...
       - name: Test
         run: go test -race -count=1 ./...
+      # Once as a user and once as root, which alone can switch users.
+      - name: The application under every profile (T01, T03, T04, T16)
+        run: |
+          set -o pipefail
+          CGO_ENABLED=0 go test -c -o /tmp/lab.test ./internal/lab
+          cd internal/lab
+          /tmp/lab.test -test.v -test.run TestScenariosPerProfile
+          sudo env "PATH=$PATH" /tmp/lab.test -test.v -test.run TestScenariosPerProfile | tee /tmp/profiles.log
+          ! grep -q SKIP /tmp/profiles.log
       - name: PHP-FPM within the limits of the policy
         run: |
           set -o pipefail

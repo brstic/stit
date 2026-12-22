@@ -385,6 +385,14 @@ on every host that uses it.
 | T15 | `TestT15ZoneOutageAccess`, `TestT15ZoneOutageKeepsConfirmedObligations` ([zone_test.go](../internal/lab/zone_test.go)) | One of three zones shut down: no probe fails, revocation completes in less than 10 s; 60 refunds confirmed and recorded exactly once. |
 | T16 | `TestT16NormalFlows` ([flows_test.go](../internal/lab/flows_test.go)) | Web, WebSocket, SSH, database, a scheduled job and billing pass through the protection; durations and the limits in force are printed. The database scenario is skipped without PostgreSQL over TCP. |
 
+T01, T03, T04 and T16 involve the application itself. `TestScenariosPerProfile`
+([profile_linux_test.go](../internal/lab/profile_linux_test.go)) repeats them with
+it under the "compatible" and the "isolated" profile. Both use every mechanism the
+kernel has. On a kernel without Landlock the compatible one still starts: another
+application's files, Unix socket and the keys stay closed by the user alone, but
+its TCP ports and other programs are open to a taken-over process. The isolated
+one does not start there (status 78).
+
 ## 5. Trusted components
 
 Compromise of the following components is not covered by any control in

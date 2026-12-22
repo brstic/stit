@@ -461,7 +461,7 @@ They are skipped if the binary has not been built (`cargo build -p stit-connecto
 
 | Pre-production condition | Status | Evidence or reason |
 |---|---|---|
-| T01–T16 confirmed for every profile | partial | The tests exist and run on one machine over loopback. For the "ephemeral" profile its own tests cover what T04 asks (files, sockets, programs and network of others); the whole list is not repeated per profile |
+| T01–T16 confirmed for every profile | partial | A profile changes one process, the application, so the scenarios it takes part in are repeated per profile: `TestScenariosPerProfile` ([profile_linux_test.go](../internal/lab/profile_linux_test.go)) runs T01, T03, T04 and T16 with the application under the "compatible" and the "isolated" profile made from the released policy, and on a host without Landlock (the first runs with less, the second refuses to start). Run locally on arm64 Linux as a user and as root; its CI step has not run. For "ephemeral", which has no network, `microvm.rs` covers T04; its job queue (T16) has not run on a machine with KVM. The other scenarios are decided outside the application and run once, on one machine over loopback |
 | Independent security review | not implemented | There is no record of a review |
 | Rollback to the previous version test | implemented | `TestRollback`, `TestRollbackKeepsRevocations` |
 | Zone loss drill | partial | `TestT15…` in the lab; not on separate hosts |
