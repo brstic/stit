@@ -51,7 +51,7 @@ receives only the `refused` metric. The egress proxy runs as
 - eBPF monitoring of processes and network connections.
 - A protocol proxy for databases other than PostgreSQL.
 - UDP, multicast and industrial protocols.
-- Kubernetes admission checks and CNI integration.
+- Kubernetes CNI integration and per-workload STIT identity in the cluster.
 - A recovery drill between real regions (the failover drill runs on one machine).
 - A desktop or mobile client application. There are a CLI and a Go library.
 - `security.txt` (the vulnerability reporting process is [SECURITY.md](../SECURITY.md)).
@@ -84,7 +84,7 @@ given here.
 | Budgets per organisation, resource and operation | implemented | [internal/budget](../internal/budget/), [internal/decision](../internal/decision/); `TestT08SharedCeilingsHoldForAThousandClients` |
 | Reserved capacity for revocation and recovery | partial | Of the control plane's database connections a quarter (two at least, from a pool of four) is closed to ordinary work. The exchange with the enforcement points may use them except the last, which only revocation, containment, halting a release and reconciliation after recovery can take; `TestConnectionsAreKeptForUrgentWork`, `TestRevocationIsUrgentWork`. CPU and network are not divided |
 | Device confirmation, short session, independent confirmation of a risky action | implemented | Registered device key and proof of possession ([internal/control/sessions.go](../internal/control/sessions.go)), `maxSessionSeconds`, operation approval ([internal/approval](../internal/approval/)); `TestT07ApprovalIsBoundToWhatWasApproved` |
-| OS isolation, network rules, external broker | partial | Process isolation, the broker and the nftables layer applied by the host agent exist. The Kubernetes NetworkPolicy is only generated |
+| OS isolation, network rules, external broker | partial | Process isolation, the broker and the nftables layer applied by the host agent exist. For Kubernetes the NetworkPolicy, service accounts and admission policy are generated; the admission policy is checked on a real API server, the NetworkPolicy of a workload on no cluster |
 | Organisation separation and immutable prohibitions | implemented | RLS in [internal/store/migrations](../internal/store/migrations/0001_init.sql), `MandatoryDeny` in [internal/policy](../internal/policy/types.go); `TestRowLevelSecurity`, `TestOrganisationsAreIsolated`, `TestMandatoryDenyMatching` |
 | Two-person control | implemented | `approvals_no_self_approval` trigger, the cosigner checks signed approvals; `TestPolicyLifecycle`, `TestCosignRefusals` |
 | Check at the connector independent of the relay | implemented | [stit-connector/src/handler.rs](../agent/crates/stit-connector/src/handler.rs); `grant_and_proof_denials_carry_the_exact_reason` |
@@ -124,7 +124,7 @@ given here.
 |---|---|---|
 | Single server | implemented | [deploy/docker-compose.yml](../deploy/docker-compose.yml) and [deploy/systemd](../deploy/systemd/). Compose is for evaluation; its walk-through runs in CI ([compose-walkthrough.sh](../scripts/compose-walkthrough.sh)). Of the systemd units only the updater runs in CI |
 | Private network or branch office, a pair of connectors | partial | Several connectors per site work (`TestT15ZoneOutageAccess` starts two). Device firewall rules are not part of STIT |
-| Kubernetes | partial | Manifests and NetworkPolicy for the STIT components in [deploy/k8s](../deploy/k8s/), run in CI on a kind cluster of three nodes with Keycloak ([k8s-kind.sh](../scripts/k8s-kind.sh)): migrations, release, a session and its revocation, and what the network policies keep apart. Per-workload identity, admission checks and CNI integration do not exist |
+| Kubernetes | partial | Manifests and NetworkPolicy for the STIT components in [deploy/k8s](../deploy/k8s/), run in CI on a kind cluster of three nodes with Keycloak ([k8s-kind.sh](../scripts/k8s-kind.sh)): migrations, release, a session and its revocation, and what the network policies keep apart. For workloads `stit policy kubernetes` ([internal/sandbox/kubernetes.go](../internal/sandbox/kubernetes.go)) writes a service account and NetworkPolicy each and a ValidatingAdmissionPolicy that takes only declared pods; [k8s-admission.sh](../scripts/k8s-admission.sh) has an API server 1.38 refuse 35 deviations, run locally, its CI job has not run yet. A STIT identity (certificate) per workload in the cluster and CNI integration do not exist |
 | Large customer: dedicated instance, separate keys | partial | Every installation has its own keys and CA. Regional gateway pairs are neither described nor tested |
 | Import of signed bundles without an internet connection | implemented | Offline packages (contracts §7.4, `TestT10OfflinePackagesStandInForTheControlLink`) |
 | OT and industry | partial | The agent is read-only ([stit-agent inventory](../agent/crates/stit-agent/src/inventory/mod.rs)). Industrial adapters do not exist |

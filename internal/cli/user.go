@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -19,6 +22,7 @@ import (
 	"github.com/brstic/stit/internal/compile"
 	"github.com/brstic/stit/internal/jose"
 	"github.com/brstic/stit/internal/keys"
+	"github.com/brstic/stit/internal/policy"
 	"github.com/brstic/stit/internal/private"
 	"github.com/brstic/stit/internal/sandbox"
 	"github.com/brstic/stit/internal/signer"
@@ -256,6 +260,76 @@ func policyValidate(e *Env, args []string) error {
 	return nil
 }
 
+// compileLocal compiles policy files without asking the control plane.
+func compileLocal(e *Env, tenant, env string, files []string) (*compile.Result, error) {
+	src, err := readSources(e, files)
+	if err != nil {
+		return nil, err
+	}
+	res, err := compile.Source(tenant, env, []byte(src))
+	if err != nil {
+		if errors.Is(err, compile.ErrInvalid) {
+			for _, i := range res.Issues {
+				e.errf("  %s\n", i)
+			}
+			return nil, &exitError{code: 1, msg: "the policy has errors"}
+		}
+		return nil, err
+	}
+	return res, nil
+}
+
+// policyKubernetes writes the objects that hold the workloads of one
+// namespace, for whoever administers the cluster to apply.
+func policyKubernetes(e *Env, args []string) error {
+	fs := e.flagSet("policy kubernetes", "policy kubernetes --tenant T --namespace NS [--site SITE] [--ingress-from ROLE] FILE|DIR...")
+	var u userFlags
+	u.register(e, fs)
+	tenant := fs.String("tenant", "", "organisation the documents belong to")
+	namespace := fs.String("namespace", "", "namespace of the workloads; nothing else can run in it afterwards")
+	site := fs.String("site", "", "only the workloads of this site")
+	from := fs.String("ingress-from", "", "value of the label stit.io/role on the pods that may connect to the workloads")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if *tenant == "" || len(pos) == 0 {
+		return usagef("--tenant, --namespace and policy files are required")
+	}
+	label := regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,56}[a-z0-9])?$`)
+	if !label.MatchString(*namespace) || *from != "" && !label.MatchString(*from) {
+		return usagef("--namespace and --ingress-from must be Kubernetes names")
+	}
+	res, err := compileLocal(e, *tenant, u.env, pos)
+	if err != nil {
+		return err
+	}
+	var list []*policy.Workload
+	for _, name := range slices.Sorted(maps.Keys(res.Set.Workloads)) {
+		w := res.Set.Workloads[name]
+		if *site != "" && w.Spec.Site != *site {
+			continue
+		}
+		if w.Spec.Profile == "ephemeral" {
+			e.errf("%s is left out: it runs in a machine of its own per job\n", name)
+			continue
+		}
+		list = append(list, w)
+	}
+	if len(list) == 0 {
+		return errors.New("no workload is left for this namespace")
+	}
+	admission, err := sandbox.Admission(list, *namespace)
+	if err != nil {
+		return err
+	}
+	for _, w := range list {
+		e.outf("%s---\n%s---\n", sandbox.ServiceAccount(w, *namespace), sandbox.NetworkPolicy(w, *namespace, compile.EgressTargets(res.Set, w.Metadata.Name), *from))
+	}
+	e.outf("%s", admission)
+	return nil
+}
+
 // policyUnit compiles locally: the unit is made where the policy files are,
 // and installed by whoever administers the host.
 func policyUnit(e *Env, args []string) error {
@@ -284,18 +358,8 @@ func policyUnit(e *Env, args []string) error {
 	if *execStart != "" && !strings.HasPrefix(*execStart, "/") || strings.ContainsAny(*execStart, "\r\n") {
 		return usagef("--exec must be one line that starts with an absolute path")
 	}
-	src, err := readSources(e, pos[1:])
+	res, err := compileLocal(e, *tenant, u.env, pos[1:])
 	if err != nil {
-		return err
-	}
-	res, err := compile.Source(*tenant, u.env, []byte(src))
-	if err != nil {
-		if errors.Is(err, compile.ErrInvalid) {
-			for _, i := range res.Issues {
-				e.errf("  %s\n", i)
-			}
-			return &exitError{code: 1, msg: "the policy has errors"}
-		}
 		return err
 	}
 	w := res.Set.Workloads[pos[0]]

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/brstic/stit/examples"
+	"github.com/brstic/stit/internal/policy"
 	"github.com/brstic/stit/internal/sandbox"
 )
 
@@ -169,5 +170,19 @@ func TestSandboxArtefacts(t *testing.T) {
 		if !strings.Contains(np, want) {
 			t.Errorf("network policy lacks %q", want)
 		}
+	}
+	// What the API server makes of it is checked by scripts/k8s-admission.sh.
+	adm, err := sandbox.Admission([]*policy.Workload{shop}, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"failurePolicy: Fail", "validationActions: [Deny, Audit]", "kubernetes.io/metadata.name: shop",
+		"'shop-web': {'image': '@" + shop.Spec.ImageDigest + "', 'uid': '2001', 'gid': '2001', 'memory': '512Mi', 'cpu': '2000m'}"} {
+		if !strings.Contains(adm, want) {
+			t.Errorf("admission policy lacks %q", want)
+		}
+	}
+	if _, err := sandbox.Admission([]*policy.Workload{&rootless}, "shop"); err == nil {
+		t.Error("a workload without its own account was let into the cluster")
 	}
 }

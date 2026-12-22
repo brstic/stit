@@ -73,6 +73,25 @@ jobs:
             agent/target/release/stit-sandbox
           if-no-files-found: error
 
+  k8s-admission:
+    name: Kubernetes admission
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - run: go build -o stit ./cmd/stit
+      - name: Which pods a real API server takes
+        run: |
+          curl -fsSLo envtest.tar.gz https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.38.0/envtest-v1.38.0-linux-amd64.tar.gz
+          echo "ee813fab60c2e8bcfbabf09a725f7078738fcacecefb1fb2e2e5a50799631311ee17503830f502033fc345098023c7d492420332898d573667e68417073a17c9  envtest.tar.gz" | sha512sum -c
+          mkdir "$RUNNER_TEMP/envtest" && tar xzf envtest.tar.gz -C "$RUNNER_TEMP/envtest"
+          STIT=./stit KUBEBUILDER_ASSETS="$RUNNER_TEMP/envtest/controller-tools/envtest" scripts/k8s-admission.sh
+
   windows:
     name: Client on Windows
     runs-on: windows-2025

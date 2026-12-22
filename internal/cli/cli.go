@@ -91,6 +91,7 @@ func commands() []command {
 			{name: "validate", summary: "check policy files", run: policyValidate},
 			{name: "propose", summary: "store policy files as a new revision", run: policyPropose},
 			{name: "unit", summary: "write the systemd unit that contains a workload", run: policyUnit},
+			{name: "kubernetes", summary: "write what holds the workloads of a namespace: accounts, network and admission", run: policyKubernetes},
 			{name: "list", summary: "list revisions", run: policyList},
 			{name: "show", summary: "show one revision", run: policyShow},
 			{name: "release", summary: "start the staged rollout of an approved revision", run: policyRelease},

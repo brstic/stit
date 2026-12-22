@@ -237,6 +237,36 @@ Without `amr` nobody can make privileged changes, and without a risk (the claim
 realm that the script gives Keycloak shows the mappers; there `amr` is a fixed
 value, which is fine for a check and for nothing else.
 
+## Your own workloads in the cluster
+
+`stit policy kubernetes` writes what holds the workloads of one namespace, from
+the same Workload documents as everything else:
+
+```sh
+stit policy kubernetes --tenant workshop --env production --namespace shop \
+  --ingress-from stit-gateway policy/ > shop-namespace.yaml
+kubectl apply -f shop-namespace.yaml
+```
+
+- a service account per workload, whose token is not put into the pod;
+- a NetworkPolicy per workload: nothing in or out but what is declared. It
+  works only if the cluster's CNI enforces NetworkPolicy;
+- a ValidatingAdmissionPolicy (Kubernetes 1.30 or newer). The API server then
+  creates only pods labelled `stit.io/workload` with the name of a workload,
+  under its service account, with its image by digest, its uid and gid, a
+  read-only root, no capabilities, seccomp, and limits no higher than declared.
+  There is no webhook that could be down.
+
+Give the workloads a namespace of their own: nothing else can start in it
+afterwards, and pods already there are not checked until something changes them.
+One container per pod is allowed, so a mesh that injects sidecars does not fit.
+Files, ports and programs inside the container are not covered by these
+objects; run the program under `stit-run` for that. Whoever may change
+admission policies or the namespace can lift them.
+
+[k8s-admission.sh](../../scripts/k8s-admission.sh) asks a real API server
+(1.38) which pods it takes under these objects.
+
 ## After a change
 
 | Change | What to run |
