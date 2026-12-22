@@ -48,6 +48,14 @@ jobs:
             | jq -r 'select(.executable != null and .target.name == "t04_takeover") | .executable')
           echo "test binary: $bin"
           sudo -E "$bin" --nocapture --test-threads=1
+      - name: Job queue with an account of its own (root)
+        working-directory: agent
+        run: |
+          set -o pipefail
+          bin=$(cargo test -p stit-sandbox --test jobs --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .target.name == "jobs") | .executable')
+          sudo "$bin" --nocapture --test-threads=1 2>&1 | tee jobs.log
+          if grep -q SKIP jobs.log; then echo "the job queue was not tested"; exit 1; fi
       # The independent network layer: real nftables, as root.
       - name: Network layer (root, nftables)
         working-directory: agent
@@ -61,6 +69,8 @@ jobs:
       - name: Build release binaries
         working-directory: agent
         run: cargo build --workspace --release
+      - name: The job queue under its systemd unit
+        run: sudo SANDBOX=agent/target/release/stit-sandbox scripts/jobs-systemd.sh
       - name: The network helper under its systemd unit
         run: sudo NETHELPER=agent/target/release/stit-nethelper FIXTURE=/tmp/nethelper-fixture scripts/nethelper-systemd.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -167,7 +177,7 @@ jobs:
           sudo systemd-run --wait --pipe --quiet -p UMask=0077 -p RestrictNamespaces=yes -p LockPersonality=yes \
             -p RestrictRealtime=yes -p SystemCallArchitectures=native -p "CapabilityBoundingSet=$caps" \
             -E STIT_MICROVM_CONFIG="$STIT_MICROVM_CONFIG" "$bin" --nocapture --test-threads=1 2>&1 | tee -a vm.log
-          [ "$(grep -c '^test result: ok. 8 passed' vm.log)" = 3 ]
+          [ "$(grep -c '^test result: ok. 9 passed' vm.log)" = 3 ]
           if grep -q SKIP vm.log; then echo "the machines did not run"; exit 1; fi
           grep "one job" vm.log >> "$GITHUB_STEP_SUMMARY"
 

@@ -159,6 +159,31 @@ and `tls/broker.key`) need different names in their configuration files.
 State directories (`/var/lib/stit/<service>`, mode 0700) are created and
 owned by systemd through `StateDirectory=`; do not create them by hand.
 
+### Work that comes in single jobs
+
+`stit-jobs@<workload>` runs a program once per file instead of all the time: a
+report, a conversion, an import. Every job is a new process in the workload's
+profile and leaves nothing for the next one (contracts §7.1.1). The host agent
+writes the profile from the signed policy; the command is the host's:
+
+```sh
+install -d /etc/stit/jobs
+echo 'COMMAND=/usr/bin/python3 /srv/reports/app/worker.py' > /etc/stit/jobs/report-worker.env
+systemctl enable --now stit-jobs@report-worker
+q=/var/lib/stit-jobs/report-worker
+cp march.csv $q/in/.march.csv && mv $q/in/.march.csv $q/in/march.csv
+cat $q/done/march.csv
+```
+
+The queue's directories are closed to everyone but root. A group that submits jobs
+and reads the results gets `in` and `done`; results take over the group of `done`:
+
+```sh
+chgrp reports $q/in $q/done && chmod 0730 $q/in && chmod 0750 $q/done
+```
+ [jobs-systemd.sh](../../scripts/jobs-systemd.sh) tries the
+unit with a Python worker.
+
 ### Jobs in their own virtual machine
 
 Only for workloads with the `ephemeral` profile. The host needs KVM,

@@ -9,7 +9,7 @@ against the golden vectors in `../testdata/vectors/`.
 | `stit-core` | library | Strict JSON, canonical JSON, compact JWS (EdDSA), grants + proof of possession, replay store, revocation list and notices, DSSE with threshold trust roots, bundle verification and atomic activation, leases, gap-free event numbering. No I/O besides the state files, no async, clock injected. |
 | `stit-runtime` | library | What the long-running binaries share: mutual TLS with SPIFFE identity checks, the control sync loop (`/agent/v1/sync`), instance state (`Node`), JSON logging, signals, backoff. `testkit` feature: throwaway CA, signers and a fake control plane for tests. |
 | `stit-connector` | binary | Dials the relays (TLS 1.3, ALPN `stit-tunnel/1`), then serves HTTP/2 on the connection it opened: `GET /stit/v1/hello`, `POST /stit/v1/revocations`, `CONNECT`. Verifies every grant itself, takes the destination only from the active signed bundle, closes live flows on grant expiry, revocation, lease loss (critical services) and bundle expiry. Listens on nothing. |
-| `stit-sandbox` | binary | `run`, `check`, `probe`: applies a sandbox profile (uid/gid switch, environment filter, rlimits, `no_new_privs`, Landlock, seccomp deny list) and then executes the workload or attempts the probes from inside. Exit 78 and `{"active":false,"missing":[…]}` instead of running weaker than required. Linux only in effect; elsewhere it compiles and reports every mechanism missing. |
+| `stit-sandbox` | binary | `run`, `check`, `probe`, `jobs`: applies a sandbox profile (uid/gid switch, environment filter, rlimits, `no_new_privs`, Landlock, seccomp deny list) and then executes the workload or attempts the probes from inside. Exit 78 and `{"active":false,"missing":[…]}` instead of running weaker than required. Linux only in effect; elsewhere it compiles and reports every mechanism missing. |
 | `stit-agent` | binary | `inventory` (read-only host inventory from `/proc` and `/sys`), `probe` (one `stit-sandbox probe` run wrapped as evidence), `run` (sync loop with `kind: "agent"`, periodic inventory, per-workload profile files, probes and evidence). Opens no connection except the one to the control plane. |
 
 ## Build and test
@@ -100,4 +100,5 @@ stit-agent probe --profile <file> --probes <file> [--sandbox-bin <path>]
 stit-sandbox check --profile <file>
 stit-sandbox probe --profile <file> --probes <file>
 stit-sandbox run   --profile <file> -- <command> [args…]
+stit-sandbox jobs  --profile <file> --queue <dir> [--once] -- <command> [args…]
 ```

@@ -258,6 +258,78 @@ pub fn die_with_parent(cmd: &mut std::process::Command) {
     }
 }
 
+/// Makes processes whose parent ended children of this one, so that nothing
+/// a job starts gets out of reach.
+pub fn adopt_orphans() -> io::Result<()> {
+    let one: c_ulong = 1;
+    // SAFETY: integer arguments only.
+    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, one, ZERO, ZERO, ZERO) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Starts the command in a session of its own and, when started as root,
+/// with System V and POSIX message queues, semaphores and shared memory of
+/// its own: they outlive their process and no file rule covers them.
+pub fn on_its_own(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: the closure runs between fork and exec and only makes
+    // async-signal-safe system calls with integer arguments.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() < 0
+                || (libc::geteuid() == 0 && libc::unshare(libc::CLONE_NEWIPC) != 0)
+            {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Kills every child and collects the ones that ended; true when none is
+/// left. The children of a killed one become this process's own (see
+/// [`adopt_orphans`]) and are the next call's.
+pub fn kill_children() -> io::Result<bool> {
+    let own = std::process::id().to_string();
+    for entry in std::fs::read_dir("/proc")? {
+        let name = entry?.file_name();
+        let Some(pid) = name.to_str().and_then(|n| n.parse::<libc::pid_t>().ok()) else {
+            continue;
+        };
+        // "pid (name) state ppid ...", and the name may contain anything.
+        let Ok(stat) = std::fs::read(format!("/proc/{pid}/stat")) else {
+            continue;
+        };
+        let stat = String::from_utf8_lossy(&stat);
+        let parent = stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().nth(1));
+        if parent == Some(own.as_str()) {
+            // SAFETY: integer arguments. The process is an uncollected
+            // child of this one, so its number cannot have been reused.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+    loop {
+        let mut status = 0;
+        // SAFETY: `status` is a valid integer for the duration of the call.
+        match unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) } {
+            0 => return Ok(false),
+            pid if pid > 0 => {}
+            _ => {
+                let e = io::Error::last_os_error();
+                match e.raw_os_error() {
+                    Some(libc::ECHILD) => return Ok(true),
+                    Some(libc::EINTR) => {}
+                    _ => return Err(e),
+                }
+            }
+        }
+    }
+}
+
 /// Mounts one of the guest's own file systems; one that the kernel already
 /// mounted is fine.
 pub fn mount_guest(kind: &str, at: &str) -> io::Result<()> {

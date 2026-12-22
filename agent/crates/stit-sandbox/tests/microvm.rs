@@ -365,3 +365,35 @@ fn without_a_working_machine_nothing_starts() {
     assert_eq!(r.code, 78);
     assert_eq!(r.json()["missing"], json!(["seccomp:no_such_call"]));
 }
+
+#[test]
+fn a_queue_gives_every_job_a_machine() {
+    let Some(lab) = Lab::new("vm-jobs") else {
+        return;
+    };
+    let profile = lab.profile(|_| {});
+    let input = lab.dir.str("out/input");
+    for n in ["1", "2"] {
+        lab.dir
+            .write(&format!("queue/in/{n}"), &format!("input {n}\n"));
+    }
+    let (profile, queue) = (profile.to_str().unwrap(), lab.dir.str("queue"));
+    let script = format!("cat {input}; echo left > {input}.left; cat {input}.left");
+    let r = lab.call(&[
+        "jobs",
+        "--once",
+        "--profile",
+        profile,
+        "--queue",
+        &queue,
+        "--",
+        "/bin/sh",
+        "-c",
+        &script,
+    ]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    for n in ["1", "2"] {
+        let result = std::fs::read_to_string(lab.dir.path(&format!("queue/done/{n}"))).unwrap();
+        assert_eq!(result, format!("input {n}\nleft\n"));
+    }
+}

@@ -14,6 +14,8 @@ pub mod cli;
 pub mod elf;
 pub mod errno;
 #[cfg(target_os = "linux")]
+pub mod jobs;
+#[cfg(target_os = "linux")]
 pub mod landlock;
 pub mod microvm;
 pub mod plan;

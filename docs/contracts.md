@@ -592,6 +592,36 @@ lost, 124 when it reached `maxSeconds`. In probes, an existing host path that is
 absent from the machine, and any address, count as `denied`; a path that exists
 nowhere stays an `error`.
 
+#### 7.1.1 Job queue
+
+`stit-sandbox jobs --profile <file> --queue <dir> [--max-seconds N]
+[--max-result-mib N] [--once] -- <command> [args…]` starts the command anew for
+every file in `<dir>/in`, oldest first and one at a time (Linux only).
+
+| In the queue | Holds |
+|---|---|
+| `in/<name>` | a job: a regular file, name `[A-Za-z0-9._-]{1,128}` without a dot in front. Write it as `.<name>` and rename it when it is complete |
+| `running/<name>` | the input of the job being worked on |
+| `done/<name>` | the standard output of a job that ended with status 0; a newer job of the same name replaces it. Readable for the group of `done` when that directory is |
+| `failed/<name>` | the input of a job that did not: another status, longer than `--max-seconds` (3600), more output than `--max-result-mib` (64) |
+| `log/<name>` | the first 64 KiB of its standard error |
+
+The job finds its input as `input` in the profile's writable directory. The
+profile must have exactly one, must require `landlock` or `microvm`, and must not
+make any part of the queue reachable; otherwise nothing starts (status 2). When a
+job ends every process it started is killed and the directory is made anew. Started as
+root, each job also has its own System V and POSIX IPC. A directory that is not
+empty when a queue first uses it is refused.
+
+A job is started at most once: one that was running when the dispatcher stopped is
+in `failed` after the next start, and a person decides whether to move it back to
+`in`. The dispatcher works with the profile it checked at the start and ends with
+status 0 when the file is replaced; the unit
+[stit-jobs@.service](../deploy/systemd/stit-jobs@.service) starts it again with the
+new one. Status 78 means that the profile is not active on this host; no job is
+lost by it. With `--once` it works off what is there and ends, with status 1 if a
+job failed.
+
 ### 7.2 Isolation probes and evidence
 
 `stit-sandbox probe --profile <file> --probes <file>` applies the profile to

@@ -1,4 +1,4 @@
-//! Command line front end: `run`, `check`, `probe`.
+//! Command line front end: `run`, `check`, `probe`, `jobs`.
 //!
 //! stdout carries exactly one JSON document per invocation (nothing at all
 //! for a `run` that reaches `execve`); diagnostics go to stderr as one-line
@@ -41,13 +41,21 @@ USAGE:
     stit-sandbox run   --profile <file> -- <command> [args...]
     stit-sandbox check --profile <file>
     stit-sandbox probe --profile <file> --probes <file> [--connect-timeout-ms <n>]
+    stit-sandbox jobs  --profile <file> --queue <dir> [--max-seconds <n>]
+                       [--max-result-mib <n>] [--once] -- <command> [args...]
+
+jobs starts the command anew for every file in <dir>/in. The job finds it as
+\"input\" in the profile's only writable directory; its standard output becomes
+<dir>/done/<name>, its standard error <dir>/log/<name>. The input of a job that
+failed is in <dir>/failed. Linux only.
 
 A profile that requires microvm runs in a virtual machine of its own; the
 host's part is configured in /etc/stit/microvm.json ($STIT_MICROVM_CONFIG).
 
 EXIT STATUS:
     0    ok (check: nothing required is missing; probe: every probe matched)
-    1    probe: at least one result did not match its expectation
+    1    probe: at least one result did not match its expectation;
+         jobs: the queue cannot be served, or with --once a job failed
     2    usage error, unreadable or invalid profile / probes file
     70   run: the virtual machine was lost while the command ran
     78   a required mechanism is unavailable; nothing was started
@@ -71,6 +79,14 @@ pub enum Command {
         probes: PathBuf,
         connect_timeout: Duration,
     },
+    Jobs {
+        profile: PathBuf,
+        queue: PathBuf,
+        max_seconds: u64,
+        max_result_mib: u64,
+        once: bool,
+        command: Vec<OsString>,
+    },
     Help,
     Version,
 }
@@ -90,13 +106,16 @@ where
     match sub.as_str() {
         "-h" | "--help" | "help" => return Ok(Command::Help),
         "-V" | "--version" | "version" => return Ok(Command::Version),
-        "run" | "check" | "probe" => {}
+        "run" | "check" | "probe" | "jobs" => {}
         other => return Err(format!("unknown subcommand {other:?}")),
     }
 
     let mut profile: Option<PathBuf> = None;
     let mut probes: Option<PathBuf> = None;
     let mut timeout_ms: Option<u64> = None;
+    let mut queue: Option<PathBuf> = None;
+    let (mut max_seconds, mut max_result_mib) = (None, None);
+    let mut once = false;
     let mut command: Vec<OsString> = Vec::new();
     let mut saw_separator = false;
 
@@ -147,6 +166,24 @@ where
                     (None, _) => return Err("--connect-timeout-ms must be 1..=60000".into()),
                 }
             }
+            "--queue" if sub == "jobs" => {
+                let v = value("--queue")?;
+                set_once(&mut queue, "--queue", v)?;
+            }
+            "--max-seconds" | "--max-result-mib" if sub == "jobs" => {
+                let (slot, max) = if flag == "--max-seconds" {
+                    (&mut max_seconds, 7 * 86_400)
+                } else {
+                    (&mut max_result_mib, 1 << 20)
+                };
+                let n = value(flag)?.to_str().and_then(|s| s.parse::<u64>().ok());
+                match n.filter(|n| (1..=max).contains(n)) {
+                    Some(n) if slot.is_none() => *slot = Some(n),
+                    Some(_) => return Err(format!("{flag} given twice")),
+                    None => return Err(format!("{flag} must be 1..={max}")),
+                }
+            }
+            "--once" if sub == "jobs" && inline.is_none() => once = true,
             "-h" | "--help" => return Ok(Command::Help),
             other => return Err(format!("unexpected argument {other:?} for {sub}")),
         }
@@ -154,11 +191,21 @@ where
 
     let profile = profile.ok_or("--profile is required")?;
     match sub.as_str() {
-        "run" => {
+        "run" | "jobs" => {
             if !saw_separator || command.is_empty() || command[0].is_empty() {
-                return Err("run needs `-- <command> [args...]`".into());
+                return Err(format!("{sub} needs `-- <command> [args...]`"));
             }
-            Ok(Command::Run { profile, command })
+            if sub == "run" {
+                return Ok(Command::Run { profile, command });
+            }
+            Ok(Command::Jobs {
+                profile,
+                queue: queue.ok_or("--queue is required")?,
+                max_seconds: max_seconds.unwrap_or(3600),
+                max_result_mib: max_result_mib.unwrap_or(64),
+                once,
+                command,
+            })
         }
         _ if saw_separator => Err(format!("{sub} does not take a command")),
         "check" => Ok(Command::Check { profile }),
@@ -203,6 +250,28 @@ where
             Ok(p) => run(&p, &command),
             Err(code) => fail(code),
         },
+        #[cfg(target_os = "linux")]
+        Command::Jobs {
+            profile: file,
+            queue,
+            max_seconds,
+            max_result_mib,
+            once,
+            command,
+        } => {
+            let opts = crate::jobs::Options {
+                queue,
+                max_seconds,
+                max_result_bytes: max_result_mib << 20,
+                once,
+            };
+            crate::jobs::main(&file, &command, &opts)
+        }
+        #[cfg(not(target_os = "linux"))]
+        Command::Jobs { .. } => {
+            log("error", "jobs needs Linux", json!({}));
+            EXIT_INACTIVE
+        }
         Command::Probe {
             profile,
             probes,
@@ -751,7 +820,7 @@ fn log_plan(what: &str, profile: &Profile, plan: &Plan) {
     );
 }
 
-fn log(level: &str, msg: &str, fields: Value) {
+pub(crate) fn log(level: &str, msg: &str, fields: Value) {
     use std::io::Write;
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

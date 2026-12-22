@@ -1,0 +1,45 @@
+# STIT job queue, one instance per workload whose work comes in single jobs:
+#   systemctl enable --now stit-jobs@report-worker
+#
+# Every file in the queue's "in" directory is a job. The workload's program is
+# started anew for each, in the profile the policy gives it, and ends with it.
+#
+#   /etc/stit/jobs/<workload>.env             COMMAND=/usr/bin/python3 /srv/reports/app/worker.py
+#                                             optional: OPTIONS=--max-seconds=600 --max-result-mib=64
+#   /var/lib/stit/agent/profiles/<workload>.json   the signed profile, written by stit-agent
+#   /var/lib/stit-jobs/<workload>             in, running, done, failed, log
+[Unit]
+Description=STIT job queue (%i)
+After=network-online.target stit-agent.service
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+EnvironmentFile=/etc/stit/jobs/%i.env
+Environment=OPTIONS=
+ExecStart=/usr/local/bin/stit-sandbox jobs --profile /var/lib/stit/agent/profiles/%i.json --queue /var/lib/stit-jobs/%i $OPTIONS -- $COMMAND
+# The dispatcher ends when the agent installs another profile and starts
+# again with that one.
+Restart=always
+RestartSec=2s
+RestartPreventExitStatus=2 78
+StateDirectory=stit-jobs/%i
+StateDirectoryMode=0711
+UMask=0077
+# A job that is running is stopped with the service and lands in "failed".
+KillMode=control-group
+TimeoutStopSec=5s
+
+# Root, because it changes to the workload's account for every job; of root's
+# powers only those it needs. The rest of the confinement is the profile's:
+# systemd's own would apply to the workload as well and hide what is missing.
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL CAP_SYS_ADMIN
+RestrictNamespaces=ipc
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
