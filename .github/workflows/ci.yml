@@ -167,6 +167,12 @@ jobs:
         run: go build -o bin/ ./cmd/...
       - name: Test
         run: go test -race -count=1 ./...
+      - name: PHP-FPM within the limits of the policy
+        run: |
+          set -o pipefail
+          ls /usr/sbin/php-fpm* > /dev/null 2>&1 || { sudo apt-get update -q && sudo apt-get install -y -q php-fpm; } > /dev/null
+          go test -count=1 -v -run TestPHPFPMServesWithinTheLimits ./internal/sandbox/ | tee fpm.log
+          ! grep -q SKIP fpm.log
       - name: Acceptance scenarios T01-T16 (report)
         run: |
           set -o pipefail
