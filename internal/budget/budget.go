@@ -50,6 +50,20 @@ type Ledger interface {
 	Usage(ctx context.Context, now time.Time, key string, window time.Duration) (int64, error)
 }
 
+// Unlimited is a ledger that never refuses and never records, for asking what
+// the rules say: a simulation or a policy test consumes nobody's budget.
+type Unlimited struct{}
+
+// Reserve always has room.
+func (Unlimited) Reserve(context.Context, time.Time, []Reservation) (Result, error) {
+	return Result{OK: true}, nil
+}
+
+// Usage is always zero.
+func (Unlimited) Usage(context.Context, time.Time, string, time.Duration) (int64, error) {
+	return 0, nil
+}
+
 // WindowStart returns the start of the fixed window containing now.
 func WindowStart(now time.Time, window time.Duration) time.Time {
 	return now.Truncate(window)

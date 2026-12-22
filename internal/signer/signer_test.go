@@ -223,3 +223,38 @@ func TestCosignOverHTTP(t *testing.T) {
 		t.Fatalf("refusal code lost over HTTP: %v", err)
 	}
 }
+
+// A control plane that skips the tests does not get them past the signer.
+func TestCosignRunsThePolicysTests(t *testing.T) {
+	f := setup(t)
+	use := func(source string) {
+		t.Helper()
+		res, err := compile.Source("workshop", "production", []byte(source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.source, f.res = source, res
+	}
+	cosign := func() error {
+		_, err := f.s.Cosign(context.Background(), f.request(t, 10, compile.TargetEdge, f.control))
+		return err
+	}
+	use(strings.Replace(f.source, `principals: ["group:contractors"]`, `principals: ["group:visitors"]`, 1))
+	if err := cosign(); err == nil || !strings.Contains(err.Error(), "test_failed") {
+		t.Fatalf("signed with a failing test: %v", err)
+	}
+	// Without the tests it is a policy like any other, unless they are required.
+	i := strings.Index(f.source, "# What the documents above must decide.")
+	if i < 0 {
+		t.Fatal("the example changed")
+	}
+	use(f.source[:i])
+	f.s.RequireTests = true
+	if err := cosign(); err == nil || !strings.Contains(err.Error(), "requires them") {
+		t.Fatalf("signed without tests: %v", err)
+	}
+	f.s.RequireTests = false
+	if err := cosign(); err != nil {
+		t.Fatal(err)
+	}
+}

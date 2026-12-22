@@ -14,6 +14,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/brstic/stit/internal/budget"
 	"github.com/brstic/stit/internal/decision"
 	"github.com/brstic/stit/internal/policy"
 )
@@ -208,13 +209,13 @@ func evalAccess(e *decision.Engine, r decision.AccessRequest) decision.Decision 
 
 func evalRoute(ctx context.Context, e *decision.Engine, r decision.RouteRequest) decision.Decision {
 	cp := *e
-	cp.Ledger = unlimited{}
+	cp.Ledger = budget.Unlimited{}
 	return cp.AuthorizeRoute(ctx, r).Decision
 }
 
 func evalEgress(ctx context.Context, e *decision.Engine, r decision.EgressRequest) decision.Decision {
 	cp := *e
-	cp.Ledger = unlimited{}
+	cp.Ledger = budget.Unlimited{}
 	return cp.AuthorizeEgress(ctx, r).Decision
 }
 

@@ -53,11 +53,12 @@ type Draft struct {
 	Routes     []*RoutePolicy
 	Egress     []*EgressPolicy
 	Denies     []*MandatoryDeny
+	Tests      []*PolicyTest
 }
 
 // Count returns the number of documents.
 func (d *Draft) Count() int {
-	return len(d.Services) + len(d.Workloads) + len(d.Access) + len(d.Operations) + len(d.Routes) + len(d.Egress) + len(d.Denies)
+	return len(d.Services) + len(d.Workloads) + len(d.Access) + len(d.Operations) + len(d.Routes) + len(d.Egress) + len(d.Denies) + len(d.Tests)
 }
 
 type header struct {
@@ -141,6 +142,8 @@ func Parse(src []byte) (*Draft, []Issue) {
 			derr = decodeInto(raw, &d.Egress, func(m Metadata, s EgressPolicySpec) *EgressPolicy { return &EgressPolicy{m, s} })
 		case KindMandatoryDeny:
 			derr = decodeInto(raw, &d.Denies, func(m Metadata, s MandatoryDenySpec) *MandatoryDeny { return &MandatoryDeny{m, s} })
+		case KindPolicyTest:
+			derr = decodeInto(raw, &d.Tests, func(m Metadata, s PolicyTestSpec) *PolicyTest { return &PolicyTest{m, s} })
 		default:
 			fail("unknown_kind", ref, "kind %q is not part of %s", h.Kind, APIVersion)
 			continue

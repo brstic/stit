@@ -26,7 +26,7 @@ func summary(res *compile.Result) map[string]int {
 	s := res.Set
 	return map[string]int{
 		"services": len(s.Services), "workloads": len(s.Workloads), "accessPolicies": len(s.Access), "operationPolicies": len(s.Operations),
-		"routePolicies": len(s.Routes), "egressPolicies": len(s.Egress), "mandatoryDenies": len(s.Denies),
+		"routePolicies": len(s.Routes), "egressPolicies": len(s.Egress), "mandatoryDenies": len(s.Denies), "tests": compile.Cases(s),
 	}
 }
 
@@ -50,7 +50,7 @@ func (s *Server) validatePolicy(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, cerr := compile.Source(c.p.Tenant, env, []byte(b.Source))
+	res, cerr := compile.Tested(c.p.Tenant, env, []byte(b.Source))
 	if cerr != nil && !errors.Is(cerr, compile.ErrInvalid) {
 		return nil, cerr
 	}
@@ -71,7 +71,7 @@ func (s *Server) createRevision(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, cerr := compile.Source(c.p.Tenant, env, []byte(b.Source))
+	res, cerr := compile.Tested(c.p.Tenant, env, []byte(b.Source))
 	if errors.Is(cerr, compile.ErrInvalid) {
 		e := fail(http.StatusUnprocessableEntity, "policy_invalid", "the policy has errors")
 		e.Extra = map[string]any{"issues": issuesOrEmpty(res.Issues)}

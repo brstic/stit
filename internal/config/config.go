@@ -645,6 +645,9 @@ type Signer struct {
 	// must have signed (default 1). Zero is refused unless the binary runs
 	// with --dev.
 	MinApprovals *int `yaml:"minApprovals"`
+	// RequireTests refuses to sign a policy that carries no tests
+	// (PolicyTest). The tests a policy does carry always have to pass.
+	RequireTests bool `yaml:"requireTests"`
 	// MaxValidity bounds the validity window of a bundle (default 1h).
 	MaxValidity Duration `yaml:"maxValidity"`
 	// StatePath is the file in which the signer remembers what it signed.

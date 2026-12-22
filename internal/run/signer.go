@@ -75,7 +75,7 @@ func NewSigner(cfg *config.Signer) (*signer.Signer, error) {
 	if cfg.Approvals() > 0 && len(approvers) < cfg.Approvals() {
 		return nil, fmt.Errorf("minApprovals is %d but only %d approvers have keys", cfg.Approvals(), len(approvers))
 	}
-	return &signer.Signer{Key: key, Control: control, Approvers: approvers, MinApprovals: cfg.Approvals(),
+	return &signer.Signer{Key: key, Control: control, Approvers: approvers, MinApprovals: cfg.Approvals(), RequireTests: cfg.RequireTests,
 		MaxValidity: cfg.MaxValidity.D(), StatePath: cfg.StatePath}, nil
 }
 

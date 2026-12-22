@@ -272,7 +272,7 @@ given here.
 | Decision order: identity, denies, environment, service, object, quota | implemented | Phases `identity`, `mandatory`, `environment`, `service`, `object`, `quota` in [internal/decision/types.go](../internal/decision/types.go); `TestOperationDenials` |
 | An explicit deny takes precedence; without an allow the request is refused | implemented | `TestMandatoryDenyMatching`, `TestAccess` |
 | An unknown field or incompatible version is refused at publication | implemented | Strict parsing in [internal/policy/parse.go](../internal/policy/parse.go); `TestRejections`, `TestUnmarshalUnknownField` |
-| Document kinds | implemented | `Service`, `Workload`, `AccessPolicy`, `OperationPolicy`, `RoutePolicy`, `EgressPolicy`, `MandatoryDeny` (`apiVersion: stit/v1`) |
+| Document kinds | implemented | `Service`, `Workload`, `AccessPolicy`, `OperationPolicy`, `RoutePolicy`, `EgressPolicy`, `MandatoryDeny`, `PolicyTest` (`apiVersion: stit/v1`) |
 | The `OperationPolicy` example from the specification | implemented | The same fields in `OperationPolicySpec`; example in [examples/workshop/target/40-operations.yaml](../examples/workshop/target/40-operations.yaml); `TestTargetExampleCompilesClean` |
 | Grant content (issuer, audience, subject, service, operation, resource, parameter hash, intent, times, revision, key binding) | implemented | [internal/grant](../internal/grant/); [contracts.md](contracts.md) §3 |
 | An explicit algorithm list, no key selection from the request | implemented | [internal/jose](../internal/jose/); `TestStrictInputs` |
@@ -300,7 +300,7 @@ given here.
 |---|---|---|
 | The bundle carries revision, hash, target, schema version, minimum agent version, activation and expiry time | implemented | Manifest in [internal/bundle](../internal/bundle/) and [stit-core/src/bundle.rs](../agent/crates/stit-core/src/bundle.rs); `TestVectors` |
 | Signing only after approval | implemented | [internal/signer](../internal/signer/signer.go); `TestCosignRefusals` |
-| Signing only after the tests pass | partial | Validation, approvals and the management invariant are checked. Running policy tests is not a condition for signing |
+| Signing only after the tests pass | implemented | `PolicyTest` documents say what the policy must decide. The control plane runs them before it stores a revision, and the independent signer once more before it signs ([tested.go](../internal/compile/tested.go)); `requireTests` makes it refuse a policy without any; `TestPolicyTestsDecide`, `TestCosignRunsThePolicysTests` |
 | Monotonic revision, atomic replacement, confirmation with the hash or a refusal reason | implemented | `TestRejections`, `a_stale_bundle_is_rejected_and_acknowledged_as_rejected`, `TestT10OldAndUnsignedPoliciesAreNotTaken` |
 | Rollback as a new revision that preserves revocations | implemented | `TestRollbackKeepsRevocations`, `TestRollback`, `TestCosignIsMonotonicAcrossRestarts` |
 | A priority channel for urgent revocations | partial | A revocation wakes instances waiting in a long `/agent/v1/sync` poll (`TestRevocationWakesWaitingInstances`, `revocations_from_the_control_plane_close_flows_too`). The connector also accepts `POST /stit/v1/revocations` through the tunnel (`a_revocation_notice_closes_the_live_flow`), but nobody calls `Relay.Broadcast`, so that second channel does not work in practice |

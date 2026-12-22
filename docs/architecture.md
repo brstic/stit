@@ -330,6 +330,32 @@ points receive the policy source in the bundle and compile it with the same
 code, so they cannot diverge. Rust agents receive already prepared sections
 (`services`, `workloads`) and do not carry the compiler.
 
+A policy can carry its own tests. A `PolicyTest` lists questions and the
+answers expected (`allow`, `deny` with an optional reason, or `approval`), asked
+at a fixed moment and with budgets that never run out:
+
+```yaml
+apiVersion: stit/v1
+kind: PolicyTest
+metadata: {tenant: workshop, environment: production, name: private-access}
+spec:
+  cases:
+    - name: a contractor who is also a DBA stays out
+      as: {subject: kosta, groups: [dba, contractors], device: true, risk: low}
+      access: {service: orders-db, purpose: maintenance}
+      expect: deny
+      reason: mandatory_deny
+```
+
+A case asks one of `access`, `operation`, `route` and `egress`. If one comes
+out differently the revision is not stored (`test_failed`), and
+`stit policy validate --offline` says so before that. The signer runs the tests
+again, so a control plane that skips them gets no second signature; with
+`requireTests: true` it also refuses a policy that has none. The tests are part
+of the policy's hash: reviewers approve them with the rest. Enforcement points
+do not run them, so a policy in force is never dropped because of one. More
+cases: [80-tests.yaml](../examples/workshop/target/80-tests.yaml).
+
 ## 8. Policy lifecycle
 
 ```mermaid

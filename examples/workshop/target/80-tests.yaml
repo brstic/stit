@@ -1,0 +1,58 @@
+# What the documents above must decide. The tests run when the policy is
+# proposed and again before the independent signer signs it; one that fails
+# stops both.
+apiVersion: stit/v1
+kind: PolicyTest
+metadata: {tenant: workshop, environment: production, name: private-access}
+spec:
+  at: "2026-01-07T12:00:00Z"
+  cases:
+    - name: a DBA on a known device opens the orders database
+      as: {subject: mila, groups: [dba], device: true, signedInSecondsAgo: 60, risk: low}
+      access: {service: orders-db, purpose: maintenance}
+      expect: allow
+    - name: not without the device
+      as: {subject: mila, groups: [dba], signedInSecondsAgo: 60, risk: low}
+      access: {service: orders-db, purpose: maintenance}
+      expect: deny
+    - name: not an hour after signing in
+      as: {subject: mila, groups: [dba], device: true, signedInSecondsAgo: 3600, risk: low}
+      access: {service: orders-db, purpose: maintenance}
+      expect: deny
+    - name: a contractor who is also a DBA stays out
+      as: {subject: kosta, groups: [dba, contractors], device: true, signedInSecondsAgo: 60, risk: low}
+      access: {service: orders-db, purpose: maintenance}
+      expect: deny
+      reason: mandatory_deny
+---
+apiVersion: stit/v1
+kind: PolicyTest
+metadata: {tenant: workshop, environment: production, name: customers-and-support}
+spec:
+  cases:
+    - name: a customer gets the licence they paid for
+      as: {subject: c-77, roles: [customer], workload: shop-web}
+      operation: {workload: shop-web, operation: license.issue, resource: {type: purchase, id: p-1, owner: c-77, attrs: {paid: true}}}
+      expect: allow
+    - name: not the licence of somebody else's purchase
+      as: {subject: c-77, roles: [customer], workload: shop-web}
+      operation: {workload: shop-web, operation: license.issue, resource: {type: purchase, id: p-2, owner: c-78, attrs: {paid: true}}}
+      expect: deny
+    - name: not a purchase of another organisation
+      as: {subject: c-77, roles: [customer], workload: shop-web}
+      operation: {workload: shop-web, operation: license.issue, resource: {type: purchase, id: p-3, tenant: rival, owner: c-77, attrs: {paid: true}}}
+      expect: deny
+    - name: a large refund waits for the lead
+      as: {subject: sava, roles: [support], workload: orders-api}
+      operation: {workload: orders-api, operation: order.refund, amount: 600000, resource: {type: order, id: o-1, attrs: {paid: true, recipient_confirmed: true}}}
+      expect: approval
+    - name: an order page needs a sign-in
+      route: {host: shop.workshop.example, method: GET, path: /orders/o-1}
+      expect: deny
+      reason: authentication_required
+    - name: the catalogue does not
+      route: {host: shop.workshop.example, method: GET, path: /products}
+      expect: allow
+    - name: the shop has no way to the orders database
+      egress: {workload: shop-web, service: orders-db}
+      expect: deny

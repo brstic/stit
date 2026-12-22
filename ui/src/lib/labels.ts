@@ -320,6 +320,7 @@ const summaryKeys: Record<string, string> = {
   routePolicies: 'Route rules',
   egressPolicies: 'Egress rules',
   mandatoryDenies: 'Mandatory denies',
+  tests: 'Test cases passed',
 }
 export const summaryKeyLabel = (s: string) => lookup(summaryKeys, s)
 

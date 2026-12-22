@@ -24,6 +24,7 @@ const (
 	KindRoutePolicy     = "RoutePolicy"
 	KindEgressPolicy    = "EgressPolicy"
 	KindMandatoryDeny   = "MandatoryDeny"
+	KindPolicyTest      = "PolicyTest"
 )
 
 // Metadata identifies a document.
@@ -365,4 +366,100 @@ type MandatoryDenySpec struct {
 	Services   []string `yaml:"services,omitempty" json:"services,omitempty"`
 	Resources  []string `yaml:"resources,omitempty" json:"resources,omitempty"`
 	Reason     string   `yaml:"reason" json:"reason"`
+}
+
+// PolicyTest states what the policy around it must decide. It grants
+// nothing. A policy whose tests fail is not stored and not signed.
+type PolicyTest struct {
+	Metadata Metadata       `yaml:"metadata" json:"metadata"`
+	Spec     PolicyTestSpec `yaml:"spec" json:"spec"`
+}
+
+// PolicyTestSpec is the body of a PolicyTest.
+type PolicyTestSpec struct {
+	// At is the moment the cases happen (RFC 3339), so that the outcome does
+	// not depend on when the tests run. Default: DefaultTestTime.
+	At    string     `yaml:"at,omitempty" json:"at,omitempty"`
+	Cases []TestCase `yaml:"cases" json:"cases"`
+}
+
+// DefaultTestTime is a Wednesday at noon UTC.
+const DefaultTestTime = "2026-01-07T12:00:00Z"
+
+// TestCase is one question and the answer expected. Exactly one of Access,
+// Operation, Route and Egress is asked. Budgets are never exhausted.
+type TestCase struct {
+	Name      string         `yaml:"name" json:"name"`
+	As        *TestIdentity  `yaml:"as,omitempty" json:"as,omitempty"`
+	Access    *TestAccess    `yaml:"access,omitempty" json:"access,omitempty"`
+	Operation *TestOperation `yaml:"operation,omitempty" json:"operation,omitempty"`
+	Route     *TestRoute     `yaml:"route,omitempty" json:"route,omitempty"`
+	Egress    *TestEgress    `yaml:"egress,omitempty" json:"egress,omitempty"`
+	// Expect is allow, deny or approval (allowed once somebody approves).
+	Expect string `yaml:"expect" json:"expect"`
+	// Reason is the reason code expected with deny; empty accepts any.
+	Reason string `yaml:"reason,omitempty" json:"reason,omitempty"`
+}
+
+// TestIdentity is a signed-in caller. Without one the caller is anonymous.
+type TestIdentity struct {
+	Subject string `yaml:"subject" json:"subject"`
+	// Tenant is the caller's organisation, by default the policy's own.
+	Tenant string   `yaml:"tenant,omitempty" json:"tenant,omitempty"`
+	Groups []string `yaml:"groups,omitempty" json:"groups,omitempty"`
+	Roles  []string `yaml:"roles,omitempty" json:"roles,omitempty"`
+	Agent  string   `yaml:"agent,omitempty" json:"agent,omitempty"`
+	// Workload is the application that calls with its own identity.
+	Workload string `yaml:"workload,omitempty" json:"workload,omitempty"`
+	// Device says that the caller proved a registered device.
+	Device bool `yaml:"device,omitempty" json:"device,omitempty"`
+	// SignedInSecondsAgo is the age of the sign-in.
+	SignedInSecondsAgo int `yaml:"signedInSecondsAgo,omitempty" json:"signedInSecondsAgo,omitempty"`
+	// Risk is low, medium or high. Empty means no signal.
+	Risk string `yaml:"risk,omitempty" json:"risk,omitempty"`
+}
+
+// TestAccess asks for a session to a private service.
+type TestAccess struct {
+	Service string `yaml:"service" json:"service"`
+	Purpose string `yaml:"purpose,omitempty" json:"purpose,omitempty"`
+}
+
+// TestOperation asks for a business operation on one object.
+type TestOperation struct {
+	Workload  string       `yaml:"workload" json:"workload"`
+	Operation string       `yaml:"operation" json:"operation"`
+	Resource  TestResource `yaml:"resource" json:"resource"`
+	Amount    int64        `yaml:"amount,omitempty" json:"amount,omitempty"`
+}
+
+// TestResource is the object as its owner's database would describe it.
+type TestResource struct {
+	Type string `yaml:"type" json:"type"`
+	ID   string `yaml:"id,omitempty" json:"id,omitempty"`
+	// Missing says that there is no such object.
+	Missing bool `yaml:"missing,omitempty" json:"missing,omitempty"`
+	// Tenant is the organisation of the object, by default the policy's own.
+	Tenant string `yaml:"tenant,omitempty" json:"tenant,omitempty"`
+	Owner  string `yaml:"owner,omitempty" json:"owner,omitempty"`
+	// Attrs are the facts the checks look at, such as paid or refunded.
+	Attrs map[string]bool `yaml:"attrs,omitempty" json:"attrs,omitempty"`
+}
+
+// TestRoute sends a public HTTP request.
+type TestRoute struct {
+	Host   string `yaml:"host" json:"host"`
+	Method string `yaml:"method" json:"method"`
+	Path   string `yaml:"path" json:"path"`
+}
+
+// TestEgress opens a connection from a workload to a service or a host.
+type TestEgress struct {
+	Workload string `yaml:"workload" json:"workload"`
+	Service  string `yaml:"service,omitempty" json:"service,omitempty"`
+	Host     string `yaml:"host,omitempty" json:"host,omitempty"`
+	IP       string `yaml:"ip,omitempty" json:"ip,omitempty"`
+	Port     int    `yaml:"port,omitempty" json:"port,omitempty"`
+	Method   string `yaml:"method,omitempty" json:"method,omitempty"`
+	Path     string `yaml:"path,omitempty" json:"path,omitempty"`
 }

@@ -37,6 +37,7 @@ import (
 	"github.com/brstic/stit/internal/dsse"
 	"github.com/brstic/stit/internal/jose"
 	"github.com/brstic/stit/internal/keys"
+	"github.com/brstic/stit/internal/policy"
 	"github.com/brstic/stit/internal/revocation"
 	"github.com/brstic/stit/internal/strictjson"
 )
@@ -121,6 +122,9 @@ type Signer struct {
 	// MinApprovals is how many distinct reviewers (other than the author)
 	// must have signed. Zero disables the check; do that only in a lab.
 	MinApprovals int
+	// RequireTests refuses a policy that carries no PolicyTest. Tests a policy
+	// does carry must pass in any case.
+	RequireTests bool
 	// MaxValidity bounds notAfter - notBefore.
 	MaxValidity time.Duration
 	// StatePath is where the signer remembers what it signed. Empty keeps the
@@ -234,9 +238,17 @@ func (s *Signer) Cosign(_ context.Context, req Request) (*dsse.Envelope, error) 
 	}
 
 	// The content must be exactly what the source compiles to.
-	res, err := compile.Source(m.Tenant, m.Environment, []byte(req.Source))
+	res, err := compile.Tested(m.Tenant, m.Environment, []byte(req.Source))
 	if err != nil {
+		for _, i := range res.Issues {
+			if i.Severity == policy.SeverityError {
+				return nil, refuse(CodeSource, "%s: %s", i.Code, i.Message)
+			}
+		}
 		return nil, refuse(CodeSource, "%v", err)
+	}
+	if s.RequireTests && compile.Cases(res.Set) == 0 {
+		return nil, refuse(CodeSource, "the policy has no tests (PolicyTest) and this signer requires them")
 	}
 	var content compile.Content
 	if err := json.Unmarshal(m.Content, &content); err != nil {

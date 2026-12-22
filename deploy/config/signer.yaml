@@ -43,6 +43,10 @@ approvers:
 # 0 is accepted only with --dev.
 minApprovals: 1
 
+# Sign only a policy that carries tests (PolicyTest documents). The tests a
+# policy does carry have to pass whatever is set here.
+# requireTests: true
+
 # Upper bound of a bundle's validity window (default 1h). Must not be below
 # the control plane's bundleTTL.
 # maxValidity: 1h

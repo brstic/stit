@@ -2755,6 +2755,7 @@ components:
         routePolicies: {type: integer}
         egressPolicies: {type: integer}
         mandatoryDenies: {type: integer}
+        tests: {type: integer, description: Test cases that passed}
     PolicyBody:
       type: object
       additionalProperties: false

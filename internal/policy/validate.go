@@ -129,6 +129,7 @@ var genericOperation = regexp.MustCompile(`^(sql|exec|shell|raw|eval|query|comma
 // Maximum values the platform enforces regardless of tenant policy.
 const (
 	MaxOperationTTLSeconds   = 300
+	MaxTestCases             = 500
 	MaxSessionSeconds        = 12 * 3600
 	MaxCriticalSessionSecond = 3600
 )
@@ -212,6 +213,13 @@ func Compile(tenant, environment string, d *Draft) (*Set, []Issue) {
 		}
 		if ok {
 			c.set.Denies = append(c.set.Denies, m)
+		}
+	}
+	for _, t := range d.Tests {
+		ref, ok := meta(KindPolicyTest, t.Metadata)
+		c.test(ref, t)
+		if ok {
+			c.set.Tests = append(c.set.Tests, t)
 		}
 	}
 	for _, a := range d.Access {
@@ -738,6 +746,65 @@ func (c *compiler) route(ref string, r *RoutePolicy, keys map[string]string) {
 		}
 		if u := rt.Upload; u != nil && (u.MaxBytes < 1 || len(u.ContentTypes) == 0) {
 			c.err("missing_limits", rref, "upload needs maxBytes and contentTypes")
+		}
+	}
+}
+
+// test checks the form of a PolicyTest. Whether its cases hold is for the
+// decision engine to say (compile.Tested).
+func (c *compiler) test(ref string, t *PolicyTest) {
+	if t.Spec.At != "" {
+		if _, err := time.Parse(time.RFC3339, t.Spec.At); err != nil {
+			c.err("invalid_value", ref, "at must be a time such as %s", DefaultTestTime)
+		}
+	}
+	if len(t.Spec.Cases) == 0 {
+		c.err("missing_field", ref, "at least one case is required")
+	}
+	if len(t.Spec.Cases) > MaxTestCases {
+		c.err("invalid_value", ref, "more than %d cases", MaxTestCases)
+	}
+	names := map[string]bool{}
+	for _, tc := range t.Spec.Cases {
+		cref := ref + " case " + strconv.Quote(tc.Name)
+		if strings.TrimSpace(tc.Name) == "" || len(tc.Name) > 200 || names[tc.Name] {
+			c.err("invalid_value", cref, "every case needs a name of its own")
+		}
+		names[tc.Name] = true
+		asked := 0
+		for _, is := range []bool{tc.Access != nil, tc.Operation != nil, tc.Route != nil, tc.Egress != nil} {
+			if is {
+				asked++
+			}
+		}
+		if asked != 1 {
+			c.err("invalid_value", cref, "exactly one of access, operation, route and egress is required")
+		}
+		switch tc.Expect {
+		case "allow", "deny":
+		case "approval":
+			if tc.Operation == nil {
+				c.err("invalid_value", cref, "only an operation can need an approval")
+			}
+		default:
+			c.err("invalid_value", cref, "expect must be allow, deny or approval (got %q)", tc.Expect)
+		}
+		if tc.Reason != "" && tc.Expect != "deny" {
+			c.err("invalid_value", cref, "a reason goes with expect: deny")
+		}
+		if as := tc.As; as != nil {
+			if as.Subject == "" {
+				c.err("missing_field", cref, "as.subject is required")
+			}
+			if as.Risk != "" {
+				c.enum(cref, "as.risk", as.Risk, enumRisk)
+			}
+			if as.SignedInSecondsAgo < 0 {
+				c.err("invalid_value", cref, "as.signedInSecondsAgo must not be negative")
+			}
+			if tc.Egress != nil {
+				c.err("invalid_value", cref, "egress is decided for the workload; it has no caller")
+			}
 		}
 	}
 }

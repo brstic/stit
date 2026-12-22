@@ -18,6 +18,7 @@ type Set struct {
 	Routes     []*RoutePolicy
 	Egress     map[string]*EgressPolicy // by workload
 	Denies     []*MandatoryDeny
+	Tests      []*PolicyTest
 }
 
 // ServiceNames returns service names in sorted order.

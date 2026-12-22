@@ -345,7 +345,12 @@ func TestReleaseThatExceedsTheLimitsIsRefused(t *testing.T) {
 			t.Errorf("%s: %d %s", name, r.Status, r.Raw)
 		}
 	}
-	src := string(examples.Workshop("target"))
+	// Without the policy's own tests, which would refuse the second one first:
+	// whoever writes the policy also writes those, but not the limits.
+	src, _, ok := strings.Cut(string(examples.Workshop("target")), "# What the documents above must decide.")
+	if !ok {
+		t.Fatal("the example changed")
+	}
 	for _, c := range []struct{ name, src, want string }{
 		{"a person", src + "\n---\napiVersion: stit/v1\nkind: AccessPolicy\nmetadata: {tenant: workshop, environment: production, name: orders-db-everyone}\nspec: {service: orders-db, principals: [\"group:ops\"], purposes: [maintenance], maxSessionSeconds: 600, requireDevice: true, onDependencyFailure: deny}\n", "group:ops would be given service orders-db"},
 		{"a workload", strings.Replace(src, "    - {service: license-broker, purpose: \"licence issuance\"}", "    - {service: license-broker, purpose: \"licence issuance\"}\n    - {service: orders-db}", 1), "workload:shop-web would be given service orders-db"},

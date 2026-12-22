@@ -113,7 +113,7 @@ func (s *Server) simulate(c *reqCtx) (*response, error) {
 	err = s.tx(c, func(tx store.Tx) error {
 		var cand *decision.Engine
 		if b.Source != "" {
-			res, cerr := compile.Source(c.p.Tenant, env, []byte(b.Source))
+			res, cerr := compile.Tested(c.p.Tenant, env, []byte(b.Source))
 			if cerr != nil {
 				e := fail(http.StatusUnprocessableEntity, "policy_invalid", "the candidate has errors")
 				e.Extra = map[string]any{"issues": issuesOrEmpty(res.Issues)}

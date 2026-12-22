@@ -160,6 +160,10 @@ func hashSet(set *policy.Set) (string, error) {
 	for _, d := range set.Denies {
 		docs = append(docs, doc{policy.KindMandatoryDeny, d.Metadata.Name, d})
 	}
+	// Reviewers approve the tests together with what they test.
+	for _, t := range set.Tests {
+		docs = append(docs, doc{policy.KindPolicyTest, t.Metadata.Name, t})
+	}
 	raw, err := json.Marshal(map[string]any{"tenant": set.Tenant, "environment": set.Environment, "documents": docs})
 	if err != nil {
 		return "", err

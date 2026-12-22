@@ -190,6 +190,9 @@ func printSummary(e *Env, m map[string]any) {
 	}
 	e.outf("  %d services, %d workloads, %d access, %d operation, %d route, %d egress policies, %d mandatory denies\n",
 		num(sum, "services"), num(sum, "workloads"), num(sum, "accessPolicies"), num(sum, "operationPolicies"), num(sum, "routePolicies"), num(sum, "egressPolicies"), num(sum, "mandatoryDenies"))
+	if n := num(sum, "tests"); n > 0 {
+		e.outf("  %d test cases passed\n", n)
+	}
 }
 
 func policyValidate(e *Env, args []string) error {
@@ -210,7 +213,7 @@ func policyValidate(e *Env, args []string) error {
 		if *tenant == "" {
 			return usagef("--offline needs --tenant")
 		}
-		res, cerr := compile.Source(*tenant, u.env, []byte(src))
+		res, cerr := compile.Tested(*tenant, u.env, []byte(src))
 		if cerr != nil && !errors.Is(cerr, compile.ErrInvalid) {
 			return cerr
 		}
@@ -221,6 +224,9 @@ func policyValidate(e *Env, args []string) error {
 			return &exitError{code: 1, msg: "the policy has errors"}
 		}
 		e.outf("valid: %s\n", res.Hash)
+		if n := compile.Cases(res.Set); n > 0 {
+			e.outf("  %d test cases passed\n", n)
+		}
 		return nil
 	}
 	s, err := open(e, &u)
