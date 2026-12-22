@@ -1,6 +1,7 @@
 name: release
 
-# Builds the release binaries for linux/amd64, writes an SBOM, and signs
+# Builds the release binaries for linux/amd64 and the `stit` command for macOS,
+# Windows and Linux on arm64 too, writes an SBOM, and signs
 # every artifact with Sigstore (keyless: the signing certificate names this
 # workflow, and the signature is recorded in Sigstore's public transparency
 # log). A tag v* also publishes a GitHub release; a manual run only uploads
@@ -41,6 +42,12 @@ jobs:
           version="${GITHUB_REF_NAME}"
           for c in stit stit-control stit-signer stit-relay stit-gateway stit-broker stit-egress stit-license-signer; do
             CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/brstic/stit/internal/run.Version=${version}" -o "dist/$c" "./cmd/$c"
+          done
+          # The command of people runs on their computers.
+          for t in darwin/arm64 darwin/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            os=${t%/*} arch=${t#*/} ext=
+            if [ "$os" = windows ]; then ext=.exe; fi
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X github.com/brstic/stit/internal/run.Version=${version}" -o "dist/stit-$os-$arch$ext" ./cmd/stit
           done
           (cd extauthz && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/stit-extauthz ./cmd/stit-extauthz)
           (cd sqlproxy && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/stit-sqlproxy ./cmd/stit-sqlproxy)
@@ -152,7 +159,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: stit-${{ github.ref_name }}-linux-amd64
+          name: stit-${{ github.ref_name }}
           path: dist
           if-no-files-found: error
 
@@ -171,7 +178,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: stit-${{ github.ref_name }}-linux-amd64
+          name: stit-${{ github.ref_name }}
           path: dist
       - name: GitHub release
         env:
