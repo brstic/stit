@@ -163,7 +163,10 @@ fn the_helper_applies_for_the_agents_account_only() {
         eprintln!("SKIP: needs root and nft");
         return;
     };
-    let dir = TempDir::new("nethelper-root");
+    // In /tmp: the other accounts must get as far as the socket, so that it is
+    // the socket and the helper that stop them.
+    let dir = TempDir(format!("/tmp/stit-nethelper-root-{}", std::process::id()).into());
+    std::fs::create_dir_all(dir.path()).unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
     let signers = Signers::new();
     let now = std::time::SystemTime::now()
