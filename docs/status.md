@@ -382,9 +382,9 @@ helper modules.
 | Specification item | Status | Evidence or reason |
 |---|---|---|
 | Regional access availability 99.95% | not implemented | There is no availability measurement. `TestT15ZoneOutageAccess` only shows that a synthetic session gets through when one of three zones disappears |
-| Added HTTP decision latency p95 up to 5 ms, p99 up to 15 ms | partial | `BenchmarkAuthorizeRoute` measures the decision. A comparison with the same route without STIT does not exist |
+| Added HTTP decision latency p95 up to 5 ms, p99 up to 15 ms | implemented | `TestAddedLatencyOfTheGateway` sends the same request to the same application straight and through the gateway, and fails above the limits: 0.19 ms added at p95 and 0.18 ms at p99 on one Mac over loopback (4,000 requests each way, a route without sign-in). Not measured on a network |
 | Local evaluation p99 up to 3 ms | implemented | `TestEvaluationLatency` fails above 3 ms (5,000 evaluations, one machine) |
-| Critical revocation p99 up to 10 s | partial | `TestT15ZoneOutageAccess` and `TestT09…` require the flow to be cut within 10 s. That is one sample per run, not p99 |
+| Critical revocation p99 up to 10 s | implemented | `TestRevocationReachesTheFlowInTime`: 200 revocations, from the operator's request to the end of the open flow at the client; p50 95 ms, p99 127 ms on one Mac with everything on loopback. The time a real network adds is not in it |
 | A cut-off critical connector: at most 60 s | implemented | `lease.MaxTTL` is 60 s at the issuer and the verifier; `TestT10ControlLinkLost`, `TestLease`, `critical_services_need_a_lease` |
 | Regional recovery: RTO 30 min, RPO 5 min | partial | [recovery.md](recovery.md) is the procedure; `TestDatabaseFailoverLosesNothingConfirmed` measures it with two PostgreSQL servers (no confirmed write lost with a synchronous standby), `TestDatabaseFailoverThatLostWritesIsNoticed` shows that lost writes are noticed. Not drilled across real regions |
 | Binding operations without a double effect | implemented | `TestT06OneGrantOneBindingResult`, `TestT14InterruptedIssuanceYieldsOneLicense`, `TestT15ZoneOutageKeepsConfirmedObligations` |

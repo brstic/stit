@@ -171,7 +171,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p report
-          STIT_REPORT_DIR=$PWD/report go test -count=1 -v -run 'TestT[0-9][0-9]' \
+          STIT_REPORT_DIR=$PWD/report go test -count=1 -v -run 'TestT[0-9][0-9]|TestRevocationReachesTheFlowInTime|TestAddedLatencyOfTheGateway' \
             ./internal/lab/ ./internal/control/ ./internal/gateway/ | tee report/go.log
           {
             echo '```'
