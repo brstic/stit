@@ -28,6 +28,11 @@ impl Out {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+const LIBC: &str = "/lib/x86_64-linux-gnu/libc.so.6";
+#[cfg(not(target_arch = "x86_64"))]
+const LIBC: &str = "/lib/aarch64-linux-gnu/libc.so.6";
+
 struct Lab {
     dir: Scratch,
     config: Value,
@@ -74,7 +79,7 @@ impl Lab {
             "workload": "job", "profile": "ephemeral",
             "require": ["no_new_privs", "rlimits", "landlock", "seccomp", "microvm"],
             "fs": {
-                "readOnly": [self.dir.str("app"), "/lib/x86_64-linux-gnu/libc.so.6", "/proc", "/dev/zero"],
+                "readOnly": [self.dir.str("app"), LIBC, "/proc", "/dev/zero"],
                 "readWrite": [self.dir.str("out"), "/dev/null"],
                 "execute": ["/bin/sh", "/bin/cat", "/bin/uname", "/bin/sleep", "/usr/bin/head"],
             },
@@ -92,6 +97,12 @@ impl Lab {
 
     fn command(&self) -> Command {
         let config = self.dir.write("microvm.json", &self.config.to_string());
+        {
+            // With a umask of 002 the launcher would refuse it, rightly.
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::Permissions::from_mode(0o644);
+            std::fs::set_permissions(&config, mode).unwrap();
+        }
         let mut c = Command::new(BIN);
         c.env("STIT_MICROVM_CONFIG", config);
         c

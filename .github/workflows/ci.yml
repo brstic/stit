@@ -211,14 +211,28 @@ jobs:
           bin=$(cargo test -p stit-sandbox --test microvm --no-run --message-format=json \
             | jq -r 'select(.executable != null and .target.name == "microvm") | .executable')
           sudo -E "$bin" --nocapture --test-threads=1 2>&1 | tee -a vm.log
-          # As under the host agent's unit: umask 077 and few capabilities.
+          # As under the host agent's unit: umask 077 and few capabilities. The
+          # agent serves no job queue; that is another unit, tried below.
           caps="$(sed -n 's/^CapabilityBoundingSet=//p' ../deploy/systemd/stit-agent.service ../deploy/systemd/stit-agent.service.d/microvm.conf | tr '\n' ' ')"
           sudo systemd-run --wait --pipe --quiet -p UMask=0077 -p RestrictNamespaces=yes -p LockPersonality=yes \
             -p RestrictRealtime=yes -p SystemCallArchitectures=native -p "CapabilityBoundingSet=$caps" \
-            -E STIT_MICROVM_CONFIG="$STIT_MICROVM_CONFIG" "$bin" --nocapture --test-threads=1 2>&1 | tee -a vm.log
-          [ "$(grep -c '^test result: ok. 9 passed' vm.log)" = 3 ]
+            -E STIT_MICROVM_CONFIG="$STIT_MICROVM_CONFIG" "$bin" --nocapture --test-threads=1 --skip a_queue 2>&1 | tee -a vm.log
+          [ "$(grep -c '^test result: ok. 9 passed' vm.log)" = 2 ]
+          [ "$(grep -c '^test result: ok. 8 passed' vm.log)" = 1 ]
           if grep -q SKIP vm.log; then echo "the machines did not run"; exit 1; fi
           grep "one job" vm.log >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: T04 and T16 under the ephemeral profile, as the job queue's service
+        run: |
+          set -o pipefail
+          (cd agent && cargo build --release -p stit-sandbox)
+          CGO_ENABLED=0 go test -c -o /tmp/lab.test ./internal/lab
+          cd internal/lab
+          sudo STIT_MICROVM_CONFIG=/etc/stit/microvm.json STIT_SANDBOX_BIN="$GITHUB_WORKSPACE/agent/target/release/stit-sandbox" \
+            /tmp/lab.test -test.v -test.run TestScenariosForEphemeralJobs | tee /tmp/ephemeral.log
+          ! grep -q SKIP /tmp/ephemeral.log
 
   control:
     name: Go services and acceptance scenarios

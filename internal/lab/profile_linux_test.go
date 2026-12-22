@@ -158,7 +158,7 @@ func application(addr string) error {
 // and T04 (taken over). The others are decided by the gateway, the broker,
 // the connector and the control plane, on which a workload's profile has no
 // influence. The ephemeral profile has no network and serves nobody; its T04
-// and T16 are stit-sandbox's tests microvm.rs and jobs.rs.
+// and T16 are TestScenariosForEphemeralJobs.
 //
 // Both profiles use all the kernel has. They differ on a host that lacks
 // something: the compatible one starts with less, the isolated one does not.
