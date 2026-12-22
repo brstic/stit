@@ -77,13 +77,20 @@ var harnessUsers = []struct {
 
 // NewHarness builds a harness on the given store (memory when nil).
 func NewHarness(st store.Store, start time.Time) *Harness {
+	return NewInstallation(st, start, 11)
+}
+
+// NewInstallation is a harness whose platform keys are made from seed (six in
+// a row), so that two of them are as separate as two real installations. The
+// people and their devices are the same.
+func NewInstallation(st store.Store, start time.Time, seed byte) *Harness {
 	if st == nil {
 		st = store.NewMemory()
 	}
 	h := &Harness{Store: st, now: start, Tokens: authn.Static{}, Devices: map[string]ed25519.PrivateKey{}, Anchor: &audit.MemoryAnchor{}}
-	k := Keys{Grant: keys.FromSeed(keys.Grant, 11), Lease: keys.FromSeed(keys.Lease, 12), Revocation: keys.FromSeed(keys.Revocation, 13),
-		Bundle: keys.FromSeed(keys.Bundle, 14), Audit: keys.FromSeed(keys.Audit, 15)}
-	cosign := keys.FromSeed(keys.Cosign, 16)
+	k := Keys{Grant: keys.FromSeed(keys.Grant, seed), Lease: keys.FromSeed(keys.Lease, seed+1), Revocation: keys.FromSeed(keys.Revocation, seed+2),
+		Bundle: keys.FromSeed(keys.Bundle, seed+3), Audit: keys.FromSeed(keys.Audit, seed+4)}
+	cosign := keys.FromSeed(keys.Cosign, seed+5)
 	h.Signer = &signer.Signer{Key: cosign, Control: map[string]ed25519.PublicKey{k.Bundle.ID: k.Bundle.Public()}, Approvers: map[string][]ed25519.PublicKey{},
 		MinApprovals: 1, Clock: h.Now}
 	for i, u := range harnessUsers {

@@ -58,6 +58,9 @@ type Options struct {
 	LeaseTTL time.Duration
 	// Edit may change the policy source before it is released.
 	Edit func(source string) string
+	// seed makes the platform keys; two labs with the same one are the same
+	// installation. Default 11.
+	seed byte
 	// RelaySetupTimeout bounds handshakes and connector answers at the
 	// relays (zero keeps the product default).
 	RelaySetupTimeout time.Duration
@@ -372,6 +375,9 @@ func New(o Options) (*Lab, error) {
 	if o.Store == nil {
 		o.Store = store.NewMemory()
 	}
+	if o.seed == 0 {
+		o.seed = 11
+	}
 	if len(o.Zones) == 0 {
 		o.Zones = []string{"zone-a", "zone-b"}
 	}
@@ -386,7 +392,7 @@ func New(o Options) (*Lab, error) {
 		}
 	}()
 	l.opts = o
-	h := control.NewHarness(o.Store, time.Now())
+	h := control.NewInstallation(o.Store, time.Now(), o.seed)
 	l.H = h
 	ca, err := identity.NewCA(TrustDomain, 24*time.Hour)
 	if err != nil {

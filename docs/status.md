@@ -328,8 +328,8 @@ Most control plane entities are JSON documents in the `documents` table
 | `tenant_id` in every table and composite foreign keys | implemented | Migration; `TestRowLevelSecurity` |
 | Separate DB roles | implemented | Role `stit_app` (`NOBYPASSRLS`), `FORCE ROW LEVEL SECURITY`; `TestRowLevelSecurity`, `TestAppendOnly` |
 | Separation of cache, queues and search per organisation | partial | The broker cache and the pool are tested. Search and object storage do not exist as components |
-| Separation of backups and exports | partial | An export is a document of its own organisation with an owner, listed columns and an end (`TestExportIsBoundedAndExpires`), in the same database as the orders. Backups are a deployment matter |
-| A separate database, KMS key and instance for stricter customers | partial | A separate installation is possible, with its own keys in its own Vault transit mount |
+| Separation of backups and exports | implemented | An export is a document of its own organisation with an owner, listed columns and an end (`TestExportIsBoundedAndExpires`), in the same database as the orders. [tenant-backup.sh](../scripts/tenant-backup.sh) backs up one organisation under row security, so that the database leaves out the others, and restores it into an empty installation ([recovery.md](recovery.md)): `TestBackupOfOneOrganisation`. The file is not encrypted by STIT |
+| A separate database, KMS key and instance for stricter customers | implemented | As an installation of their own, with its own CA, database and keys, in its own Vault transit mount if wanted ([recovery.md](recovery.md)); an organisation moves there with its backup. `TestInstallationsTrustNothingOfEachOther`: with the same names in both, a grant, a connector's and an application's certificate of one are refused in the other. Within one installation organisations share the database and the platform keys |
 
 ### §8.2 API v1
 

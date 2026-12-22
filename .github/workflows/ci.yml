@@ -555,6 +555,15 @@ jobs:
           go test -race -count=1 -v -run TestDatabaseFailover ./internal/lab/ | tee drill.log
           if grep -q -- "--- SKIP" drill.log; then echo "the drill did not run"; exit 1; fi
           grep "database lost" drill.log >> "$GITHUB_STEP_SUMMARY"
+      - name: Backup of one organisation
+        run: |
+          set -o pipefail
+          export STIT_PG_BINDIR=$(ls -d /usr/lib/postgresql/*/bin | tail -1)
+          "$STIT_PG_BINDIR/initdb" -D "$RUNNER_TEMP/pg" -U owner -A trust > /dev/null
+          "$STIT_PG_BINDIR/pg_ctl" -D "$RUNNER_TEMP/pg" -w -o "-p 54991 -c listen_addresses=127.0.0.1 -c unix_socket_directories=" -l "$RUNNER_TEMP/pg.log" start
+          STIT_TEST_DATABASE_URL="postgres://owner@127.0.0.1:54991/postgres?sslmode=disable" \
+            go test -count=1 -v -run TestBackupOfOneOrganisation ./internal/store/ | tee backup.log
+          ! grep -q -- "--- SKIP" backup.log
 
   load:
     name: Reference load (Linux, 20,000 flows)
