@@ -92,6 +92,14 @@ secrets:
 # backendTimeout: 30s
 
 
+# Whom to tell about a weakness: served as /.well-known/security.txt on every
+# host of the policy. After "expires" it is not served any more, so that nobody
+# writes to an address that is no longer read; at most a year is usual.
+# securityTxt:
+#   contact: ["https://shop.example/security", "mailto:security@shop.example"]
+#   expires: 2027-06-30
+#   policy: https://shop.example/security-policy
+#   languages: [sr, en]
 
 # Run as the ext_authz service of an Envoy in front of the application
 # instead of proxying (see deploy/envoy/envoy.yaml). The gateway decides;

@@ -317,6 +317,7 @@ helloInterval: 5s
 }
 
 const gatewayYAML = `
+securityTxt: {contact: ["mailto:security@shop.example"], expires: 2027-06-30, languages: [sr, en]}
 trustDomain: stit.example
 tenant: workshop
 environment: production
@@ -375,6 +376,14 @@ func TestGateway(t *testing.T) {
 		"bad scheme":          func(c *Gateway) { c.Scheme = "gopher" },
 		"no name":             func(c *Gateway) { c.Name = "" },
 		"half tls":            func(c *Gateway) { c.TLS.Key = "" },
+		"no contact":          func(c *Gateway) { c.SecurityTxt.Contact = nil },
+		"contact not a URI":   func(c *Gateway) { c.SecurityTxt.Contact = []string{"security@shop.example"} },
+		"a second line": func(c *Gateway) {
+			c.SecurityTxt.Contact = []string{"mailto:a@shop.example\nPolicy: https://evil.example"}
+		},
+		"policy over http":    func(c *Gateway) { c.SecurityTxt.Policy = "http://shop.example/policy" },
+		"no last day":         func(c *Gateway) { c.SecurityTxt.Expires = "soon" },
+		"security.txt, Envoy": func(c *Gateway) { c.ExtAuthz = true },
 	}
 	for name, edit := range bad {
 		c := load()

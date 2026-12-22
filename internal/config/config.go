@@ -1031,7 +1031,54 @@ type Gateway struct {
 	// XDS makes stit-extauthz also serve Envoy its configuration, rendered
 	// from the verified policy. stit-gateway refuses it.
 	XDS *XDS `yaml:"xds"`
+	// SecurityTxt is served as /.well-known/security.txt (RFC 9116) on every
+	// host of the policy.
+	SecurityTxt *SecurityTxt `yaml:"securityTxt"`
 }
+
+// SecurityTxt says whom to tell about a weakness. Every address is a URI:
+// https://, mailto: or tel:.
+type SecurityTxt struct {
+	Contact []string `yaml:"contact"`
+	// Expires is the day until which somebody vouches that this is right.
+	Expires    string   `yaml:"expires"`
+	Policy     string   `yaml:"policy"`
+	Encryption string   `yaml:"encryption"`
+	Languages  []string `yaml:"languages"`
+}
+
+func (s *SecurityTxt) check(p *problems) {
+	if len(s.Contact) == 0 {
+		p.add("securityTxt.contact must name at least one address")
+	}
+	uri := func(field, v string, schemes ...string) {
+		u, err := url.Parse(v)
+		if err != nil || !slices.Contains(schemes, u.Scheme) || u.Host == "" && u.Opaque == "" || strings.ContainsAny(v, " \r\n") {
+			p.add("securityTxt.%s must be a URI (%s), got %q", field, strings.Join(schemes, ", "), v)
+		}
+	}
+	for _, c := range s.Contact {
+		uri("contact", c, "https", "mailto", "tel")
+	}
+	if s.Policy != "" {
+		uri("policy", s.Policy, "https")
+	}
+	if s.Encryption != "" {
+		uri("encryption", s.Encryption, "https", "dns", "openpgp4fpr")
+	}
+	for _, l := range s.Languages {
+		if !languageTag.MatchString(l) {
+			p.add("securityTxt.languages: %q is not a language tag", l)
+		}
+	}
+	// A date in the past is not an error: a gateway must not fail to start
+	// over it. The file is no longer served then.
+	if _, err := time.Parse(time.DateOnly, s.Expires); err != nil {
+		p.add("securityTxt.expires must be a day, as in 2027-06-30")
+	}
+}
+
+var languageTag = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
 
 // SQLProxy configures stit-sqlproxy.
 type SQLProxy struct {
@@ -1166,6 +1213,12 @@ func (c *Gateway) Validate() error {
 		}
 		if !IsLoopback(c.Listen) {
 			p.add("listen must be on loopback, next to Envoy, when xds is configured")
+		}
+	}
+	if c.SecurityTxt != nil {
+		c.SecurityTxt.check(&p)
+		if c.ExtAuthz {
+			p.add("securityTxt is served by the gateway itself, not with extAuthz: Envoy forwards the request")
 		}
 	}
 	if (c.Quarantine.Dir == "") != (c.Quarantine.Published == "") {

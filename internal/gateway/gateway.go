@@ -75,6 +75,9 @@ type Gateway struct {
 	// instead of being forwarded. Envoy forwards it. See DecideOnly in
 	// docs/contracts.md for what this mode cannot check.
 	DecideOnly bool
+	// SecurityTxt tells finders of a weakness whom to write to. Nil leaves
+	// the address to the application.
+	SecurityTxt *SecurityTxt
 
 	mu     sync.Mutex
 	counts map[string]int64
@@ -312,6 +315,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	x.tenant, x.act = act.Set.Tenant, act
+	if g.serveSecurityTxt(x) {
+		return
+	}
 
 	// Identity. A token that is present must verify; a bad token is never
 	// downgraded to an anonymous request.

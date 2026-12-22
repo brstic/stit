@@ -147,6 +147,19 @@ func BuildGateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, l
 	if gw.Scheme == "" {
 		gw.Scheme = "https"
 	}
+	if t := cfg.SecurityTxt; t != nil {
+		day, err := time.Parse(time.DateOnly, t.Expires)
+		if err != nil {
+			return nil, err
+		}
+		gw.SecurityTxt = &gateway.SecurityTxt{Contact: t.Contact, Expires: day, Policy: t.Policy, Encryption: t.Encryption, Languages: t.Languages}
+		switch left := time.Until(day); {
+		case left <= 0:
+			log.Warn("securityTxt has expired and is not served: check the contacts and set a new day", "expires", t.Expires)
+		case left < 30*24*time.Hour:
+			log.Warn("securityTxt expires soon", "expires", t.Expires)
+		}
+	}
 	if cfg.Auth.OIDC != nil {
 		v, err := oidcAuth(ctx, *cfg.Auth.OIDC, log)
 		if err != nil {

@@ -481,6 +481,16 @@ So `relay_no_connector`, `relay_overloaded`, `shutting_down`,
 grant, proof and policy refusals are not. The last error is returned when
 every relay failed.
 
+### 6.4 `security.txt` at the gateway
+
+With `securityTxt` configured the gateway answers `GET` and `HEAD`
+`/.well-known/security.txt` itself (RFC 9116), on every host of the released
+policy and before any route, so also when the policy has expired. `contact` and
+`expires` are required. From the day `expires` on it answers 404
+(`security_txt_expired`): nobody vouches for the addresses any more. At start it
+warns from thirty days before. `Canonical` is added when clients use https. Not
+available with `extAuthz`, where Envoy forwards the request.
+
 ## 7. Control channel (`/agent/v1/sync`)
 
 HTTPS with mutual TLS to the control plane, separate from the data transport.
