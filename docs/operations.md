@@ -123,7 +123,9 @@ trusted for as long as they are valid.
 
 ## A release did harm
 
-Release the previous revision again (`stit policy release --rollback-of N M`).
+While the release is in progress, `stit policy halt RELEASE` gives every instance
+the previous policy back. Afterwards release the previous revision again
+(`stit policy release --rollback-of N M`).
 Revocations are kept. If the control plane cannot be reached, instances go on with
 their last bundle until it expires.
 

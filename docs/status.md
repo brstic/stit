@@ -367,7 +367,7 @@ helper modules.
 | Home screen | implemented | `HomeView.vue`, `GET /v1/overview` |
 | Compromise overview (graph) | implemented | `ExposureView.vue`, `ExposureGraph.vue`; computed on the server in [internal/exposure](../internal/exposure/) |
 | A possible, unconfirmed connection shown separately | implemented | `Unknown` in the report; `TestFindingsAndUnverifiedSites` |
-| Onboarding wizard | partial | `OnboardingView.vue` exists. Gradual enablement by percentage is done by releases; showing the rollback command per step is not checked by a test |
+| Onboarding wizard | implemented | `OnboardingView.vue`. Gradual enablement by percentage is done by releases. Every step says how to get back, with the command where something is in force ([rollback.ts](../ui/src/lib/rollback.ts), `rollback.test.ts`); the command line is tested with the same commands (`TestTheWayBackShownInTheConsole`) |
 | Incident center | implemented | `IncidentsView.vue`, `IncidentDetailView.vue`; actions `freeze-service`, `end-sessions`, `unfreeze-service`; `TestBreakGlassAndContainment` |
 | Isolation of a single workload | implemented | `stit revoke workload` takes its rights away everywhere they are checked (`TestAPersonRevokesAnApplication`) and, where the agent applies the network layer, closes the network of its account on the host, open connections included ([netlayer.rs](../agent/crates/stit-agent/src/netlayer.rs); `a_revoked_workload_is_cut_off_with_its_process_alive` on a real kernel). The processes keep running on purpose; UNIX sockets stay open. Freezing a service stops new sessions and ends existing ones |
 | Separate time of the command and confirmation of execution | implemented | `RevocationProgress.vue`, `GET /v1/revocations` |

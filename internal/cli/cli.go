@@ -95,6 +95,7 @@ func commands() []command {
 			{name: "list", summary: "list revisions", run: policyList},
 			{name: "show", summary: "show one revision", run: policyShow},
 			{name: "release", summary: "start the staged rollout of an approved revision", run: policyRelease},
+			{name: "halt", summary: "stop a rollout and give its instances the previous policy back", run: policyHalt},
 		}},
 		{name: "approve", summary: "approve as an independent person", sub: []command{
 			{name: "policy", summary: "approve a policy revision, signed with the device key", run: approvePolicy},

@@ -1,0 +1,4 @@
+{
+  "rolling": "stit policy halt rel-42",
+  "completed": "stit policy release --rollback-of 7 --expected-stable 7 5"
+}

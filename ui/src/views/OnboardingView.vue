@@ -19,6 +19,7 @@ import { usePolicyDraft } from '@/composables/policyDraft'
 import { toast } from '@/composables/ui'
 import { useAction, useLoad } from '@/composables/useLoad'
 import { findingKindLabel, instanceKindLabel, releaseStateLabel, releaseStateTone, revisionStateLabel, revisionStateTone, roleLabel, severityLabel, severityTone } from '@/lib/labels'
+import { wayBack } from '@/lib/rollback'
 
 const route = useRoute()
 const router = useRouter()
@@ -104,6 +105,8 @@ async function startRelease() {
     await Promise.all([releases.reload(), revision.reload()])
   }
 }
+
+const back = computed(() => wayBack(current.value.key, { release: release.value, revision: revisionNumber.value, stable: stable.value }))
 
 // ---- what each step needs before the next one -------------------------------------------
 const done = computed<Record<StepKey, boolean>>(() => ({
@@ -357,7 +360,7 @@ const blocked = computed(() => {
 
         <!-- 7 ------------------------------------------------------------------- -->
         <div v-else class="card-body stack">
-          <p class="small intro">An operator starts the release in stages: 5%, 25%, then all instances. The next stage begins when the instances in the current one confirm the bundle; the release halts by itself if one rejects the bundle or goes silent.</p>
+          <p class="small intro">An operator starts the release in stages: 5%, 25%, then all instances. The next stage begins when the instances in the current one confirm the bundle; the release halts by itself if one rejects the bundle, goes silent, refuses more, or if applications fail more or slow down.</p>
           <div v-if="!revisionNumber" class="state compact">
             <span class="state-icon"><Icon name="doc" /></span>
             <p>No revision has been proposed yet. Go back to the “Proposal” step.</p>
@@ -389,6 +392,12 @@ const blocked = computed(() => {
           </DataState>
         </div>
 
+        <div class="card-body way-back">
+          <strong class="small">The way back</strong>
+          <span class="muted small">{{ back.text }}</span>
+          <code v-if="back.command">{{ back.command }}</code>
+        </div>
+
         <footer class="panel-foot">
           <button type="button" class="btn" :disabled="step === 0" @click="go(step - 1)">Back</button>
           <span class="grow hint-next">{{ blocked }}</span>
@@ -401,6 +410,16 @@ const blocked = computed(() => {
 </template>
 
 <style scoped>
+.way-back {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  border-top: 1px solid var(--border);
+}
+.way-back code {
+  overflow-x: auto;
+  user-select: all;
+}
 .wizard {
   display: grid;
   grid-template-columns: 272px minmax(0, 1fr);

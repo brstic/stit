@@ -755,3 +755,34 @@ func TestDeviceFlow(t *testing.T) {
 		t.Fatalf("--device without --issuer: %d %s", code, stderr)
 	}
 }
+
+// The console shows these commands as the way back from a release.
+func TestTheWayBackShownInTheConsole(t *testing.T) {
+	raw, err := os.ReadFile("../../ui/src/lib/rollback.cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shown map[string]string
+	if err := json.Unmarshal(raw, &shown); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeControl{t: t}
+	env, _ := signedIn(t, f)
+	for name, c := range map[string]struct{ path, body string }{
+		"rolling":   {"/v1/releases/rel-42/halt", `{"reason":""}`},
+		"completed": {"/v1/releases", `{"expectedStable":7,"hash":"sha256:five","note":"","revision":5,"rollbackOf":7}`},
+	} {
+		f.answer = func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(`{"id":"rel-42","state":"halted","reason":"halted by operator: ","hash":"sha256:five","revision":{"hash":"sha256:five"}}`))
+		}
+		args := strings.Fields(shown[name])
+		if len(args) == 0 || args[0] != "stit" {
+			t.Fatalf("%s: %q", name, shown[name])
+		}
+		mustRun(t, env, args[1:]...)
+		last := len(f.requests) - 1
+		if r := f.requests[last]; r.Method != http.MethodPost || r.URL.Path != c.path || strings.TrimSpace(f.bodies[last]) != c.body {
+			t.Errorf("%s asked %s %s with %s, want %s", name, r.Method, r.URL.Path, f.bodies[last], c.body)
+		}
+	}
+}

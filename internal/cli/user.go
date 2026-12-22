@@ -613,6 +613,35 @@ func policyRelease(e *Env, args []string) error {
 	}
 }
 
+func policyHalt(e *Env, args []string) error {
+	fs := e.flagSet("policy halt", "policy halt [--reason TEXT] RELEASE")
+	var u userFlags
+	u.register(e, fs)
+	reason := fs.String("reason", "", "reason for the record")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if err := want(fs, pos, 1, 1); err != nil {
+		return err
+	}
+	s, err := open(e, &u)
+	if err != nil {
+		return err
+	}
+	var rel map[string]any
+	raw, _, err := s.call(http.MethodPost, "/v1/releases/"+url.PathEscape(pos[0])+"/halt", map[string]string{"reason": *reason}, false, &rel)
+	if err != nil {
+		return err
+	}
+	if s.json {
+		s.printJSON(raw)
+		return nil
+	}
+	e.outf("release %s is %s: %s\n", str(rel, "id"), str(rel, "state"), str(rel, "reason"))
+	return nil
+}
+
 // ---- stit approve ----------------------------------------------------------
 
 func approvePolicy(e *Env, args []string) error {
