@@ -77,11 +77,20 @@ a new one until step 3 is done.
 5. Take the old key out of the trust file when convenient.
 
 Lease, revocation and audit keys are replaced through the trust file in the same
-way, without step 4. Of the two keys that sign releases only one of each may be
+way, without step 4. Put the public half of a replaced audit key into
+`audit.formerKeys` of the control plane, or the checkpoints it signed no longer
+verify. Of the two keys that sign releases only one of each may be
 trusted at a time: with two keys of one side, that side alone could meet the
-threshold of two. Replacing one means installing the new trust file everywhere
-before the next release; until then instances keep their last bundle, which
-expires after 15 minutes, so plan an interruption.
+threshold of two. So the new trust file replaces the old one everywhere in one
+go: for `bundle`, put the new public half into the signer's `controlKeysFile`, the
+key into the control plane's directory and restart both; for `cosign`, the key into
+the signer's directory; then restart every enforcement point with the new trust
+file. One that restarts has no policy, and passes nothing, until its first sync.
+Prepare the files first and it takes seconds.
+
+[key-rotation.sh](../scripts/key-rotation.sh) replaces all six in turn on one
+machine, with the shipped programs, and tries after each whether people still get
+through.
 
 ## The CA or several keys are compromised
 

@@ -91,7 +91,7 @@ given here.
 | Separate signers | implemented | [internal/signer](../internal/signer/), threshold 2 in the trust root; `TestCosignAcceptsWhatWasApproved` |
 | Release provenance verification | implemented | Every file of a release carries a keyless Sigstore signature that names the `release` workflow and the tag; [RELEASE-VERIFY.md](RELEASE-VERIFY.md) says how to check it, and the workflow checks it itself |
 | A separate identity per trusted component | implemented | Roles in [internal/identity/spiffe.go](../internal/identity/spiffe.go), separate keys per purpose in [internal/keys](../internal/keys/keys.go) |
-| Key rotation plan | partial | The key identifier carries a fingerprint, so rotated keys are not mixed up. The procedure is in [operations.md](operations.md); it is not automatic, and certificates are renewed by an external job |
+| Key rotation plan | implemented | The key identifier carries a fingerprint, so rotated keys are not mixed up. The procedure is in [operations.md](operations.md) and [key-rotation.sh](../scripts/key-rotation.sh) drills it for all six keys with the shipped programs (run locally, its CI job not yet). It is started by a person, not by a schedule; certificates are renewed by an external job |
 
 ## §3 Reference architecture
 

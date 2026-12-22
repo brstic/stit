@@ -474,7 +474,7 @@ jobs:
       - run: sudo STIT=/tmp/stit scripts/unit-systemd.sh
 
   key-recovery:
-    name: Key recovery drill (new CA and keys on the same database)
+    name: Key drills (every key replaced; a new CA on the same database)
     runs-on: ubuntu-24.04
     needs: agent
     timeout-minutes: 15
@@ -500,6 +500,7 @@ jobs:
           path: agent/target/release
       - run: chmod +x agent/target/release/stit-*
       - run: DATABASE_URL="postgres://postgres:stit@127.0.0.1:5432/postgres?sslmode=disable" scripts/key-recovery.sh
+      - run: DATABASE_URL="postgres://postgres:stit@127.0.0.1:5432/postgres?sslmode=disable" scripts/key-rotation.sh
 
   failover:
     name: Database failover drill (two PostgreSQL servers)
