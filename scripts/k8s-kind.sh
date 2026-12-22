@@ -274,13 +274,18 @@ kubectl -n idp scale deploy/keycloak --replicas=0
 kubectl -n idp wait --for=delete pod -l app=keycloak --timeout=60s
 k rollout restart deploy/stit-control
 k rollout status deploy/stit-control --timeout=120s
-refused() { as oto instances list 2>&1 | grep -q "identity provider"; }
-eventually "a sign-in refused for the right reason" refused
+# The forwarders still hold the pods that are gone; their loops start new ones.
+again() { pkill -f "port-forward svc/$1" || true; }
+again stit-control-api
+refused() { (as oto instances list 2>&1 || true) | tee refused.log | grep "identity provider"; }
+eventually "a sign-in refused for the right reason" refused || { cat refused.log; exit 1; }
+cat refused.log
 # Instances need no identity provider: they go on synchronising.
 sleep 5
 if k logs deploy/stit-connector --since=4s | grep "sync failed"; then echo "the connector lost the control plane"; exit 1; fi
 kubectl -n idp scale deploy/keycloak --replicas=1
 kubectl -n idp rollout status deploy/keycloak --timeout=180s
+again keycloak
 back() { signin oto > /dev/null && as oto instances list; }
 eventually "sign-in works again" back
 as oto instances list
