@@ -9,7 +9,7 @@ the grant and a fresh proof. Decisions stay with STIT.
 | Language | Where | Dependencies | Test |
 |---|---|---|---|
 | Go | [`internal/grant`](../internal/grant), [`internal/tunnel`](../internal/tunnel) | — | the Go suites |
-| Python ≥ 3.9 | [`python/stit_client`](python/stit_client) | `cryptography` | `python3 -m unittest discover -s clients/python/tests` |
+| Python ≥ 3.9 | [`python/stit_client`](python/stit_client) | `cryptography` | `cd clients/python && python3 -m unittest discover -s tests` |
 | TypeScript / Node ≥ 22.6 | [`typescript/src`](typescript/src) | none | `node --experimental-strip-types --test clients/typescript/test/*.test.ts` |
 | PHP ≥ 8.1 | [`php/src/Stit.php`](php/src/Stit.php) | ext-sodium, ext-curl | `php clients/php/tests/run.php` |
 | Java ≥ 17 | [`java/src/main/java/stit/Stit.java`](java/src/main/java/stit/Stit.java) | none (JDK Ed25519) | `javac … && java stit.StitTest` (see CI) |

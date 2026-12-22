@@ -257,14 +257,19 @@ func policyValidate(e *Env, args []string) error {
 // policyUnit compiles locally: the unit is made where the policy files are,
 // and installed by whoever administers the host.
 func policyUnit(e *Env, args []string) error {
-	fs := e.flagSet("policy unit", "policy unit --tenant T [--exec COMMAND] WORKLOAD FILE|DIR...")
+	fs := e.flagSet("policy unit", "policy unit --tenant T [--exec COMMAND | --php-fpm [--socket PATH]] WORKLOAD FILE|DIR...")
 	var u userFlags
 	u.register(e, fs)
 	tenant := fs.String("tenant", "", "organisation the documents belong to")
 	execStart := fs.String("exec", "", "command the unit runs, with an absolute path; without it a drop-in is written")
+	fpm := fs.Bool("php-fpm", false, "write the PHP-FPM configuration of the workload instead of its unit")
+	socket := fs.String("socket", "", "with --php-fpm: listen on this Unix socket instead of the policy's port")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
+	}
+	if *fpm && *execStart != "" || !*fpm && *socket != "" {
+		return usagef("--exec belongs to the unit, --socket to --php-fpm")
 	}
 	if *tenant == "" || len(pos) < 2 {
 		return usagef("--tenant, a workload and policy files are required")
@@ -292,6 +297,14 @@ func policyUnit(e *Env, args []string) error {
 	}
 	if w.Spec.Profile == "ephemeral" {
 		return fmt.Errorf("%s runs in a machine of its own per job; a systemd unit cannot give it that", pos[0])
+	}
+	if *fpm {
+		conf, err := sandbox.PHPFPM(w, *socket)
+		if err != nil {
+			return err
+		}
+		e.outf("%s", conf)
+		return nil
 	}
 	e.outf("%s", sandbox.SystemdUnit(w, *execStart, compile.EgressTargets(res.Set, pos[0])))
 	return nil

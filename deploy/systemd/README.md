@@ -49,6 +49,21 @@ stit policy unit --tenant workshop --env production \
   > /etc/systemd/system/shop-web.service
 ```
 
+For a workload with `runtime: php-fpm`, `--php-fpm` writes the PHP-FPM
+configuration that goes with the unit: a master of its own with one pool, its own
+socket or port, the policy's directories as `open_basedir`, no functions that
+start programs, and memory and workers within the limits. Applications then share
+neither a code cache nor a socket:
+
+```sh
+stit policy unit --tenant workshop --env production \
+  --php-fpm --socket /srv/shop/tmp/php.sock shop-web policy/ > /etc/stit-php/shop-web.conf
+```
+
+Put the file where the workload may read it and add `--fpm-config` with its path
+to `--exec`. PHP's own limits are a second line behind the unit; they alone do not
+hold a taken-over application.
+
 Without `--exec` the result is a drop-in for a unit you already have. The
 account must exist. systemd filters destinations by address; their ports are
 the business of the nftables chain that `stit-agent` applies. A systemd built
