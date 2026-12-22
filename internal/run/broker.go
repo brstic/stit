@@ -97,6 +97,15 @@ func Broker(ctx context.Context, cfg *config.Broker, log *slog.Logger) error {
 			})
 		})
 	}
+	g.Go("deferred operations", func(ctx context.Context) error {
+		return Every(ctx, 2*time.Second, log, "deferred operations", func(ctx context.Context) error {
+			done, dropped, err := broker.RunDeferred(ctx, b, cfg.Tenant)
+			if done > 0 || dropped > 0 {
+				log.Info("deferred operations", "done", done, "dropped", dropped)
+			}
+			return err
+		})
+	})
 	ln, err := Listen(cfg.Listen)
 	if err != nil {
 		st.Close()

@@ -216,6 +216,9 @@ public final class Stit {
           String code = field(resp.body(), "code");
           throw new StitException(resp.statusCode(), code != null ? code : "unknown");
         }
+        // Accepted, but not done: only a broker answers so, for an operation
+        // that waits for its budget. It must not look like a result.
+        if (resp.statusCode() == 202) throw new StitException(202, "deferred");
         return resp.body();
       } catch (StitException e) {
         throw e;
@@ -248,6 +251,12 @@ public final class Stit {
       super(url, ssl);
     }
 
+    /**
+     * Performs the operation and returns the answer; throws StitException on a
+     * refusal. A status of 202 with the reason "deferred" is not a refusal: the
+     * operation was accepted and waits for its budget. Ask again with the same
+     * intent and a new grant.
+     */
     public String call(String operation, Grant grant, Key key, String resourceType, String resourceId, RawJson params, Long amount, String approval) {
       Map<String, Object> body = obj("resource", obj("type", resourceType, "id", resourceId));
       if (params != null) body.put("params", params);

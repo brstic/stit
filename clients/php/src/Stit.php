@@ -161,6 +161,11 @@ final class Control extends Endpoint
 /** An operation broker. */
 final class Broker extends Endpoint
 {
+    /**
+     * Performs the operation; throws StitError on a refusal. A status of 202
+     * with the reason "deferred" is not a refusal: the operation was accepted
+     * and waits for its budget. Ask again with the same intent and a new grant.
+     */
     public function call(string $operation, Grant $grant, Key $key, string $resourceType, string $resourceId, ?array $params = null, ?int $amount = null, ?string $approval = null): mixed
     {
         $body = ['resource' => ['type' => $resourceType, 'id' => $resourceId]];
@@ -174,6 +179,9 @@ final class Broker extends Endpoint
             $body['approval'] = $approval;
         }
         $out = $this->post("/v1/operations/$operation", $body, ['Stit-Grant' => $grant->grant, 'Stit-Proof' => $key->prove($grant->grant, $grant->audience)]);
+        if (!empty($out['deferred'])) {
+            throw new StitError(202, 'deferred', 'until ' . ($out['deferred']['until'] ?? ''));
+        }
         return $out['result'] ?? null;
     }
 }

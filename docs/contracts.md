@@ -991,7 +991,7 @@ record; the caller learns the code only. `GET /healthz` answers
 | a binding rule needs `intent` | 403 | `grant_not_bound_to_request` |
 | the record of the object can be loaded by the broker | 503 | `store_unavailable` |
 | binding operation already completed for this intent → §11.3 | | |
-| decision on the object (mandatory denies, ownership, business conditions, amount limit, budgets) | 403; 429 `budget_exhausted`; 503 `policy_expired`, `dependency_unavailable` | the decision's reason code |
+| decision on the object (mandatory denies, ownership, business conditions, amount limit, budgets) | 403; 429 `budget_exhausted` (or 202, §11.7); 503 `policy_expired`, `dependency_unavailable` | the decision's reason code |
 | approval when the decision requires one → §11.4 | | |
 | binding operation: the event is queued before the effect | 503 | `audit_unavailable` |
 | the operation itself | | `outcome_conflict` (409), `outcome_reconciling` (409 / 503), `store_unavailable` (503), `signer_refused` (403) |
@@ -1163,6 +1163,36 @@ at most three times (`export_already_read`, 403) and until it expires
 (`exports.ttl`, default 15 minutes, at most 24 hours); afterwards it is
 `object_not_accessible` and is deleted within a minute. Both steps are in the
 audit trail with the number of rows.
+
+### 11.7 Deferred operations
+
+A binding rule with `deferSeconds` (1 to 3600) lets an operation that finds its
+budget empty wait instead of being refused. The answer is `202`:
+
+```json
+{"operation": "order.refund", "policy": "refund-order", "revision": 7,
+ "result": null, "deferred": {"until": 1787500000}}
+```
+
+It takes place as soon as the budget allows, or not at all after `until`. The
+caller learns the outcome by asking again with the same intent and a new grant:
+`200` with `replayed` when it took place, `202` while it waits, otherwise the
+answer a new request gets. Another amount, object or parameters under a waiting
+intent is `outcome_conflict` (409).
+
+The grant is spent when the operation is accepted. When its turn comes, the
+broker decides again with what is true then: revocations (of the grant, session,
+person and signing key), the active policy and its prohibitions, the object read
+anew, the amount limits and the budgets. It does nothing without a current
+lease, also when the broker is not a critical one. Groups and roles are those of
+the grant. An operation that is refused then ends, with the reason in the audit
+trail (`operation.deferred`, outcome `denied`).
+
+These never wait and get `429 budget_exhausted` with `Retry-After`: amounts above
+`approvalAbove`, delegated tasks, operations without a record by intent
+(`license.issue`), a budget that comes back only after `deferSeconds` (such as the
+daily amount), and anything beyond 10 waiting operations of one person or 1000
+of the organisation.
 
 ## 12. Egress proxy
 

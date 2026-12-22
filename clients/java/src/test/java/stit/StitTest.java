@@ -57,6 +57,9 @@ public final class StitTest {
       } else if (body.contains("o-denied")) {
         status = 403;
         out = "{\"error\":{\"code\":\"business_condition_not_met\",\"status\":403}}";
+      } else if (body.contains("o-waits")) {
+        status = 202;
+        out = "{\"operation\":\"order.refund\",\"result\":null,\"deferred\":{\"until\":1787500000}}";
       } else {
         status = 200;
         out = "{\"operation\":\"order.refund\",\"result\":{\"status\":\"refunded\"}}";
@@ -82,6 +85,12 @@ public final class StitTest {
         check(false, "a refusal raises");
       } catch (Stit.StitException e) {
         check(e.status == 403 && e.reason.equals("business_condition_not_met"), "a refusal carries status and reason");
+      }
+      try {
+        new Stit.Broker(url, null).call("order.refund", new Stit.Grant("g", "orders-broker"), k, "order", "o-waits", null, null, null);
+        check(false, "a waiting operation is not a result");
+      } catch (Stit.StitException e) {
+        check(e.status == 202 && e.reason.equals("deferred"), "a waiting operation is not a result");
       }
     } finally {
       srv.stop(0);

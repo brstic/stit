@@ -602,6 +602,12 @@ func (c *compiler) operation(ref string, o *OperationPolicy) {
 	if sp.OnDependencyFailure != "deny" {
 		c.err("forbidden_fail_open", ref, "onDependencyFailure must be deny")
 	}
+	if sp.DeferSeconds < 0 || sp.DeferSeconds > 3600 {
+		c.err("invalid_value", ref, "deferSeconds must be between 0 and 3600")
+	}
+	if sp.DeferSeconds > 0 && !sp.Binding {
+		c.err("invalid_value", ref, "deferSeconds needs binding: only an effect tied to an intent can be asked about later")
+	}
 	b := sp.Budgets
 	if b.PrincipalPerMinute < 1 || b.TenantPerMinute < 1 {
 		c.err("missing_budget", ref, "budgets.principalPerMinute and tenantPerMinute are mandatory")

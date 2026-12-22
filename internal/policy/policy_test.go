@@ -198,6 +198,8 @@ func TestRejections(t *testing.T) {
 		{"fail open operation", "forbidden_fail_open", base + strings.Replace(goodOp, "onDependencyFailure: deny", "onDependencyFailure: allow", 1)},
 		{"no budget", "missing_budget", base + strings.Replace(goodOp, "budgets: {principalPerMinute: 30, tenantPerMinute: 3000}", "budgets: {principalPerMinute: 0, tenantPerMinute: 0}", 1)},
 		{"unbounded read", "unbounded_result", base + strings.Replace(goodOp, "result: {maxRows: 1, fields: [order_id]}", "result: {}", 1)},
+		{"deferral without an intent", "invalid_value", base + strings.Replace(goodOp, "onDependencyFailure: deny", "deferSeconds: 60\n  onDependencyFailure: deny", 1)},
+		{"deferral without an end", "invalid_value", base + strings.Replace(goodOp, "onDependencyFailure: deny", "binding: true\n  deferSeconds: 86400\n  onDependencyFailure: deny", 1)},
 		{"binding multi use", "binding_single_use", base + strings.Replace(strings.Replace(goodOp, "maxUses: 1", "maxUses: 3", 1), "onDependencyFailure: deny", "binding: true\n  onDependencyFailure: deny", 1)},
 		{"conflicting operations", "conflict", base + goodOp + strings.Replace(goodOp, "name: op}", "name: op2}", 1)},
 		{"operation for unknown workload", "unknown_reference", base + strings.Replace(goodOp, "workload: app", "workload: ghost", 1)},

@@ -96,6 +96,12 @@ class WireFormat(unittest.TestCase):
             self.plain(Broker).call("order.refund", Grant("g", "orders-broker", {}), Key.generate(), "order", "o-1")
         self.assertEqual((e.exception.status, e.exception.code), (403, "business_condition_not_met"))
 
+    def test_a_waiting_operation_is_not_a_result(self):
+        Recorder.reply = (202, {"operation": "order.refund", "result": None, "deferred": {"until": 1787500000}})
+        with self.assertRaises(StitError) as e:
+            self.plain(Broker).call("order.refund", Grant("g", "orders-broker", {}), Key.generate(), "order", "o-1")
+        self.assertEqual((e.exception.status, e.exception.code, e.exception.message), (202, "deferred", "until 1787500000"))
+
 
 if __name__ == "__main__":
     unittest.main()

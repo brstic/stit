@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -41,6 +42,8 @@ type Failure struct {
 	Status int
 	Code   string
 	Detail string
+	// Retry, when known, is how long until asking again makes sense.
+	Retry time.Duration
 }
 
 func (f *Failure) Error() string { return "broker: " + f.Code }
@@ -210,6 +213,10 @@ type Response struct {
 	// Replayed marks an answer taken from the record of an earlier
 	// execution of the same intent.
 	Replayed bool `json:"replayed,omitempty"`
+	// Deferred is set instead of a result when the operation was accepted
+	// and waits for its budget. Asking again with the same intent tells
+	// what became of it.
+	Deferred *Waiting `json:"deferred,omitempty"`
 }
 
 // Handler returns the broker's HTTP interface.
@@ -232,13 +239,21 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request) {
 	if f != nil {
 		b.count("refused:" + f.Code)
 		h.Set("Stit-Reason", f.Code)
+		if f.Retry > 0 {
+			h.Set("Retry-After", strconv.Itoa(int((f.Retry+time.Second-1)/time.Second)))
+		}
 		w.WriteHeader(f.Status)
 		// The detail stays in the audit record; the caller - possibly a
 		// taken-over application - learns the code only.
 		json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": f.Code, "status": f.Status}})
 		return
 	}
-	b.count("executed:" + op)
+	if out.Deferred != nil {
+		b.count("deferred:" + op)
+		w.WriteHeader(http.StatusAccepted)
+	} else {
+		b.count("executed:" + op)
+	}
 	json.NewEncoder(w).Encode(out)
 }
 
@@ -388,14 +403,18 @@ func (b *Broker) execute(r *http.Request, opName string) (*Response, *Failure) {
 	d := act.Engine.CompleteOperation(ctx, claims.Policy, decision.OperationRequest{Identity: id, Workload: peer.Name, Operation: opName, Resource: res, Amount: req.Amount})
 	act.Timing.Observe(time.Since(begin))
 	if !d.Allow {
-		status := http.StatusForbidden
-		switch d.Reason {
-		case decision.ReasonBudget:
-			status = http.StatusTooManyRequests
-		case decision.ReasonPolicyExpired, decision.ReasonDependency:
-			status = http.StatusServiceUnavailable
+		f := refuse(decisionStatus(d.Reason), d.Reason, d.Stage)
+		f.Retry = d.RetryAfter
+		if d.Reason == decision.ReasonBudget && deferrable(op, pol, claims, d.RetryAfter) {
+			w, bad := b.postpone(ctx, r.Header.Get("Stit-Grant"), call, peer.Name, d.RetryAfter)
+			if bad != nil {
+				return deny(bad, claims)
+			}
+			if w != nil {
+				return &Response{Operation: opName, Policy: claims.Policy, Revision: d.Revision, Deferred: w}, nil
+			}
 		}
-		return deny(refuse(status, d.Reason, d.Stage), claims)
+		return deny(f, claims)
 	}
 	if d.NeedsApproval {
 		if f := b.checkApproval(ctx, req.Approval, pol, claims, peer, phash); f != nil {
@@ -421,6 +440,16 @@ func (b *Broker) execute(r *http.Request, opName string) (*Response, *Failure) {
 		return nil, f
 	}
 	return &Response{Operation: opName, Policy: claims.Policy, Revision: d.Revision, Result: result}, nil
+}
+
+func decisionStatus(reason string) int {
+	switch reason {
+	case decision.ReasonBudget:
+		return http.StatusTooManyRequests
+	case decision.ReasonPolicyExpired, decision.ReasonDependency:
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusForbidden
 }
 
 func contains(list []string, v string) bool {

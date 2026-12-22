@@ -213,7 +213,11 @@ export class Broker {
     this.timeoutMs = timeoutMs;
   }
 
-  /** Performs the operation; rejects with StitError on a refusal. */
+  /**
+   * Performs the operation; rejects with StitError on a refusal. A status of
+   * 202 with the code "deferred" is not a refusal: the operation was accepted
+   * and waits for its budget. Ask again with the same intent and a new grant.
+   */
   async call(r: CallRequest): Promise<unknown> {
     const body: Record<string, unknown> = { resource: { type: r.resourceType, id: r.resourceId } };
     if (r.params !== undefined) body.params = r.params;
@@ -221,6 +225,7 @@ export class Broker {
     if (r.approval) body.approval = r.approval;
     const headers = { "Stit-Grant": r.grant.grant, "Stit-Proof": r.key.prove(r.grant.grant, r.grant.audience) };
     const out = await post(`${this.url.replace(/\/$/, "")}/v1/operations/${r.operation}`, body, headers, this.tls, this.timeoutMs);
+    if (out?.deferred) throw new StitError(202, "deferred", `until ${out.deferred.until}`);
     return out?.result;
   }
 }

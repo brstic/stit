@@ -43,6 +43,7 @@ file_put_contents($log, json_encode(['path' => $_SERVER['REQUEST_URI'], 'grant' 
 header('Content-Type: application/json');
 if (str_ends_with($_SERVER['REQUEST_URI'], '/authorize')) { http_response_code(201); echo '{"grant":"g.r.ant","audience":"orders-broker"}'; }
 elseif (($body['resource']['id'] ?? '') === 'o-denied') { http_response_code(403); echo '{"error":{"code":"business_condition_not_met","status":403}}'; }
+elseif (($body['resource']['id'] ?? '') === 'o-waits') { http_response_code(202); echo '{"operation":"order.refund","result":null,"deferred":{"until":1787500000}}'; }
 else { echo '{"operation":"order.refund","result":{"status":"refunded"}}'; }
 PHP);
 $port = random_int(20000, 40000);
@@ -63,6 +64,12 @@ try {
         check(false, 'a refusal raises');
     } catch (StitError $e) {
         check($e->status === 403 && $e->reason === 'business_condition_not_met', 'a refusal carries status and reason');
+    }
+    try {
+        (new Broker($url))->call('order.refund', new Grant('g', 'orders-broker'), $k, 'order', 'o-waits');
+        check(false, 'a waiting operation is not a result');
+    } catch (StitError $e) {
+        check($e->status === 202 && $e->reason === 'deferred' && str_ends_with($e->getMessage(), 'until 1787500000'), 'a waiting operation is not a result');
     }
 } finally {
     proc_terminate($srv);

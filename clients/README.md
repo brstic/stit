@@ -20,6 +20,10 @@ Every library's proof for the golden vector in
 byte-identical to the Go implementation's, so a verifier cannot tell them
 apart.
 
+An operation whose rule has `deferSeconds` can be accepted without being done
+yet. `call` then raises the library's error with status `202` and code
+`deferred`; ask again with the same intent and a new grant to learn the outcome.
+
 ```python
 from stit_client import Key, Control, Broker
 

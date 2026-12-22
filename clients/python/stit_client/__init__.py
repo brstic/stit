@@ -190,7 +190,11 @@ class Broker:
         approval: Optional[str] = None,
     ) -> Any:
         """Performs the operation. Returns its result; raises ``StitError``
-        on a refusal."""
+        on a refusal.
+
+        A status of 202 with the code ``deferred`` is not a refusal: the
+        operation was accepted and waits for its budget. Ask again with the
+        same intent and a new grant to learn the outcome."""
         body: dict = {"resource": {"type": resource_type, "id": resource_id}}
         if params is not None:
             body["params"] = params
@@ -200,4 +204,6 @@ class Broker:
             body["approval"] = approval
         headers = {"Stit-Grant": grant.grant, "Stit-Proof": key.prove(grant.grant, grant.audience)}
         out = _post(f"{self.url}/v1/operations/{operation}", body, headers, self.ctx, self.timeout)
+        if out.get("deferred"):
+            raise StitError(202, "deferred", f"until {out['deferred'].get('until')}")
         return out.get("result")

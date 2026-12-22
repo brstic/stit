@@ -198,17 +198,20 @@ type OperationPolicy struct {
 
 // OperationPolicySpec is the body of an OperationPolicy.
 type OperationPolicySpec struct {
-	Workload            string           `yaml:"workload" json:"workload"`
-	Principal           string           `yaml:"principal" json:"principal"`
-	Operation           string           `yaml:"operation" json:"operation"`
-	Resource            string           `yaml:"resource" json:"resource"`
-	Checks              []string         `yaml:"checks" json:"checks"`
-	Grant               GrantSpec        `yaml:"grant" json:"grant"`
-	Result              ResultSpec       `yaml:"result,omitempty" json:"result,omitempty"`
-	Budgets             OperationBudgets `yaml:"budgets" json:"budgets"`
-	Limits              OperationLimits  `yaml:"limits,omitempty" json:"limits,omitempty"`
-	Binding             bool             `yaml:"binding,omitempty" json:"binding,omitempty"`
-	OnDependencyFailure string           `yaml:"onDependencyFailure" json:"onDependencyFailure"`
+	Workload  string           `yaml:"workload" json:"workload"`
+	Principal string           `yaml:"principal" json:"principal"`
+	Operation string           `yaml:"operation" json:"operation"`
+	Resource  string           `yaml:"resource" json:"resource"`
+	Checks    []string         `yaml:"checks" json:"checks"`
+	Grant     GrantSpec        `yaml:"grant" json:"grant"`
+	Result    ResultSpec       `yaml:"result,omitempty" json:"result,omitempty"`
+	Budgets   OperationBudgets `yaml:"budgets" json:"budgets"`
+	Limits    OperationLimits  `yaml:"limits,omitempty" json:"limits,omitempty"`
+	Binding   bool             `yaml:"binding,omitempty" json:"binding,omitempty"`
+	// DeferSeconds lets a binding operation that finds its budget empty wait
+	// that long for its turn instead of being refused.
+	DeferSeconds        int    `yaml:"deferSeconds,omitempty" json:"deferSeconds,omitempty"`
+	OnDependencyFailure string `yaml:"onDependencyFailure" json:"onDependencyFailure"`
 }
 
 // GrantSpec shapes the grant issued on an allow decision.

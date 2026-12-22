@@ -102,6 +102,9 @@ spec:
   budgets: {principalPerMinute: 10, tenantPerMinute: 60}
   limits: {maxAmount: 5000000, approvalAbove: 500000, approver: "role:support-lead", tenantAmountPerDay: 50000000}
   binding: true
+  # A refund that finds the budget of the minute empty waits for its turn, at
+  # most a quarter of an hour, and is decided again before it happens.
+  deferSeconds: 900
   onDependencyFailure: deny
 ---
 # The shop names an order and a message. Who gets it and what it says is not

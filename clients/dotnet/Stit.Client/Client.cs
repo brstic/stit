@@ -158,6 +158,9 @@ public sealed class Control(string url, X509Certificate2? workload = null, X509C
 public sealed class Broker(string url, X509Certificate2? workload = null, X509Certificate2? ca = null, HttpMessageHandler? handler = null)
     : Endpoint(url, workload, ca, handler)
 {
+    /// <summary>Performs the operation; throws StitException on a refusal. A status of 202 with the
+    /// reason "deferred" is not a refusal: the operation was accepted and waits for its budget. Ask
+    /// again with the same intent and a new grant.</summary>
     public async Task<JsonNode?> Call(string operation, Grant grant, Key key, string resourceType, string resourceId, JsonObject? parameters = null, long? amount = null, string? approval = null)
     {
         var body = new JsonObject { ["resource"] = new JsonObject { ["type"] = resourceType, ["id"] = resourceId } };
@@ -166,6 +169,7 @@ public sealed class Broker(string url, X509Certificate2? workload = null, X509Ce
         if (!string.IsNullOrEmpty(approval)) body["approval"] = approval;
         var headers = new Dictionary<string, string> { ["Stit-Grant"] = grant.Token, ["Stit-Proof"] = key.Prove(grant.Token, grant.Audience) };
         var out_ = await Post($"/v1/operations/{operation}", body, headers);
+        if (out_["deferred"] is JsonObject waiting) throw new StitException(202, "deferred", $"until {waiting["until"]}");
         return out_["result"]?.DeepClone();
     }
 }

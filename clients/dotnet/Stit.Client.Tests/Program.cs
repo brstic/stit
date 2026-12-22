@@ -35,6 +35,7 @@ var handler = new Recorder(async req =>
     bodies.Add(body);
     if (req.RequestUri!.AbsolutePath.EndsWith("/authorize")) return (HttpStatusCode.Created, """{"grant":"g.r.ant","audience":"orders-broker"}""");
     if (body["resource"]!["id"]!.GetValue<string>() == "o-denied") return (HttpStatusCode.Forbidden, """{"error":{"code":"business_condition_not_met","status":403}}""");
+    if (body["resource"]!["id"]!.GetValue<string>() == "o-waits") return (HttpStatusCode.Accepted, """{"operation":"order.refund","result":null,"deferred":{"until":1787500000}}""");
     return (HttpStatusCode.OK, """{"operation":"order.refund","result":{"status":"refunded"}}""");
 });
 var g = await new Control("http://stit.test", handler: handler).Authorize("order.refund", "order", "o-1001", k, "tok", "refund-o-1001", 800000);
@@ -50,6 +51,12 @@ try
     Check(false, "a refusal raises");
 }
 catch (StitException e) { Check(e.Status == 403 && e.Reason == "business_condition_not_met", "a refusal carries status and reason"); }
+try
+{
+    await new Broker("http://stit.test", handler: handler).Call("order.refund", new Grant("g", "orders-broker"), k, "order", "o-waits");
+    Check(false, "a waiting operation is not a result");
+}
+catch (StitException e) { Check(e.Status == 202 && e.Reason == "deferred" && e.Message.EndsWith("until 1787500000"), "a waiting operation is not a result"); }
 
 return failures == 0 ? 0 : 1;
 

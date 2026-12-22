@@ -60,6 +60,12 @@ test("authorize and call speak the wire format", async () => {
       new Broker(url).call({ operation: "order.refund", grant: g, key, resourceType: "order", resourceId: "o-1" }),
       (e: unknown) => e instanceof StitError && e.status === 403 && e.code === "business_condition_not_met",
     );
+
+    reply = [202, { operation: "order.refund", result: null, deferred: { until: 1787500000 } }];
+    await assert.rejects(
+      new Broker(url).call({ operation: "order.refund", grant: g, key, resourceType: "order", resourceId: "o-1" }),
+      (e: unknown) => e instanceof StitError && e.status === 202 && e.code === "deferred" && e.message.endsWith("until 1787500000"),
+    );
   } finally {
     srv.close();
   }
