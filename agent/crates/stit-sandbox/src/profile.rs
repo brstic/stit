@@ -21,6 +21,10 @@ pub const REQ_RLIMITS: &str = "rlimits";
 pub const REQ_NO_NEW_PRIVS: &str = "no_new_privs";
 pub const REQ_LANDLOCK: &str = "landlock";
 pub const REQ_LANDLOCK_NET: &str = "landlock_net";
+/// The limits of [`crate::ceilings`].
+pub const REQ_CPU: &str = "cpu_limit";
+pub const REQ_DISK: &str = "disk_limit";
+pub const REQ_LOG: &str = "log_limit";
 pub const REQ_SECCOMP: &str = "seccomp";
 pub const REQ_NO_EXEC_MEMORY: &str = "no_exec_memory";
 /// A network of the workload's own that leads nowhere: loopback only.
@@ -132,7 +136,21 @@ pub struct Net {
 pub struct Limits {
     #[serde(default, deserialize_with = "null_default")]
     pub memory_bytes: u64,
-    /// Space for what the workload writes; kept only in a machine of its own.
+    /// Share of one processor in percent; 200 is two processors.
+    #[serde(
+        default,
+        deserialize_with = "null_default",
+        skip_serializing_if = "is_zero"
+    )]
+    pub cpu_percent: u64,
+    /// Size of the kept log.
+    #[serde(
+        default,
+        deserialize_with = "null_default",
+        skip_serializing_if = "is_zero"
+    )]
+    pub log_bytes: u64,
+    /// Space for what the workload writes.
     #[serde(
         default,
         deserialize_with = "null_default",
@@ -267,6 +285,13 @@ impl Profile {
             self.fs.is_some() || self.net.is_some(),
             "\"fs\" or \"net\" section",
         )?;
+        let l = self.limits.unwrap_or_default();
+        unconfigured(REQ_CPU, l.cpu_percent != 0, "\"cpuPercent\"")?;
+        unconfigured(REQ_DISK, l.disk_bytes != 0, "\"diskBytes\"")?;
+        unconfigured(REQ_LOG, l.log_bytes != 0, "\"logBytes\"")?;
+        if l.cpu_percent > 100_000 {
+            return Err("limits.cpuPercent is out of range".into());
+        }
         unconfigured(REQ_LANDLOCK_NET, self.net.is_some(), "\"net\" section")?;
         unconfigured(REQ_MICROVM, self.fs.is_some(), "\"fs\" section")?;
         unconfigured(REQ_SECCOMP, self.seccomp.is_some(), "\"seccomp\" section")?;
@@ -377,11 +402,11 @@ mod tests {
         assert_eq!(
             p.limits,
             Some(Limits {
-                disk_bytes: 0,
                 memory_bytes: 536870912,
                 max_processes: 64,
                 max_open_files: 1024,
-                max_file_bytes: 104857600
+                max_file_bytes: 104857600,
+                ..Limits::default()
             })
         );
         assert_eq!(p.seccomp.as_ref().unwrap().deny.len(), 8);

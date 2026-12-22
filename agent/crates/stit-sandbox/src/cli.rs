@@ -13,6 +13,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::apply;
+use crate::ceilings::{self, Ceilings, Output};
+use crate::logfile::LogFile;
 use crate::plan::{self, Plan};
 use crate::probe;
 use crate::profile::{self, Profile};
@@ -38,11 +40,15 @@ const USAGE: &str = "\
 stit-sandbox - apply a STIT sandbox profile
 
 USAGE:
-    stit-sandbox run   --profile <file> -- <command> [args...]
-    stit-sandbox check --profile <file>
+    stit-sandbox run   --profile <file> [--log <file> | --output-bounded]
+                       -- <command> [args...]
+    stit-sandbox check --profile <file> [--log <file> | --output-bounded]
     stit-sandbox probe --profile <file> --probes <file> [--connect-timeout-ms <n>]
     stit-sandbox jobs  --profile <file> --queue <dir> [--max-seconds <n>]
                        [--max-result-mib <n>] [--once] -- <command> [args...]
+
+--log keeps the command's output in <file> and <file>.1, together no larger
+than limits.logBytes; --output-bounded says that whoever reads it sees to that.
 
 jobs starts the command anew for every file in <dir>/in. The job finds it as
 \"input\" in the profile's only writable directory; its standard output becomes
@@ -69,10 +75,18 @@ EXIT STATUS:
 pub enum Command {
     Run {
         profile: PathBuf,
+        output: Output,
         command: Vec<OsString>,
     },
     Check {
         profile: PathBuf,
+        output: Output,
+    },
+    /// Started by `run --log`.
+    Log {
+        file: PathBuf,
+        max_bytes: u64,
+        detached: bool,
     },
     Probe {
         profile: PathBuf,
@@ -107,6 +121,7 @@ where
         "-h" | "--help" | "help" => return Ok(Command::Help),
         "-V" | "--version" | "version" => return Ok(Command::Version),
         "run" | "check" | "probe" | "jobs" => {}
+        "log" => return parse_log(args),
         other => return Err(format!("unknown subcommand {other:?}")),
     }
 
@@ -116,6 +131,7 @@ where
     let mut queue: Option<PathBuf> = None;
     let (mut max_seconds, mut max_result_mib) = (None, None);
     let mut once = false;
+    let mut output = Output::default();
     let mut command: Vec<OsString> = Vec::new();
     let mut saw_separator = false;
 
@@ -184,19 +200,36 @@ where
                 }
             }
             "--once" if sub == "jobs" && inline.is_none() => once = true,
+            "--log" if sub == "run" || sub == "check" => {
+                let v = value("--log")?;
+                set_once(&mut output.log, "--log", v)?;
+            }
+            "--output-bounded" if (sub == "run" || sub == "check") && inline.is_none() => {
+                output.bounded = true;
+            }
             "-h" | "--help" => return Ok(Command::Help),
             other => return Err(format!("unexpected argument {other:?} for {sub}")),
         }
     }
 
     let profile = profile.ok_or("--profile is required")?;
+    if output.bounded && output.log.is_some() {
+        return Err("--log and --output-bounded exclude each other".into());
+    }
+    if output.log.as_ref().is_some_and(|f| !f.is_absolute()) {
+        return Err("--log needs an absolute path".into());
+    }
     match sub.as_str() {
         "run" | "jobs" => {
             if !saw_separator || command.is_empty() || command[0].is_empty() {
                 return Err(format!("{sub} needs `-- <command> [args...]`"));
             }
             if sub == "run" {
-                return Ok(Command::Run { profile, command });
+                return Ok(Command::Run {
+                    profile,
+                    output,
+                    command,
+                });
             }
             Ok(Command::Jobs {
                 profile,
@@ -208,7 +241,7 @@ where
             })
         }
         _ if saw_separator => Err(format!("{sub} does not take a command")),
-        "check" => Ok(Command::Check { profile }),
+        "check" => Ok(Command::Check { profile, output }),
         _ => Ok(Command::Probe {
             profile,
             probes: probes.ok_or("--probes is required")?,
@@ -217,6 +250,59 @@ where
             ),
         }),
     }
+}
+
+fn parse_log(args: impl Iterator<Item = OsString>) -> Result<Command, String> {
+    let args: Vec<_> = args.collect();
+    let (file, size, detached) = match &args[..] {
+        [f, file, size] if f == "--file" => (file, size, false),
+        [f, file, size, d] if f == "--file" && d == "--detached" => (file, size, true),
+        _ => return Err("log is started by run --log".into()),
+    };
+    let size = size.to_str().and_then(|s| s.strip_prefix("--max-bytes="));
+    Ok(Command::Log {
+        file: file.into(),
+        max_bytes: size
+            .and_then(|s| s.parse().ok())
+            .ok_or("--max-bytes needs a number")?,
+        detached,
+    })
+}
+
+/// The first of two processes sees whether the file can be written and leaves
+/// the other one behind, so that the workload has no child it did not start.
+fn write_log(file: &Path, max_bytes: u64, detached: bool) -> i32 {
+    let failed = |e: std::io::Error| {
+        log(
+            "error",
+            "log not written",
+            json!({ "file": file.display().to_string(), "detail": e.to_string() }),
+        );
+        EXIT_PROBE_FAILED
+    };
+    let mut to = match LogFile::open(file, max_bytes) {
+        Ok(f) => f,
+        Err(e) => return failed(e),
+    };
+    if detached {
+        #[cfg(target_os = "linux")]
+        crate::sys::linux::ignore_termination();
+        return to
+            .follow(std::io::stdin().lock())
+            .map_or_else(failed, |()| 0);
+    }
+    let again = std::env::current_exe().and_then(|me| {
+        std::process::Command::new(me)
+            .arg("log")
+            .arg("--file")
+            .arg(file)
+            .arg(format!("--max-bytes={max_bytes}"))
+            .arg("--detached")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+    });
+    again.map_or_else(failed, |_| 0)
 }
 
 /// Entry point; returns the process exit status (unless `run` replaced the
@@ -242,12 +328,21 @@ where
             println!("stit-sandbox {}", env!("CARGO_PKG_VERSION"));
             0
         }
-        Command::Check { profile } => match load_profile(&profile) {
-            Ok(p) => check(&p),
+        Command::Check { profile, output } => match load_profile(&profile) {
+            Ok(p) => check(&p, &output),
             Err(code) => fail(code),
         },
-        Command::Run { profile, command } => match load_profile(&profile) {
-            Ok(p) => run(&p, &command),
+        Command::Log {
+            file,
+            max_bytes,
+            detached,
+        } => write_log(&file, max_bytes, detached),
+        Command::Run {
+            profile,
+            output,
+            command,
+        } => match load_profile(&profile) {
+            Ok(p) => run(&p, &output, &command),
             Err(code) => fail(code),
         },
         #[cfg(target_os = "linux")]
@@ -394,12 +489,20 @@ pub fn probe_document(
     })
 }
 
-fn check(profile: &Profile) -> i32 {
+/// `plan` with what the ceilings add to its two lists.
+fn with(mut plan: Plan, c: &Ceilings) -> Plan {
+    plan.missing.extend(c.missing.iter().cloned());
+    plan.skipped.extend(c.skipped.iter().cloned());
+    plan
+}
+
+fn check(profile: &Profile, output: &Output) -> i32 {
+    let limits = ceilings::resolve(profile, output, &ceilings::offer(profile));
     #[cfg(target_os = "linux")]
     if let Some(host) = machine::host(profile) {
-        return machine::check(profile, host);
+        return machine::check(profile, &limits, host);
     }
-    let plan = plan::resolve(profile, &apply::detect());
+    let plan = with(plan::resolve(profile, &apply::detect()), &limits);
     log_plan("check", profile, &plan);
     emit(&status_document(&plan));
     if plan.blocked() {
@@ -409,12 +512,56 @@ fn check(profile: &Profile) -> i32 {
     }
 }
 
-fn run(profile: &Profile, command: &[OsString]) -> i32 {
+/// The limits outside the sandbox: they take root, which the sandbox drops.
+fn put_ceilings(profile: &Profile, c: &Ceilings) -> Result<Option<std::io::PipeWriter>, i32> {
+    let to = c.apply().map_err(|e| {
+        log(
+            "error",
+            "limit could not be applied",
+            json!({ "workload": profile.workload, "mechanism": e.mechanism, "detail": e.detail }),
+        );
+        emit(&apply_failed_document(e.mechanism));
+        EXIT_INACTIVE
+    })?;
+    if !c.kept.is_empty() || !c.notes.is_empty() {
+        log(
+            if c.notes.is_empty() { "info" } else { "warn" },
+            "limits",
+            json!({ "workload": profile.workload, "applied": c.kept, "notEnforced": c.skipped, "notes": c.notes }),
+        );
+    }
+    Ok(to)
+}
+
+/// From here on what this process prints is in the workload's log.
+fn hand_over(to: Option<std::io::PipeWriter>) -> Result<(), i32> {
+    #[cfg(target_os = "linux")]
+    if let Some(to) = to {
+        if let Err(e) = crate::sys::linux::output_to(&to) {
+            log("error", "no log", json!({ "detail": e.to_string() }));
+            return Err(EXIT_INACTIVE);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    drop(to);
+    Ok(())
+}
+
+fn run(profile: &Profile, output: &Output, command: &[OsString]) -> i32 {
+    let limits = ceilings::resolve(profile, output, &ceilings::offer(profile));
     #[cfg(target_os = "linux")]
     if let Some(host) = machine::host(profile) {
-        return machine::run(profile, command, host);
+        if !limits.missing.is_empty() {
+            emit(&to_line(&StatusDoc {
+                active: false,
+                missing: limits.missing,
+            }));
+            return EXIT_INACTIVE;
+        }
+        let ready = put_ceilings(profile, &limits).and_then(hand_over);
+        return ready.map_or_else(|code| code, |()| machine::run(profile, command, host));
     }
-    let plan = plan::resolve(profile, &apply::detect());
+    let plan = with(plan::resolve(profile, &apply::detect()), &limits);
     if plan.blocked() {
         log_plan("run refused", profile, &plan);
         emit(&status_document(&plan));
@@ -431,6 +578,10 @@ fn run(profile: &Profile, command: &[OsString]) -> i32 {
             json!({ "command": command[0].to_string_lossy() }),
         );
         return EXIT_NOT_FOUND;
+    };
+    let to = match put_ceilings(profile, &limits) {
+        Ok(to) => to,
+        Err(code) => return code,
     };
     match apply::apply(&plan, std::slice::from_ref(&program)) {
         Ok(notes) => {
@@ -451,7 +602,10 @@ fn run(profile: &Profile, command: &[OsString]) -> i32 {
             return EXIT_INACTIVE;
         }
     }
-    exec(&program, command, &env)
+    match hand_over(to) {
+        Ok(()) => exec(&program, command, &env),
+        Err(code) => code,
+    }
 }
 
 fn probe_cmd(profile: &Profile, probes: &[profile::Probe], connect_timeout: Duration) -> i32 {
@@ -646,17 +800,28 @@ mod machine {
 
     /// Starts a machine and asks the launcher in it: what is reported as
     /// active has been seen to work.
-    pub fn check(profile: &Profile, host: Result<Host, &'static str>) -> i32 {
+    pub fn check(profile: &Profile, limits: &Ceilings, host: Result<Host, &'static str>) -> i32 {
         let missing = match host {
             Err(m) => m,
             Ok(host) => match ask(&host, profile, guest_args("check", &[]), &[]) {
                 Ok((code, text)) => match serde_json::from_str::<Status>(&text) {
                     Ok(s) => {
                         emit(&to_line(&StatusDoc {
-                            active: s.active && code == 0,
-                            missing: s.missing,
+                            active: s.active
+                                && code == 0
+                                && limits.missing.is_empty()
+                                && limits.skipped.is_empty(),
+                            missing: [&s.missing, &limits.missing, &limits.skipped]
+                                .into_iter()
+                                .flatten()
+                                .cloned()
+                                .collect(),
                         }));
-                        return if code == 0 { 0 } else { EXIT_INACTIVE };
+                        return if code == 0 && limits.missing.is_empty() {
+                            0
+                        } else {
+                            EXIT_INACTIVE
+                        };
                     }
                     Err(e) => failed(profile, End::Lost(e.to_string())).1,
                 },
@@ -865,6 +1030,7 @@ mod tests {
             cmd,
             Command::Run {
                 profile: "/p.json".into(),
+                output: Output::default(),
                 command: args(&["/usr/bin/php", "-S", "--profile"])
             }
         );
@@ -873,6 +1039,7 @@ mod tests {
             cmd,
             Command::Run {
                 profile: "/p.json".into(),
+                output: Output::default(),
                 command: args(&["true"])
             }
         );
@@ -895,7 +1062,8 @@ mod tests {
         assert_eq!(
             parse_args(args(&["check", "--profile", "p"])).unwrap(),
             Command::Check {
-                profile: "p".into()
+                profile: "p".into(),
+                output: Output::default(),
             }
         );
         assert_eq!(

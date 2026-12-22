@@ -24,10 +24,10 @@ PY
 chmod 0644 /srv/reports/app/worker.py
 cat > /var/lib/stit/agent/profiles/report-worker.json <<'JSON'
 {"workload": "report-worker", "profile": "isolated",
- "require": ["no_new_privs", "landlock", "seccomp", "rlimits", "dedicated_user"],
+ "require": ["no_new_privs", "landlock", "seccomp", "rlimits", "dedicated_user", "cpu_limit"],
  "user": {"uid": 2003, "gid": 2003},
  "fs": {"readOnly": ["/usr", "/lib", "/lib64", "/srv/reports/app"], "readWrite": ["/srv/reports/job"], "execute": ["/usr/bin/python3"]},
- "limits": {"memoryBytes": 1073741824, "maxProcesses": 8, "maxOpenFiles": 256, "maxFileBytes": 536870912},
+ "limits": {"cpuPercent": 50, "memoryBytes": 1073741824, "maxProcesses": 8, "maxOpenFiles": 256, "maxFileBytes": 536870912},
  "seccomp": {"deny": ["ptrace", "mount", "bpf", "setns", "unshare", "keyctl"]},
  "env": {"allow": [], "set": {}}}
 JSON
@@ -53,6 +53,10 @@ wait_for $q/done/march.csv; wait_for $q/done/april.csv; wait_for $q/failed/broke
 expect() { [ "$(cat "$1")" = "$2" ] || { echo "BAD  $1: $(cat "$1")"; exit 1; }; echo "ok   $1"; }
 expect $q/done/march.csv '{"rows": 2, "sum": 30, "uid": 2003, "found": ["input"], "refused": 3}'
 expect $q/done/april.csv '{"rows": 3, "sum": 6, "uid": 2003, "found": ["input"], "refused": 3}'
+group=/sys/fs/cgroup$(systemctl show -p ControlGroup --value stit-jobs@report-worker)/stit-w-report-worker
+[ "$(cat "$group/cpu.max")" = "50000 100000" ] || { echo "BAD  no processor limit"; exit 1; }
+awk '/^usage_usec/ && $2 > 0 {found=1} END {exit !found}' "$group/cpu.stat" || { echo "BAD  the jobs ran outside the group"; exit 1; }
+echo "ok   the jobs share half a processor"
 grep -q ValueError $q/log/broken.csv && echo "ok   the failed job kept its input and its error"
 # An ordinary account that is given the two directories, and nothing else.
 getent passwd submitter > /dev/null || useradd -M -s /usr/sbin/nologin submitter

@@ -178,6 +178,11 @@ fn serve(
         program: std::env::current_exe()?,
         work,
     };
+    if profile.limits.is_some_and(|l| l.cpu_percent != 0) {
+        if let Err(detail) = crate::ceilings::leave_service_group() {
+            log("warn", "no control group", json!({ "detail": detail }));
+        }
+    }
     d.adopt_work_dir()?;
     sys::adopt_orphans()?;
     d.fresh()?;
@@ -239,6 +244,7 @@ impl Dispatcher<'_> {
     fn check(&self) -> Result<(), Stop> {
         let status = Command::new(&self.program)
             .arg("check")
+            .arg("--output-bounded")
             .arg("--profile")
             .arg(&self.file)
             .stdin(Stdio::null())
@@ -409,7 +415,9 @@ impl Dispatcher<'_> {
         let out = create(result)?;
         let err = create(&self.dir("log").join(name))?;
         let mut cmd = Command::new(&self.program);
+        // What it prints is cut at `max_result_bytes` and `LOG_BYTES`.
         cmd.arg("run")
+            .arg("--output-bounded")
             .arg("--profile")
             .arg(&self.file)
             .arg("--")

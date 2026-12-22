@@ -38,7 +38,7 @@ var KnownChecks = map[string]bool{
 var KnownMechanisms = map[string]bool{
 	"no_new_privs": true, "no_exec_memory": true, "rlimits": true, "landlock": true, "landlock_net": true,
 	"seccomp": true, "dedicated_user": true, "microvm": true,
-	"private_network": true,
+	"private_network": true, "cpu_limit": true, "disk_limit": true, "log_limit": true,
 }
 
 // DefaultRequire lists the mechanisms each profile needs when the workload
@@ -434,6 +434,11 @@ func (c *compiler) workload(ref string, w *Workload) {
 			c.err("invalid_value", ref, "sandbox.require %q is not a known mechanism", m)
 		}
 	}
+	for m, n := range map[string]int{"cpu_limit": sb.Limits.CPUPercent, "disk_limit": sb.Limits.DiskMiB, "log_limit": sb.Limits.LogMiB} {
+		if n <= 0 && slices.Contains(sb.Require, m) {
+			c.err("missing_limits", ref, "sandbox.require %s needs its limit in sandbox.limits", m)
+		}
+	}
 	if sb.User != nil && (sb.User.UID <= 0 || sb.User.GID <= 0) {
 		c.err("forbidden_root", ref, "sandbox.user must be a dedicated non-root account")
 	}
@@ -446,7 +451,7 @@ func (c *compiler) workload(ref string, w *Workload) {
 		case sb.User == nil:
 			c.err("missing_field", ref, "limits.diskMiB needs sandbox.user: the limit is kept as the quota of that account")
 		default:
-			c.warn("limit_only_in_unit", ref, "limits.diskMiB is kept by the unit of `stit policy unit`, on file systems with user quotas; the stit-sandbox launcher does not keep it")
+			c.warn("limit_needs_quotas", ref, "limits.diskMiB is a quota: every file system the workload writes to must enforce user quotas; with disk_limit in sandbox.require the launcher does not start the workload otherwise")
 		}
 	}
 	if !sb.AllowJIT && (sp.Runtime == "node" || sp.Runtime == "jvm") {

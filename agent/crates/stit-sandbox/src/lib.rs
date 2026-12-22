@@ -10,6 +10,7 @@
 
 pub mod apply;
 pub mod bpf;
+pub mod ceilings;
 pub mod cli;
 pub mod elf;
 pub mod errno;
@@ -17,6 +18,7 @@ pub mod errno;
 pub mod jobs;
 #[cfg(target_os = "linux")]
 pub mod landlock;
+pub mod logfile;
 pub mod microvm;
 pub mod plan;
 pub mod probe;

@@ -496,3 +496,97 @@ fn put(path: &std::ffi::CStr, data: &[u8]) -> io::Result<()> {
     }
     Ok(())
 }
+
+/// systemd has handed this control group over to the service in it.
+pub fn delegated(group: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(group.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // The first is readable by everybody (systemd 251), the second by root.
+    [c"user.delegate", c"trusted.delegate"].iter().any(|name| {
+        let mut v = [0u8; 4];
+        // SAFETY: both strings end with a zero byte and `v` has the given size.
+        let n = unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), v.as_mut_ptr().cast(), 4) };
+        n == 1 && v[0] == b'1'
+    })
+}
+
+const USRQUOTA: libc::c_int = 0;
+const Q_XGETQSTAT: libc::c_int = 0x5805;
+const Q_SETQUOTA: libc::c_int = 0x80_0008;
+/// `FS_QUOTA_UDQ_ENFD`: limits of accounts are enforced.
+const USER_ENFORCED: u16 = 1 << 1;
+/// `QIF_BLIMITS`: only the limits of space are valid.
+const SPACE_LIMITS: u32 = 1;
+
+/// `quotactl_fd(2)` on the file system that holds `path`.
+fn quota(path: &std::path::Path, cmd: libc::c_int, id: u32, arg: &mut [u64; 16]) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let f = std::fs::File::open(path)?;
+    let cmd = (cmd << 8) | USRQUOTA;
+    // SAFETY: `f` is open; the kernel reads or writes at most the 80 bytes of
+    // the structure of either command, and `arg` has 128, aligned for them.
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_quotactl_fd,
+            f.as_raw_fd(),
+            cmd,
+            id,
+            arg.as_mut_ptr(),
+        )
+    };
+    if r < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub fn user_quota_enforced(path: &std::path::Path) -> io::Result<bool> {
+    let mut stat = [0u64; 16]; // struct fs_quota_stat
+    match quota(path, Q_XGETQSTAT, 0, &mut stat) {
+        Ok(()) => {}
+        // No quotas in this kernel, on this file system or on this mount.
+        Err(e)
+            if matches!(
+                e.raw_os_error(),
+                Some(libc::ENOSYS | libc::ESRCH | libc::ENOTSUP | libc::ENODEV | libc::ENOTBLK)
+            ) =>
+        {
+            return Ok(false)
+        }
+        Err(e) => return Err(e),
+    }
+    let b = stat[0].to_ne_bytes();
+    Ok(u16::from_ne_bytes([b[2], b[3]]) & USER_ENFORCED != 0)
+}
+
+/// Limits the space of `uid` on the file system of `path`.
+pub fn set_user_quota(path: &std::path::Path, uid: u32, bytes: u64) -> io::Result<()> {
+    let mut q = [0u64; 16]; // struct if_dqblk
+    q[0] = bytes.div_ceil(1024); // dqb_bhardlimit, in KiB
+                                 // dqb_valid has four bytes, followed by four of padding.
+    let half = SPACE_LIMITS.to_ne_bytes();
+    q[8] = u64::from_ne_bytes([half[0], half[1], half[2], half[3], 0, 0, 0, 0]);
+    quota(path, Q_SETQUOTA, uid, &mut q)
+}
+
+/// Makes `to` the standard output and standard error of this process.
+pub fn output_to(to: &impl std::os::fd::AsRawFd) -> io::Result<()> {
+    for fd in [1, 2] {
+        // SAFETY: plain descriptor numbers; both stay open.
+        if unsafe { libc::dup2(to.as_raw_fd(), fd) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+/// A service that is stopped signals all its processes; the one that writes
+/// the log ends when the others have.
+pub fn ignore_termination() {
+    for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        // SAFETY: ignoring a signal installs no handler.
+        unsafe { libc::signal(s, libc::SIG_IGN) };
+    }
+}

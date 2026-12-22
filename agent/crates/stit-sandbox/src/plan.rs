@@ -12,8 +12,9 @@
 //!   skipped.
 
 use crate::profile::{
-    Fs, Limits, Net, Profile, REQ_LANDLOCK, REQ_LANDLOCK_NET, REQ_NO_EXEC_MEMORY, REQ_NO_NEW_PRIVS,
-    REQ_PRIVATE_NETWORK, REQ_RLIMITS, REQ_SECCOMP, REQ_USER, REQ_USER_ALIAS,
+    Fs, Limits, Net, Profile, REQ_CPU, REQ_DISK, REQ_LANDLOCK, REQ_LANDLOCK_NET, REQ_LOG,
+    REQ_NO_EXEC_MEMORY, REQ_NO_NEW_PRIVS, REQ_PRIVATE_NETWORK, REQ_RLIMITS, REQ_SECCOMP, REQ_USER,
+    REQ_USER_ALIAS,
 };
 use crate::syscalls::{Arch, Lookup};
 
@@ -144,7 +145,8 @@ impl Plan {
     }
 }
 
-const KNOWN_TOKENS: [&str; 9] = [
+/// The last three are settled in [`crate::ceilings`].
+const KNOWN_TOKENS: [&str; 12] = [
     REQ_PRIVATE_NETWORK,
     REQ_USER,
     REQ_USER_ALIAS,
@@ -154,6 +156,9 @@ const KNOWN_TOKENS: [&str; 9] = [
     REQ_LANDLOCK,
     REQ_LANDLOCK_NET,
     REQ_SECCOMP,
+    REQ_CPU,
+    REQ_DISK,
+    REQ_LOG,
 ];
 
 /// Resolves `profile` against `caps`. The profile is assumed validated.

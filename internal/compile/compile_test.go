@@ -139,12 +139,9 @@ func TestSandboxArtefacts(t *testing.T) {
 	if !strings.Contains(unit, "stat -c %%m") || !strings.Contains(unit, "setquota -u 2001 0 20480 0 1280 ") || strings.Contains(unit, "PrivateTmp=yes") {
 		t.Errorf("the disk limit is not in the unit:\n%s", unit)
 	}
-	if n := sandbox.ForWorkload(&disk).Limits.DiskBytes; n != 0 {
-		t.Errorf("the launcher is given a disk limit it cannot keep: %d", n)
-	}
-	disk.Spec.Profile = "ephemeral"
-	if n := sandbox.ForWorkload(&disk).Limits.DiskBytes; n != 20<<20 {
-		t.Errorf("a machine of its own gets %d bytes", n)
+	disk.Spec.Sandbox.Limits.LogMiB = 3
+	if l := sandbox.ForWorkload(&disk).Limits; l.DiskBytes != 20<<20 || l.LogBytes != 3<<20 || l.CPUPercent != disk.Spec.Sandbox.Limits.CPUPercent || l.CPUPercent == 0 {
+		t.Errorf("the launcher is given %+v", l)
 	}
 
 	targets := EgressTargets(res.Set, "shop-web")

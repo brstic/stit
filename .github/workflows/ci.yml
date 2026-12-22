@@ -56,6 +56,12 @@ jobs:
             | jq -r 'select(.executable != null and .target.name == "jobs") | .executable')
           sudo "$bin" --nocapture --test-threads=1 2>&1 | tee jobs.log
           if grep -q SKIP jobs.log; then echo "the job queue was not tested"; exit 1; fi
+      - name: Limits on processor time, disk and log (root)
+        working-directory: agent
+        run: |
+          bin=$(cargo test -p stit-sandbox --test ceilings --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .target.name == "ceilings") | .executable')
+          sudo STIT_REQUIRE_CEILINGS=1 "$bin" --nocapture --test-threads=1
       # An ordinary account may not make one on this distribution.
       - name: A network of the workload's own (root)
         working-directory: agent

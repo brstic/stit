@@ -30,6 +30,8 @@ StateDirectoryMode=0711
 UMask=0077
 # A job that is running is stopped with the service and lands in "failed".
 KillMode=control-group
+# For limits.cpuPercent: the launcher makes a group for the workload in here.
+Delegate=cpu
 TimeoutStopSec=5s
 
 # Root, because it changes to the workload's account for every job; of root's

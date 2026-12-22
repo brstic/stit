@@ -606,6 +606,25 @@ execute can then be writable and executable at once, or become executable later
 profile reports `no_exec_memory` as missing and does not count as active; with
 `no_exec_memory` in `require` it does not start.
 
+**`cpuPercent`, `diskBytes` and `logBytes`** in `limits` (`cpuPercent`, `diskMiB`
+and `logMiB` of the policy; absent when 0) are kept outside the process, before
+the switch to the workload's account. Their names in `require` and `missing` are
+`cpu_limit`, `disk_limit` and `log_limit`.
+
+| Limit | Kept by | Missing when |
+|---|---|---|
+| `cpuPercent` | the control group `stit-w-<workload>` (`cpu.max`; 200 is two processors), shared by all copies of the workload | no cgroup v2 with the `cpu` controller; a systemd service without `Delegate=cpu` |
+| `diskBytes` | the quota of `user` on every file system of `readWrite` | one of them does not enforce user quotas. In a `microvm` it is the size of the machine's disk |
+| `logBytes` | `run --log <file>`: the output goes to `<file>` and the older half to `<file>.1`, written by a process outside the sandbox | neither `--log` nor `--output-bounded` was given; the workload may write where the file is |
+
+The first two need a launcher started as root and a `user` that is not root, who
+could lift them (in a `microvm` no `user`). `--output-bounded` says that the
+reader of the output bounds it, as the job queue does. A quota stays in place
+when the limit is later removed from the policy. `probe` neither applies nor
+judges the three: the agent that calls it does not start the workload. A
+launcher older than these members refuses the profile, so `stit-sandbox` is
+updated before a policy that sets them is released.
+
 **`private_network`** in `require` starts the workload in a network of its own in
 which only a loopback interface exists. Landlock filters TCP alone; this also ends
 UDP (DNS included), services on the host's loopback and abstract Unix sockets. Unix
@@ -631,7 +650,7 @@ the profile is applied inside it. The host's part is `/etc/stit/microvm.json`
 `init` is a statically linked `stit-sandbox` (`stit-sandbox-static` in a
 release). None of these files may be writable by others. `memoryMib` counts when
 the profile sets no `memoryBytes`, and `scratchMib` when it sets no `diskBytes`
-(`limits.diskMiB` of the policy; only this profile has it). Standard output, standard error and the exit
+(`limits.diskMiB` of the policy). Standard output, standard error and the exit
 status are passed on; standard input is empty and what the job writes to disk is
 discarded. A profile that lists TCP ports is refused (`microvm:net`; policy error
 `microvm_no_network`). Further exit statuses of `run`: 70 when the machine was

@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::errno::Actual;
 use crate::probe::ProbeResult;
-use crate::profile::{Env, Probe, Profile, User, REQ_LANDLOCK_NET, REQ_PRIVATE_NETWORK};
+use crate::profile::{
+    Env, Probe, Profile, User, REQ_CPU, REQ_DISK, REQ_LANDLOCK_NET, REQ_LOG, REQ_PRIVATE_NETWORK,
+};
 use crate::strict;
 
 pub const REQ_MICROVM: &str = "microvm";
@@ -122,8 +124,19 @@ pub fn inner_profile(
     fallback: Option<User>,
 ) -> Profile {
     let mut p = profile.clone();
-    p.require
-        .retain(|r| r != REQ_MICROVM && r != REQ_LANDLOCK_NET && r != REQ_PRIVATE_NETWORK);
+    // The host keeps these, and the machine's disk has the size it has.
+    let outside = [
+        REQ_MICROVM,
+        REQ_LANDLOCK_NET,
+        REQ_PRIVATE_NETWORK,
+        REQ_CPU,
+        REQ_DISK,
+        REQ_LOG,
+    ];
+    p.require.retain(|r| !outside.contains(&r.as_str()));
+    if let Some(l) = &mut p.limits {
+        (l.cpu_percent, l.disk_bytes, l.log_bytes) = (0, 0, 0);
+    }
     p.net = None;
     p.user = p.user.or(fallback);
     p.env = Some(Env {

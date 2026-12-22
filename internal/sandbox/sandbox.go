@@ -51,10 +51,12 @@ type Limits struct {
 	MaxProcesses int   `json:"maxProcesses"`
 	MaxOpenFiles int   `json:"maxOpenFiles"`
 	MaxFileBytes int64 `json:"maxFileBytes"`
-	// DiskBytes is the space a machine of its own gets for what it writes.
-	// Only the ephemeral profile has it: outside a machine the launcher
-	// has no means to keep it.
-	DiskBytes int64 `json:"diskBytes,omitempty"`
+	// The launcher keeps these outside the process: a control group, the
+	// quota of the account (or the disk of a machine of its own) and a log
+	// file it writes itself. What it cannot keep it reports.
+	CPUPercent int   `json:"cpuPercent,omitempty"`
+	DiskBytes  int64 `json:"diskBytes,omitempty"`
+	LogBytes   int64 `json:"logBytes,omitempty"`
 }
 
 type Seccomp struct {
@@ -121,6 +123,7 @@ func ForWorkload(w *policy.Workload) Profile {
 		Limits: Limits{
 			MemoryBytes: int64(sb.Limits.MemoryMiB) << 20, MaxProcesses: sb.Limits.MaxProcesses,
 			MaxOpenFiles: sb.Limits.MaxOpenFiles, MaxFileBytes: int64(sb.Limits.MaxFileMiB) << 20,
+			CPUPercent: sb.Limits.CPUPercent, DiskBytes: int64(sb.Limits.DiskMiB) << 20, LogBytes: int64(sb.Limits.LogMiB) << 20,
 		},
 		Seccomp: Seccomp{Deny: deny},
 		Env:     Env{Allow: emptyIfNil(sb.EnvAllow), Set: map[string]string{}},
@@ -129,9 +132,6 @@ func ForWorkload(w *policy.Workload) Profile {
 	}
 	if p.Limits.MaxOpenFiles == 0 {
 		p.Limits.MaxOpenFiles = 1024
-	}
-	if w.Spec.Profile == "ephemeral" {
-		p.Limits.DiskBytes = int64(sb.Limits.DiskMiB) << 20
 	}
 	if sb.User != nil {
 		p.User = &User{UID: sb.User.UID, GID: sb.User.GID}
