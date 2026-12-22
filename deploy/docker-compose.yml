@@ -18,12 +18,12 @@
 name: stit-eval
 
 x-stit: &stit
-  image: stit/stit:${STIT_VERSION:-dev}
+  image: stit/stit:${STIT_VERSION:-0.1.0}
   build:
     context: ..
     dockerfile: deploy/docker/services.Dockerfile
     args:
-      VERSION: ${STIT_VERSION:-dev}
+      VERSION: ${STIT_VERSION:-0.1.0}
   restart: unless-stopped
   read_only: true
   cap_drop: [ALL]
@@ -31,7 +31,7 @@ x-stit: &stit
   tmpfs: ["/tmp:mode=1777,size=16m"]
 
 x-agent: &agent
-  image: stit/agent:${STIT_VERSION:-dev}
+  image: stit/agent:${STIT_VERSION:-0.1.0}
   build:
     context: ..
     dockerfile: deploy/docker/agent.Dockerfile

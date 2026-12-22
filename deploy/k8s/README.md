@@ -5,12 +5,12 @@ connector, the public gateway and the orders broker, with the network
 policies that hold them apart. PostgreSQL is external; its URL comes from a
 Secret.
 
-> **Not applied to a cluster.** These manifests were written and reviewed
-> without `kubectl` or `kustomize` at hand: every YAML document parses, the
-> references between the objects were checked by script, and the six
-> configuration files in `config/` pass `<binary> --check`. `kubectl apply`,
-> even with `--dry-run`, was **not** run. Do a server-side dry run
-> (`kubectl apply -k . --dry-run=server`) on your cluster first.
+[`scripts/k8s-kind.sh`](../../scripts/k8s-kind.sh) follows this page on a kind
+cluster in CI (three nodes, two zones, network policies enforced, Keycloak as
+the identity provider): migrations, sign-in, a release, a session to a private
+service, its revocation, and what the policies must keep apart. Other clusters
+and their load balancers, storage and network plugins were not tried; do a
+server-side dry run (`kubectl apply -k . --dry-run=server`) on yours first.
 
 | File | Contents |
 |---|---|
@@ -101,6 +101,8 @@ stit config connector --trust keys/trust.json \
   --state-dir /var/lib/stit --out connector.json
 
 # Each security reviewer, on their own computer: stit device init && stit device pubkey
+# The name is the reviewer's subject at the identity provider (`stit whoami`
+# prints it), which is often an opaque id and not the user name.
 cat > approvers.yaml <<'YAML'
 vera:
   - "<output of vera's stit device pubkey>"
@@ -227,6 +229,13 @@ Then point DNS at the load balancers (`relay-a.example.com`,
 to your staff, and continue as in `../README.md`: sign in, propose, approve,
 release. The gateway and the broker turn Ready when the first policy is
 released.
+
+The identity provider's ID tokens need the claims `stit_tenant`, `groups` and
+`stit_roles`, an `amr` that says how the person signed in, and `auth_time`.
+Without `amr` nobody can make privileged changes, and without a risk (the claim
+`stit_risk` or `auth.oidc.defaultRisk`) nobody reaches a critical service. The
+realm that the script gives Keycloak shows the mappers; there `amr` is a fixed
+value, which is fine for a check and for nothing else.
 
 ## After a change
 

@@ -105,8 +105,8 @@ given here.
 | Agent and connector in Rust, unprivileged process | implemented | [agent/crates](../agent/crates/); the agent has `#![forbid(unsafe_code)]` and opens only the connection to the control plane |
 | A separate minimal privileged helper | partial | `stit-sandbox` is a separate binary that changes uid/gid when started as root. A helper that verifies the identity of the local caller does not exist |
 | Control API in Go | implemented | [internal/control](../internal/control/server.go) |
-| OpenAPI | implemented | [api/openapi.yaml](../api/openapi.yaml), written from the route table; the code neither generates nor checks it |
-| OIDC via an existing IdP | implemented | [internal/authn](../internal/authn/authn.go) (`go-oidc`, discovery, pinned issuer and audience); `TestOIDCVerification`. Tested only against the lab IdP ([internal/devidp](../internal/devidp/devidp.go)) |
+| OpenAPI | implemented | [api/openapi.yaml](../api/openapi.yaml); `TestOpenAPIMatchesTheRoutes` compares its paths and methods with the routes, not the bodies |
+| OIDC via an existing IdP | implemented | [internal/authn](../internal/authn/authn.go) (`go-oidc`, discovery, pinned issuer and audience); `TestOIDCVerification`. Run against Keycloak in CI: `stit login` with the authorization code flow through its sign-in page ([k8s-kind.sh](../scripts/k8s-kind.sh)); `amr` is a fixed claim there. Other providers were not tried |
 | Stateless API process | partial | Persistent state is in PostgreSQL. Anomaly counts, profiles and learning state are shared through the database (`TestAnomalyCountsAreSharedBetweenReplicas`). The cache of compiled policies, the list of latest anomaly findings and the wake-up of long polls live in the memory of one replica (`hub` in `server.go`) |
 | Local OPA with signed bundles | partial | Signed bundles and local evaluation exist. OPA is not used; the engine is [internal/decision](../internal/decision/engine.go). See [ADR 0001](adr/0001-native-decision-engine.md) |
 | SPIFFE/SPIRE or an organisation CA | implemented | Organisation CA with SPIFFE URI SAN ([internal/identity](../internal/identity/)), and X.509-SVIDs from SPIRE: CI runs a SPIRE server and agent, fetches SVIDs through the Workload API and checks STIT's parser and mutual TLS with them ([test/spire](../test/spire/), `TestSpireIssuedIdentities`). Components read their certificate from files, so SPIRE-issued certificates are delivered by spiffe-helper or the agent's file output; there is no in-process Workload API client |
@@ -123,9 +123,9 @@ given here.
 
 | Specification item | Status | Evidence or reason |
 |---|---|---|
-| Single server | implemented | [deploy/docker-compose.yml](../deploy/docker-compose.yml) and [deploy/systemd](../deploy/systemd/). Compose is for evaluation; according to [deploy/README.md](../deploy/README.md) it has not been run under Docker |
+| Single server | implemented | [deploy/docker-compose.yml](../deploy/docker-compose.yml) and [deploy/systemd](../deploy/systemd/). Compose is for evaluation; its walk-through runs in CI ([compose-walkthrough.sh](../scripts/compose-walkthrough.sh)). Of the systemd units only the updater runs in CI |
 | Private network or branch office, a pair of connectors | partial | Several connectors per site work (`TestT15ZoneOutageAccess` starts two). Device firewall rules are not part of STIT |
-| Kubernetes | partial | Manifests and NetworkPolicy for the STIT components in [deploy/k8s](../deploy/k8s/); not applied to a cluster. Per-workload identity, admission checks and CNI integration do not exist |
+| Kubernetes | partial | Manifests and NetworkPolicy for the STIT components in [deploy/k8s](../deploy/k8s/), run in CI on a kind cluster of three nodes with Keycloak ([k8s-kind.sh](../scripts/k8s-kind.sh)): migrations, release, a session and its revocation, and what the network policies keep apart. Per-workload identity, admission checks and CNI integration do not exist |
 | Large customer: dedicated instance, separate keys | partial | Every installation has its own keys and CA. Regional gateway pairs are neither described nor tested |
 | Import of signed bundles without an internet connection | implemented | Offline packages (contracts §7.4, `TestT10OfflinePackagesStandInForTheControlLink`) |
 | OT and industry | partial | The agent is read-only ([stit-agent inventory](../agent/crates/stit-agent/src/inventory/mod.rs)). Industrial adapters do not exist |

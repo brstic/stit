@@ -31,6 +31,11 @@ auth:
   oidc:
     issuer: https://login.example.com/realms/workshop
     audience: stit
+    # For a provider whose tokens have no `stit_risk` claim (most have none).
+    # Without either, services that name a maximum risk, such as every critical
+    # one, refuse everybody with risk_too_high.
+    # defaultRisk: low
+    # ca: /etc/stit/tls/idp-ca.crt     # a provider with a private CA
 
 signer:
   url: https://stit-signer.stit.svc:7445

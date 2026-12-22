@@ -772,6 +772,9 @@ paths:
                   invariants:
                     type: [array, 'null']
                     items: {$ref: '#/components/schemas/Invariant'}
+                  limits:
+                    type: [array, 'null']
+                    items: {$ref: '#/components/schemas/Limit'}
                   version: {type: integer, format: int64}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -780,11 +783,11 @@ paths:
     put:
       tags: [admin]
       operationId: putManagement
-      summary: Declare the management invariants
+      summary: Declare the management invariants and limits
       description: |
         Privileged. Role: `security-reviewer`. Send `If-Match` with the version
         that was read, or `If-None-Match: *` to create. Writes audit action
-        `management.update`.
+        `management.update`. A body without `limits` keeps the stored ones.
       parameters:
         - $ref: '#/components/parameters/Environment'
         - $ref: '#/components/parameters/IfMatch'
@@ -802,7 +805,7 @@ paths:
             Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
           content: {application/json: {schema: {$ref: '#/components/schemas/VersionAck'}}}
         '400':
-          description: Shared 400 codes, `invalid_precondition`, and `invalid_invariant` when an invariant lacks a valid service name or principal.
+          description: Shared 400 codes, `invalid_precondition`, and `invalid_invariant` when an invariant lacks a valid service name or principal, `invalid_limit` when a limit does not name exactly one of service and operation, or a principal is not valid.
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/PrivilegedForbidden'}
@@ -1274,6 +1277,167 @@ paths:
         '403': {$ref: '#/components/responses/PrivilegedForbidden'}
         '409': {$ref: '#/components/responses/IdempotencyConflict'}
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/keys/{kid}/revoke:
+    post:
+      tags: [admin]
+      operationId: revokeKey
+      summary: Void every grant a signing key issued
+      description: |
+        Privileged. Role: `operator`. For a grant key that may have leaked:
+        enforcement points refuse every grant it signed and cut the flows
+        under them, in this organisation and environment. Writes audit action
+        `key.revoke`. The key is not checked for existence.
+      parameters:
+        - name: kid
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9._-]{1,128}$'}
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: {type: string}
+                incident: {type: string, description: "Incident id the action belongs to."}
+                inUse: {type: boolean, default: false, description: "Revoke it although it signs now; nobody gets a session until another key does."}
+      responses:
+        '202':
+          description: The revocation was published.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, epoch, confirmations]
+                properties:
+                  key: {type: string}
+                  epoch: {type: integer, format: int64}
+                  confirmations: {type: string, description: "`/v1/revocations?epoch=<epoch>`."}
+        '400':
+          description: Shared 400 codes, `invalid_key_id`, and `not_a_grant_key` for a key that signs something else.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PrivilegedForbidden'}
+        '409':
+          description: "`key_in_use`: this key signs grants now and `inUse` was not given; or an idempotency conflict."
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/instances/{name}/offline-package:
+    post:
+      tags: [admin]
+      operationId: createOfflinePackage
+      summary: Signed bundle and revocations for an instance without a control link
+      description: |
+        Role: `operator`. Returns what a sync would have brought
+        (`docs/contracts.md` §7.4). The package is carried to the site and is
+        refused there once older than the instance allows.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: {type: string}
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: The package.
+          content: {application/json: {schema: {type: object}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PrivilegedForbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/passkeys/register/begin:
+    post:
+      tags: [admin]
+      operationId: beginPasskeyRegistration
+      summary: Start registering a passkey
+      description: |
+        The first passkey needs a fresh sign-in, every further one a step-up.
+        Present only when passkeys are configured (`webauthn`).
+      requestBody:
+        required: false
+        content: {application/json: {schema: {type: object}}}
+      responses:
+        '200':
+          description: WebAuthn creation options.
+          content: {application/json: {schema: {type: object}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/passkeys/register/finish:
+    post:
+      tags: [admin]
+      operationId: finishPasskeyRegistration
+      summary: Finish registering a passkey
+      description: |
+        The body is the browser's registration response.
+        Present only when passkeys are configured (`webauthn`).
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object}}}
+      responses:
+        '200':
+          description: The passkey was registered.
+          content: {application/json: {schema: {type: object}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/passkeys/stepup/begin:
+    post:
+      tags: [admin]
+      operationId: beginPasskeyStepUp
+      summary: Start a step-up with a passkey
+      description: |
+        Asks for a user-verified assertion before a privileged change.
+        Present only when passkeys are configured (`webauthn`).
+      requestBody:
+        required: false
+        content: {application/json: {schema: {type: object}}}
+      responses:
+        '200':
+          description: WebAuthn request options.
+          content: {application/json: {schema: {type: object}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/passkeys/stepup/finish:
+    post:
+      tags: [admin]
+      operationId: finishPasskeyStepUp
+      summary: Finish a step-up with a passkey
+      description: |
+        The body is the browser's assertion response.
+        Present only when passkeys are configured (`webauthn`).
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object}}}
+      responses:
+        '200':
+          description: The sign-in now counts as strong and fresh.
+          content: {application/json: {schema: {type: object}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /v1/revocations:
@@ -2657,6 +2821,17 @@ components:
       properties:
         service: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$'}
         principal: {type: string, description: "A principal selector as used in policy."}
+    Limit:
+      type: object
+      description: Who may be given a service or an operation at all, whatever a policy grants. Exactly one of `service` and `operation`.
+      required: [only]
+      properties:
+        service: {type: string}
+        operation: {type: string}
+        only:
+          type: [array, 'null']
+          items: {type: string}
+          description: Principal selectors; `workload:NAME` for a workload that may connect to the service.
     Management:
       type: object
       additionalProperties: false
@@ -2664,6 +2839,9 @@ components:
         invariants:
           type: array
           items: {$ref: '#/components/schemas/Invariant'}
+        limits:
+          type: array
+          items: {$ref: '#/components/schemas/Limit'}
 
     # ---- simulation ---------------------------------------------------------
     SimulationBody:
@@ -2773,6 +2951,10 @@ components:
           type: [array, 'null']
           items: {type: string}
           description: Management invariants the candidate would break.
+        exceedsLimits:
+          type: array
+          items: {type: string}
+          description: Rights of the candidate that are declared off limits.
 
     # ---- releases -----------------------------------------------------------
     ReleaseBody:
@@ -2969,6 +3151,7 @@ components:
           type: array
           items: {type: string}
         complete: {type: boolean}
+        grantKey: {type: string, description: "Id of the key that signs grants now."}
         revoked:
           type: object
           description: Size of the revocation list.
@@ -3157,10 +3340,11 @@ components:
         eventsAcked: {type: integer, format: int64, description: "Highest contiguous event sequence stored."}
         eventGaps: {type: integer, description: "Number of gaps seen in the instance's event sequence."}
         decisions: {type: integer, format: int64, description: "Decisions a gateway or broker took under its active policy; 0 for other instances."}
+        clockSkewSeconds: {type: integer, format: int64, description: "How far the instance's clock is ahead of the control plane's."}
         decisionP99Ms: {type: number, description: "99th percentile of the time they took, in milliseconds."}
         health:
           type: string
-          enum: [healthy, silent, revocations-behind, bundle-rejected, pending]
+          enum: [healthy, silent, clock-skew, revocations-behind, bundle-rejected, pending]
           description: "`silent` when the instance has not synced for longer than the lease lifetime."
         hasInventory: {type: boolean}
     DsseEnvelope:
@@ -3223,6 +3407,7 @@ components:
         revision: {type: integer, format: int64, description: "Bundle revision the instance holds now."}
         bundleHash: {type: string}
         revocationEpoch: {type: integer, format: int64, description: "Revocation epoch the instance holds now."}
+        sentAt: {type: integer, format: int64, description: "The instance's clock, unix seconds."}
         wait: {type: integer, description: "Long-poll time in seconds. Clamped to a third of the lease lifetime."}
         acks:
           type: array

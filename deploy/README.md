@@ -214,22 +214,18 @@ What the stack does, and what a real installation does instead:
 
 ## What was checked
 
-On the machine these files were written on (macOS, Docker daemon not
-running, no systemd, no kubectl):
+In CI ([deploy.yml](../.github/workflows/deploy.yml)):
 
-- `config/`: every YAML example passes `<binary> --config <file> --check`
-  (`signer.yaml` parses and then stops at the key file that is not there).
-- `compose/init.sh`: run for real with the `stit` CLI against a temporary
-  directory; the services were then started from the generated files on
-  loopback ports (control with `--dev` and the in-memory store, signer, both
-  relays, connector, gateway, broker and the two stand-ins) and the
-  walk-through above was followed through to an echoed line, a gateway
-  response and `audit verify`.
-- `docker-compose.yml`: `docker compose config` accepts it.
-- The health check command of the containers (`<binary> --probe
-  http://127.0.0.1:8081/healthz`) and the `migrate` and `seed` subcommands
-  are covered by the Go tests in `test/smoke` (with PostgreSQL).
+- [`scripts/compose-walkthrough.sh`](../scripts/compose-walkthrough.sh) builds
+  the images and follows this page: sign-in, a release, a connection through both
+  relays to the echo service, its revocation, a page through the gateway,
+  `audit verify`;
+- [`scripts/k8s-kind.sh`](../scripts/k8s-kind.sh) does the same with `k8s/` on a
+  kind cluster, with Keycloak;
+- `systemd/stit-update.service` runs on a real systemd
+  ([`scripts/update-systemd.sh`](../scripts/update-systemd.sh)).
 
-Not executed: building the images, starting the stack with Docker (including
-PostgreSQL, health checks, volume ownership and the networks), the systemd
-units, and anything in `k8s/` against a cluster.
+Every example in `config/` passes `<binary> --config <file> --check`
+(`signer.yaml` parses and then stops at the key file that is not there).
+
+Not executed: the other systemd units as they are shipped.

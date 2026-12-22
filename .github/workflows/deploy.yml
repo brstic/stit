@@ -1,0 +1,32 @@
+name: deploy
+# The deployment files, run for real. Slower than ci, so only when something
+# they are made of changes.
+on:
+  push:
+    paths: ["deploy/**", "scripts/compose-walkthrough.sh", "scripts/k8s-kind.sh", ".github/workflows/deploy.yml", "internal/run/**", "internal/config/**", "go.mod", "agent/Cargo.lock"]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compose:
+    name: Evaluation stack (Docker Compose walk-through)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/compose-walkthrough.sh
+  kubernetes:
+    name: Kubernetes manifests (kind, Keycloak)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: scripts/k8s-kind.sh
