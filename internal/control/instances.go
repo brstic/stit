@@ -122,7 +122,7 @@ func instanceError(w http.ResponseWriter, status int, code string) {
 // points. The identity comes from the client certificate; the body cannot
 // claim to be somebody else.
 func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
-	r = r.WithContext(store.Urgent(r.Context()))
+	r = r.WithContext(store.Report(r.Context()))
 	var measured measures
 	peer, err := s.Peer(r)
 	if err != nil {

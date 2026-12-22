@@ -82,7 +82,7 @@ given here.
 | Specification item | Status | Evidence or reason |
 |---|---|---|
 | Budgets per organisation, resource and operation | implemented | [internal/budget](../internal/budget/), [internal/decision](../internal/decision/); `TestT08SharedCeilingsHoldForAThousandClients` |
-| Reserved capacity for revocation and recovery | partial | A quarter of the control plane's database connections, at least one, is kept for revocations, containment, halting a release and the sync that carries their effect (`store.Urgent`); `TestConnectionsAreKeptForUrgentWork`, `TestRevocationIsUrgentWork`. CPU and network are not divided, and recovery has nothing of its own |
+| Reserved capacity for revocation and recovery | partial | Of the control plane's database connections a quarter (two at least, from a pool of four) is closed to ordinary work. The exchange with the enforcement points may use them except the last, which only revocation, containment, halting a release and reconciliation after recovery can take; `TestConnectionsAreKeptForUrgentWork`, `TestRevocationIsUrgentWork`. CPU and network are not divided |
 | Device confirmation, short session, independent confirmation of a risky action | implemented | Registered device key and proof of possession ([internal/control/sessions.go](../internal/control/sessions.go)), `maxSessionSeconds`, operation approval ([internal/approval](../internal/approval/)); `TestT07ApprovalIsBoundToWhatWasApproved` |
 | OS isolation, network rules, external broker | partial | Process isolation, the broker and the nftables layer applied by the host agent exist. The Kubernetes NetworkPolicy is only generated |
 | Organisation separation and immutable prohibitions | implemented | RLS in [internal/store/migrations](../internal/store/migrations/0001_init.sql), `MandatoryDeny` in [internal/policy](../internal/policy/types.go); `TestRowLevelSecurity`, `TestOrganisationsAreIsolated`, `TestMandatoryDenyMatching` |
@@ -240,7 +240,7 @@ given here.
 | An aggregate service ceiling regardless of the number of identities | implemented | `TestT08SharedCeilingsHoldForAThousandClients`, `TestConcurrentSharedCeiling`, `TestWeightedSharedPool` |
 | One consistent ledger for several zones | implemented | `budget_windows` table; `TestBudgetLedger`, `TestT06OneGrantOneBindingResult` |
 | With the ledger unavailable there are no new critical quotas | implemented | `TestUnavailableFailsClosed` |
-| Separate capacity for revocation, telemetry and recovery | partial | Revocation goes over the control channel (`/agent/v1/sync`), separate from the data path, and has database connections of its own (§2). Telemetry and recovery have none |
+| Separate capacity for revocation, telemetry and recovery | partial | Revocation goes over the control channel (`/agent/v1/sync`), separate from the data path. In the database, telemetry can neither be kept out by ordinary work nor take the connection kept for revocation and recovery (§2). CPU and network are not divided |
 
 ### §6.1 AI acting on behalf of a user
 
@@ -423,7 +423,7 @@ Behaviour per enforcement point, reason codes and tests are in
 |---|---|---|
 | Locked dependencies | implemented | `go.sum`, `agent/Cargo.lock`, `ui/pnpm-lock.yaml` |
 | CI | implemented | [.github/workflows/ci.yml](../.github/workflows/ci.yml): Rust, Go with PostgreSQL, T04 under root, console |
-| Isolated build jobs with a short-lived identity | not implemented | CI has no specific isolation or identity measures |
+| Isolated build jobs with a short-lived identity | partial | A release is made by three jobs on separate machines: one builds without caches and can only read, one signs with an identity that lasts for that run and builds nothing, one publishes ([release.yml](../.github/workflows/release.yml)). Every action is fixed to a commit and no checkout leaves a token; [workflows_test.go](../test/workflows/workflows_test.go) keeps it so. The divided release has not been run yet |
 | SBOM, provenance verification, release signing | implemented | [release.yml](../.github/workflows/release.yml): SPDX SBOM, SHA-256 sums and keyless Sigstore signatures of every file. SLSA v1 provenance is attested for every file |
 | The agent accepts only signed declarative changes, no remote commands | implemented | The only input is a bundle with a signature threshold; `without_a_valid_bundle_nothing_is_authorised` |
 | A privileged helper verifies the local caller | implemented | `stit-nethelper` takes the caller's account from the kernel, verifies the signed bundle itself and refuses an older one; `the_kernel_names_the_caller`, `an_older_policy_does_not_come_back`, and in CI with real nftables under its unit ([nethelper-systemd.sh](../scripts/nethelper-systemd.sh)). An agent that runs as root with `CAP_SYS_PTRACE` could still get around it |

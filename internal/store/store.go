@@ -260,10 +260,26 @@ func marshalBody(body any) (json.RawMessage, error) {
 type urgentKey struct{}
 
 // Urgent marks work that must get through when everything else is waiting:
-// revocations, their delivery to the enforcement points, stopping a release.
+// revocations, stopping a release, recovery.
 // It may use the connections other work is kept away from (KeepForUrgent).
 func Urgent(ctx context.Context) context.Context {
 	return context.WithValue(ctx, urgentKey{}, true)
+}
+
+type reportKey struct{}
+
+// Report marks the exchange with the enforcement points. It carries the
+// effect of revocations and so may use connections ordinary work may not, but
+// it also carries whatever amount of events they have: the last connection
+// stays for Urgent work.
+func Report(ctx context.Context) context.Context {
+	return context.WithValue(ctx, reportKey{}, true)
+}
+
+// IsReport reports whether ctx was marked by Report.
+func IsReport(ctx context.Context) bool {
+	v, _ := ctx.Value(reportKey{}).(bool)
+	return v
 }
 
 // IsUrgent reports whether ctx was marked by Urgent.

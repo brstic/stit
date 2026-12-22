@@ -73,4 +73,8 @@ func TestRevocationIsUrgentWork(t *testing.T) {
 	}); u == 0 || o != 0 {
 		t.Errorf("a revocation: %d urgent, %d ordinary", u, o)
 	}
+	// What instances report may be a flood, so it is not urgent itself.
+	if u, _ := during(func() { h.NewInstance(connector(3)).Sync() }); u != 0 {
+		t.Errorf("a report used %d urgent transactions", u)
+	}
 }

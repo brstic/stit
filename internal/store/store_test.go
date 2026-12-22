@@ -492,7 +492,7 @@ func revocationSet(sessions ...string) revocation.Set {
 }
 
 // Ordinary work fills its share of the connections; urgent work still gets
-// one, and ordinary work is told to come back instead of waiting for ever.
+// one, whatever the enforcement points report, and ordinary work is told to come back instead of waiting for ever.
 func TestConnectionsAreKeptForUrgentWork(t *testing.T) {
 	url := os.Getenv("STIT_TEST_DATABASE_URL")
 	if url == "" {
@@ -503,7 +503,7 @@ func TestConnectionsAreKeptForUrgentWork(t *testing.T) {
 		sep = "&"
 	}
 	p := openPG(t, url+sep+"pool_max_conns=4")
-	if n := p.KeepForUrgent(); n != 1 {
+	if n := p.KeepForUrgent(); n != 2 {
 		t.Fatalf("%d of 4 connections kept", n)
 	}
 	// The first transaction of an organisation writes its row, and others
@@ -513,7 +513,7 @@ func TestConnectionsAreKeptForUrgentWork(t *testing.T) {
 	}
 	release, started := make(chan struct{}), make(chan struct{})
 	var wg sync.WaitGroup
-	for range 3 {
+	for range 2 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -522,13 +522,31 @@ func TestConnectionsAreKeptForUrgentWork(t *testing.T) {
 			}
 		}()
 	}
-	for range 3 {
+	for range 2 {
 		<-started
 	}
 	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
 	if err := p.Tx(short, "busy", func(Tx) error { return nil }); err == nil {
 		t.Error("ordinary work took the connection kept for urgent work")
+	}
+	// A report still gets in, and holds the last connection but one.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := p.Tx(Report(ctx), "busy", func(Tx) error { started <- struct{}{}; <-release; return nil }); err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("ordinary work keeps the reports out")
+	}
+	flood, cancel1 := context.WithTimeout(Report(ctx), 200*time.Millisecond)
+	defer cancel1()
+	if err := p.Tx(flood, "busy", func(Tx) error { return nil }); err == nil {
+		t.Error("reports took the connection kept for revocation")
 	}
 	urgent, cancel2 := context.WithTimeout(Urgent(ctx), 3*time.Second)
 	defer cancel2()

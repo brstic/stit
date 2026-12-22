@@ -29,46 +29,69 @@ type Postgres struct {
 	// it empty when the connection already logs in as that role.
 	AppRole string
 	Clock   func() time.Time
-	// ordinary holds one token per connection that work which is not Urgent
-	// may use at a time. Nil sets no bound.
-	ordinary chan struct{}
+	// ordinary holds one token per connection that ordinary work may use at a
+	// time, shared one per connection that it and Report work may use
+	// together. Nil sets no bound.
+	ordinary, shared chan struct{}
 }
 
 // busyAfter is how long ordinary work waits for a connection.
 const busyAfter = 5 * time.Second
 
-// KeepForUrgent keeps a quarter of the connections, at least one, for Urgent
-// work and returns how many. Call it before the store is used. A pool of one
-// connection has nothing to keep.
+// KeepForUrgent keeps a quarter of the connections from ordinary work and
+// returns how many. Call it before the store is used. With four connections or
+// more at least two are kept, and one of them also from Report work, so that a
+// flood of events cannot hold up a revocation. A pool of one connection has
+// nothing to keep.
 func (p *Postgres) KeepForUrgent() int {
-	max := int(p.pool.Config().MaxConns)
-	keep := max / 4
-	if keep < 1 {
-		keep = 1
-	}
-	if max < 2 {
+	size := int(p.pool.Config().MaxConns)
+	if size < 2 {
 		return 0
 	}
-	p.ordinary = make(chan struct{}, max-keep)
+	keep := max(size/4, 1)
+	if size >= 4 {
+		keep = max(keep, 2)
+		p.shared = make(chan struct{}, size-1)
+	}
+	p.ordinary = make(chan struct{}, size-keep)
 	return keep
 }
 
 // slot waits until ctx's work may take a connection and returns the function
 // that gives the place back.
 func (p *Postgres) slot(ctx context.Context) (func(), error) {
-	if p.ordinary == nil || IsUrgent(ctx) {
-		return func() {}, nil
+	var gates []chan struct{}
+	switch {
+	case IsUrgent(ctx):
+	case IsReport(ctx):
+		gates = []chan struct{}{p.shared}
+	default:
+		gates = []chan struct{}{p.ordinary, p.shared}
+	}
+	var held []chan struct{}
+	release := func() {
+		for _, g := range held {
+			<-g
+		}
 	}
 	t := time.NewTimer(busyAfter)
 	defer t.Stop()
-	select {
-	case p.ordinary <- struct{}{}:
-		return func() { <-p.ordinary }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-t.C:
-		return nil, ErrBusy
+	for _, g := range gates {
+		if g == nil {
+			continue
+		}
+		select {
+		case g <- struct{}{}:
+			held = append(held, g)
+		case <-ctx.Done():
+			release()
+			return nil, ctx.Err()
+		case <-t.C:
+			release()
+			return nil, ErrBusy
+		}
 	}
+	return release, nil
 }
 
 // OpenPostgres connects and verifies the connection.
