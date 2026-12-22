@@ -129,7 +129,7 @@ jobs:
           sudo systemd-run --wait --pipe --quiet -p UMask=0077 -p RestrictNamespaces=yes -p LockPersonality=yes \
             -p RestrictRealtime=yes -p SystemCallArchitectures=native -p "CapabilityBoundingSet=$caps" \
             -E STIT_MICROVM_CONFIG="$STIT_MICROVM_CONFIG" "$bin" --nocapture --test-threads=1 2>&1 | tee -a vm.log
-          [ "$(grep -c '^test result: ok. 7 passed' vm.log)" = 3 ]
+          [ "$(grep -c '^test result: ok. 8 passed' vm.log)" = 3 ]
           if grep -q SKIP vm.log; then echo "the machines did not run"; exit 1; fi
           grep "one job" vm.log >> "$GITHUB_STEP_SUMMARY"
 
