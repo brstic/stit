@@ -27,7 +27,10 @@ tls:
 trust: /etc/stit/trust.json
 
 # Bound on the flows through this relay and on one connector's share of
-# them; 0 or absent means no bound.
+# them; 0 or absent means no bound. With maxFlows set, the last quarter of the
+# places goes only to organisations and people who hold less than their share,
+# so nobody can leave the others without access. Set it below what the open
+# file limit allows (a flow takes a descriptor).
 # maxFlows: 0
 # maxFlowsPerConnector: 0
 # How often connectors are asked for their state (default 10s).

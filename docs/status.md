@@ -148,7 +148,7 @@ given here.
 | 6. Revocation closes active flows | implemented | `a_revocation_notice_closes_the_live_flow`, `TestSessionsAndRevocation`, `TestT09RevokingAParentEndsEveryDescendant` |
 | 6. After an interruption only the transport is re-established, without replaying bytes | implemented | The connector does not replay bytes; the client pool retries only refusals before the flow is established (`TestOnlyStatesOfAZoneAreRetried`) |
 | TCP: half-close, backpressure, per-flow limits, timeouts | implemented | `tunnel_relays_bytes_and_preserves_half_close`, `a_slow_destination_slows_the_client_instead_of_filling_memory`, `concurrent_flows_per_session_are_limited`, `unreachable_destinations_and_idle_flows` |
-| Fair scheduling of flows | partial | There are ceilings per session, per connector and per relay. A weighted scheduler does not exist |
+| Fair scheduling of flows | partial | Ceilings per session, connector and relay. With `maxFlows` set, the last quarter of a relay's places goes only to organisations and people below their share ([fair.go](../internal/relay/fair.go); `TestOneOrganisationCannotTakeEveryFlow`, `TestOnePersonCannotTakeEveryFlow`). Shares are equal, without weights, and bandwidth is not divided |
 | UDP, multicast, industrial protocols | not implemented | The connector opens only TCP |
 
 ### §4.2 Public HTTP and API

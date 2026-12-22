@@ -84,8 +84,8 @@ type Relay struct {
 	// GrantKeys are the pinned grant issuer keys, used only to refuse
 	// garbage before it reaches a connector.
 	GrantKeys map[string]grant.TrustedKey
-	// MaxFlows bounds the flows through this relay; MaxFlowsPerConnector
-	// bounds one connector's share.
+	// MaxFlows bounds the flows through this relay (see admit for who gets
+	// the last of them); MaxFlowsPerConnector bounds one connector's.
 	MaxFlows             int
 	MaxFlowsPerConnector int
 	// HelloInterval is how often connectors are asked for their state.
@@ -103,6 +103,9 @@ type Relay struct {
 	next    uint64
 	flows   atomic.Int64
 	counts  map[string]int64
+	// Flows held now, by organisation and by person.
+	byTenant map[string]int64
+	byPerson map[person]int64
 }
 
 type connector struct {
@@ -395,7 +398,8 @@ func (r *Relay) Broadcast(ctx context.Context, tenant, environment string, notic
 }
 
 // pick chooses a connector for a service, preferring those that report it
-// available and spreading flows between them.
+// available and spreading flows between them. The flow is counted as the
+// connector's; the caller gives it back.
 func (r *Relay) pick(tenant, env, site, service string) (*connector, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -422,6 +426,7 @@ func (r *Relay) pick(tenant, env, site, service string) (*connector, bool) {
 	for i := range ready {
 		c := ready[(int(r.next)+i)%len(ready)]
 		if limit <= 0 || c.flows.Load() < limit {
+			c.flows.Add(1)
 			return c, true
 		}
 	}
@@ -547,10 +552,11 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 		r.refuse(w, http.StatusForbidden, string(grant.ReasonOf(err)))
 		return
 	}
-	if r.MaxFlows > 0 && r.flows.Load() >= int64(r.MaxFlows) {
+	if !r.admit(claims.Tenant, claims.Subject) {
 		r.refuse(w, http.StatusTooManyRequests, ReasonOverloaded)
 		return
 	}
+	defer r.release(claims.Tenant, claims.Subject)
 	c, any := r.pick(claims.Tenant, claims.Environment, site, service)
 	if c == nil {
 		if any {
@@ -560,9 +566,7 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 		}
 		return
 	}
-	r.flows.Add(1)
-	c.flows.Add(1)
-	defer func() { r.flows.Add(-1); c.flows.Add(-1) }()
+	defer c.flows.Add(-1)
 
 	flow := grant.NewID()
 	ctx, cancel := context.WithCancel(context.Background())
