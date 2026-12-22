@@ -43,7 +43,10 @@ import (
 // STIT_LOAD_SECONDS (default 60), STIT_LOAD_RPS (10000), STIT_LOAD_FLOWS
 // (20000), STIT_LOAD_SESSIONS (200 per second), STIT_LOAD_RULES (5000) set
 // the scale. With STIT_LOAD_WARMUP, a number of seconds, the flows are opened
-// before the measurement starts and held through it. STIT_REPORT_DIR receives load.json. Everything runs on one
+// before the measurement starts and held through it. With STIT_LOAD_ZONE_LOSS
+// as well, one zone (a relay with its flows and one of two gateways) is taken
+// away half-way: clients open the lost flows again and go to the gateway that
+// is left, at the same load. STIT_REPORT_DIR receives load.json. Everything runs on one
 // machine, so load generators and components compete for the same cores:
 // the numbers are a lower bound for a real deployment, not a capacity claim.
 
@@ -175,6 +178,10 @@ func TestReferenceLoad(t *testing.T) {
 	}
 	seconds := envInt("STIT_LOAD_SECONDS", 60)
 	warmup := envInt("STIT_LOAD_WARMUP", 0)
+	zoneLoss := os.Getenv("STIT_LOAD_ZONE_LOSS") != ""
+	if zoneLoss && warmup == 0 {
+		t.Fatal("STIT_LOAD_ZONE_LOSS needs STIT_LOAD_WARMUP: the flows have to be there before their zone is lost")
+	}
 	targetRPS := envInt("STIT_LOAD_RPS", 10000)
 	targetFlows := envInt("STIT_LOAD_FLOWS", 20000)
 	targetSessions := envInt("STIT_LOAD_SESSIONS", 200)
@@ -275,9 +282,17 @@ func TestReferenceLoad(t *testing.T) {
 		io.WriteString(w, `{"sku":"`+r.PathValue("sku")+`","price":2400000}`)
 	}))
 	defer app.Close()
-	edge, err := l.StartGateway("gw-load", map[string]gateway.Backend{"shop-web": {URL: app.URL}}, nil)
-	if err != nil {
-		t.Fatal(err)
+	names := []string{"gw-load"}
+	if zoneLoss {
+		names = []string{"gw-load-a", "gw-load-b"}
+	}
+	var edges []*Edge
+	for _, name := range names {
+		e, err := l.startGateway(name, len(names), map[string]gateway.Backend{"shop-web": {URL: app.URL}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		edges = append(edges, e)
 	}
 
 	reasons := map[string]int{}
@@ -357,7 +372,8 @@ func TestReferenceLoad(t *testing.T) {
 	var wg sync.WaitGroup
 
 	// HTTP: closed loop, enough workers for the target on this machine.
-	var httpOK, httpErr atomic.Int64
+	var httpOK, httpErr, httpMoved atomic.Int64
+	var zoneGone atomic.Bool
 	httpLat := &latencies{}
 	workers := 256
 	for w := 0; w < workers; w++ {
@@ -370,15 +386,25 @@ func TestReferenceLoad(t *testing.T) {
 			// Paced per worker so the total aims at the target, not above it.
 			interval := time.Duration(float64(time.Second) * float64(workers) / float64(targetRPS))
 			next := time.Now()
+			edge := w % len(edges)
 			for i := 0; time.Now().Before(deadline); i++ {
 				if d := time.Until(next); d > 0 {
 					time.Sleep(d)
 				}
 				next = next.Add(interval)
-				req, _ := http.NewRequest("GET", "https://"+edge.Addr+"/products/LD-"+strconv.Itoa(i%1000), nil)
-				req.Host = PublicHost
+				get := func() (*http.Response, error) {
+					req, _ := http.NewRequest("GET", "https://"+edges[edge].Addr+"/products/LD-"+strconv.Itoa(i%1000), nil)
+					req.Host = PublicHost
+					return client.Do(req)
+				}
 				t0 := time.Now()
-				resp, err := client.Do(req)
+				resp, err := get()
+				if err != nil && zoneGone.Load() && edge == 0 {
+					// As a browser does with the next address of the name.
+					edge = 1
+					httpMoved.Add(1)
+					resp, err = get()
+				}
 				if err != nil {
 					httpErr.Add(1)
 					note("http", err)
@@ -432,6 +458,60 @@ func TestReferenceLoad(t *testing.T) {
 	}
 	peakFlows := flowsUp.Load()
 	_, _, fdsPeak := selfUsage()
+	var lost, notBack atomic.Int64
+	var back time.Duration
+	backLat := &latencies{}
+	if zoneLoss {
+		time.Sleep(time.Until(deadline.Add(-time.Duration(seconds) * time.Second / 2)))
+		gone := time.Now()
+		zoneGone.Store(true)
+		edges[0].Stop()
+		l.Relays[0].Stop()
+		// Every client looks after its own flow: one that was cut is opened
+		// again, with a session of its own per perSession flows.
+		var rwg sync.WaitGroup
+		for w := 0; w < flowWorkers; w++ {
+			rwg.Add(1)
+			go func(w int) {
+				defer rwg.Done()
+				var s *Session
+				used := perSession
+				for i := w; i < len(held); i += flowWorkers {
+					if echo(held[i], "are you there") == nil {
+						continue
+					}
+					lost.Add(1)
+					held[i].Close()
+					var err error
+					for time.Now().Before(deadline) {
+						if used >= perSession {
+							if s, err = l.Open("oto", "orders-broker", "incident"); err != nil {
+								time.Sleep(50 * time.Millisecond)
+								continue
+							}
+							used = 0
+						}
+						used++
+						var c *tunnel.Conn
+						if c, _, err = pool.Dial(context.Background(), "orders-broker", s.Grant, s.Audience, s.Key); err == nil {
+							if err = echo(c, "hello again"); err == nil {
+								held[i] = c
+								backLat.add(time.Since(gone))
+								break
+							}
+							c.Close()
+						}
+						note("flow opened again", err)
+					}
+					if err != nil {
+						notBack.Add(1)
+					}
+				}
+			}(w)
+		}
+		rwg.Wait()
+		back = time.Since(gone)
+	}
 	wg.Wait()
 	elapsed := time.Duration(seconds) * time.Second
 
@@ -482,6 +562,14 @@ func TestReferenceLoad(t *testing.T) {
 		"cores":                      runtime.NumCPU(), "os": runtime.GOOS + "/" + runtime.GOARCH,
 		"note": "control plane, relays, gateway, application stand-in and all load generators share this process and its cores; the echo destination runs in a separate process",
 	}
+	if zoneLoss {
+		resources["zoneLostFlows"] = lost.Load()
+		resources["zoneFlowsNotOpenedAgain"] = notBack.Load()
+		resources["zoneFlowsBackP50Seconds"] = backLat.pct(.5).Seconds()
+		resources["zoneFlowsBackP95Seconds"] = backLat.pct(.95).Seconds()
+		resources["zoneAllFlowsBackSeconds"] = back.Seconds()
+		resources["zoneHTTPClientsMoved"] = httpMoved.Load()
+	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "\n%-52s %10s %34s %9s %9s %9s %7s\n", "load", "target", "reached", "p50 ms", "p95 ms", "p99 ms", "errors")
 	for _, r := range rows {
@@ -525,6 +613,9 @@ func TestReferenceLoad(t *testing.T) {
 	// opened was lost, and errors are a small share.
 	if alive.Load() != peakFlows {
 		t.Errorf("%d of %d held flows did not survive the load", peakFlows-alive.Load(), peakFlows)
+	}
+	if zoneLoss && (lost.Load() == 0 || httpMoved.Load() == 0) {
+		t.Errorf("the loss of the zone cut %d flows and moved %d HTTP clients: it was not felt", lost.Load(), httpMoved.Load())
 	}
 	for _, r := range rows {
 		if r.Errors > 0 {

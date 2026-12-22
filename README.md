@@ -188,6 +188,13 @@ A million decisions take 0.4 to 1.9 processor seconds, depending on the kind, an
 17 to 19 when a service has 5,000 access rules and none fits (Apple M5, the decision
 alone; `go test -run '^$' -bench DecisionCost ./internal/decision`).
 
+**The same load with the loss of a zone** (`STIT_LOAD_ZONE_LOSS=1`, same machine, three
+runs): half-way, one of two relays and one of two gateways are taken away. About 10,000
+flows are cut, and their clients had all of them open again after 7, 13 and 22 s; the
+HTTP clients went on at the other gateway. Over the whole minute 10,004 requests/s and
+201 sessions/s were reached and no request or session failed. The control plane and its
+database are not part of what is lost here, and both zones are on one machine.
+
 **Two hours under load** (CI workflow *soak*, 4-core Linux runner): 500 HTTP requests/s
 (3.6 million in total), 5,063 private flows held open for the whole two hours, 20 new
 sessions/s (144,000) and 5,000 rules — 0 errors, all 5,063 flows alive at the end, each

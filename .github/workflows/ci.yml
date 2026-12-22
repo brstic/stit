@@ -609,6 +609,13 @@ jobs:
             grep -E -- '^\s+(load|HTTP|concurrent|new sessions|  [a-zA-Z]|relay)' report/load.log | grep -v ' error ' || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: The same with the loss of a zone
+        run: |
+          set -o pipefail
+          ulimit -n "$(ulimit -Hn)"
+          mkdir -p report/zone
+          STIT_LOAD=1 STIT_LOAD_ZONE_LOSS=1 STIT_LOAD_SECONDS=120 STIT_LOAD_WARMUP=120 STIT_LOAD_FLOWS=5000 STIT_LOAD_RPS=500 STIT_LOAD_SESSIONS=20 STIT_LOAD_RULES=5000 \
+          STIT_REPORT_DIR=$PWD/report/zone go test -count=1 -timeout 20m -run TestReferenceLoad -v ./internal/lab/ | tee report/zone.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

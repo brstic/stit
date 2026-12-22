@@ -157,7 +157,8 @@ Twice a year: revoke a test person and measure `--wait`; lose a zone; fail the
 database over ([recovery.md](recovery.md)); replace the grant key. Write down how
 long each took. The tests in this repository do these on one machine
 (`TestReplacingAGrantKey`, `TestRevokingAGrantKeyCutsItsFlows`,
-`TestT15ZoneOutageAccess`, `TestDatabaseFailoverLosesNothingConfirmed`); they do
+`TestT15ZoneOutageAccess`, `TestReferenceLoad` with `STIT_LOAD_ZONE_LOSS=1`,
+`TestDatabaseFailoverLosesNothingConfirmed`); they do
 not tell how fast your people are. The new trust domain has no test.
 
 ## The router of a site
