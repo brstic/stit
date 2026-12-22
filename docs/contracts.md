@@ -233,8 +233,8 @@ enforcement points).
   (`reserved_name`).
 - `protocol` is a label. The connector accepts ``, `tcp`, `http`, `https`,
   `ssh`, `postgres`, `mysql` and `redis` (all carried as TCP byte streams) and
-  `udp` (§6.2.1), and
-  treats a service with any other label, or with an empty `destination`, as
+  `udp` (§6.2.1) and `modbus` (§6.2.2, with the member `modbus` and only with
+  it), and treats a service with any other label, or with an empty `destination`, as
   unknown.
 - Two services with the same name at one site, or two workloads with the same
   name at one site, make the content invalid (`bundle_malformed`).
@@ -427,6 +427,42 @@ is preceded by its length: two bytes, most significant first, in both directions
   least every two minutes; each uses up one of the grant's uses.
 - Not for workloads: an egress rule that names a udp service is an error
   (`udp_egress`). A connector without this section answers `service_unknown`.
+
+#### 6.2.2 Industrial devices over Modbus TCP
+
+A private service with `protocol: modbus` is read, and nothing else. What may be
+read is in the policy, and the connector keeps to it on every request:
+
+```yaml
+  protocol: modbus
+  destination: 10.0.7.20:502
+  modbus:
+    units: [1]                    # 1 to 247, or 255 for a device without units
+    read:                         # addresses as they are sent, from 0
+      - {table: holding-registers, from: 100, count: 20}
+    maxRequestsPerSecond: 5       # for the service, over all flows of a connector
+```
+
+Tables are `coils`, `discrete-inputs`, `holding-registers` and
+`input-registers` (functions 1 to 4). No policy can allow a write.
+
+| Request | Answer of the connector | `flow.deny` with reason |
+|---|---|---|
+| any other function, also diagnostics and "write and read" | exception 1 | `modbus_not_a_read` |
+| a unit that is not listed, or every unit (0) | exception 10 | `modbus_unit` |
+| an address outside the ranges, also partly | exception 2 | `modbus_address` |
+| a wrong length or number of values | exception 3 | `modbus_malformed` |
+
+Such a request never reaches the device; the flow goes on, and each reason is
+recorded once per flow. Requests above the rate wait. A stream that is not Modbus
+TCP ends with `protocol_error`. An answer of the device that does not fit an open
+request (transaction, unit, function, length) ends the flow with
+`destination_error` and is not passed on. A release that changes the rule ends
+the flows opened under the old one (`service_changed`).
+
+Any Modbus program works through `stit connect SERVICE -L PORT`. The rule binds as
+long as the device is reachable through the connector alone; an egress rule for a
+workload that names such a service is an error (`modbus_egress`).
 
 ### 6.3 Client → relay
 

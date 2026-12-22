@@ -77,7 +77,7 @@ func ValidPrincipal(p string) bool {
 }
 
 var (
-	enumProtocol       = set("tcp", "http", "https", "ssh", "postgres", "mysql", "redis", ProtocolUDP)
+	enumProtocol       = set("tcp", "http", "https", "ssh", "postgres", "mysql", "redis", ProtocolUDP, ProtocolModbus)
 	enumExposure       = set("private", "public")
 	enumClassification = set("public", "internal", "confidential", "restricted")
 	enumRuntime        = set("php-fpm", "node", "jvm", "python", "native", "other")
@@ -90,6 +90,7 @@ var (
 	enumRisk           = set("low", "medium", "high")
 	enumMethod         = set("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 	enumMatch          = set("exact", "prefix", "template")
+	enumModbusTable    = set("coils", "discrete-inputs", "holding-registers", "input-registers")
 	enumSQLGroup       = set("read", "write", "ddl", "admin")
 	enumAuth           = set("anonymous", "authenticated")
 	enumDay            = set("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -309,6 +310,32 @@ func (c *compiler) service(ref string, s *Service) {
 	l := sp.Limits
 	if l.MaxFlowsPerSession < 0 || l.MaxFlowsPerSession > 256 || l.IdleTimeoutSeconds < 0 || l.IdleTimeoutSeconds > 86400 || l.ConnectTimeoutSeconds < 0 || l.ConnectTimeoutSeconds > 60 {
 		c.err("invalid_value", ref, "limits out of range")
+	}
+	if (sp.Modbus != nil) != (sp.Protocol == ProtocolModbus) {
+		c.err("invalid_value", ref, "protocol modbus and spec.modbus go together: what may be read has to be said")
+	}
+	if m := sp.Modbus; m != nil {
+		if sp.Exposure != "private" {
+			c.err("invalid_value", ref, "a modbus service is private")
+		}
+		if len(m.Units) == 0 || len(m.Read) == 0 {
+			c.err("missing_field", ref, "modbus needs units and read")
+		}
+		for _, u := range m.Units {
+			// 0 is every unit at once; 255 is a device without units.
+			if u < 1 || u > 247 && u != 255 {
+				c.err("invalid_value", ref, "modbus.units: %d is not a unit (1 to 247, or 255)", u)
+			}
+		}
+		for _, r := range m.Read {
+			c.enum(ref, "modbus.read.table", r.Table, enumModbusTable)
+			if r.From < 0 || r.Count < 1 || r.Count > 65536 || r.From+r.Count > 65536 {
+				c.err("invalid_value", ref, "modbus.read: %d values from %d do not fit a table of 65536", r.Count, r.From)
+			}
+		}
+		if m.MaxRequestsPerSecond < 1 || m.MaxRequestsPerSecond > 1000 {
+			c.err("invalid_value", ref, "modbus.maxRequestsPerSecond must be between 1 and 1000")
+		}
 	}
 	if q := sp.SQL; q != nil {
 		if sp.Protocol != "postgres" || sp.Exposure != "private" {
@@ -887,6 +914,8 @@ func (c *compiler) egress(ref string, e *EgressPolicy) {
 				c.err("unknown_reference", rref, "service %q is not defined", r.Service)
 			} else if svc.Spec.Protocol == ProtocolUDP {
 				c.err("udp_egress", rref, "service %q is udp; workloads connect out over TCP only", r.Service)
+			} else if svc.Spec.Protocol == ProtocolModbus {
+				c.err("modbus_egress", rref, "service %q is a device: past the connector nobody keeps a workload from writing to it", r.Service)
 			}
 			if len(r.Ports) > 0 {
 				c.err("invalid_value", rref, "ports come from the service registry, not from the rule")

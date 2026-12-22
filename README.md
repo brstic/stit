@@ -293,7 +293,8 @@ account is in [docs/status.md](docs/status.md); the most important:
 
 - keys in a PKCS#11 device were tested with SoftHSM, not with a hardware device;
 - SPIRE-issued identities work through certificate files, without an in-process Workload API client;
-- the SQL proxy speaks PostgreSQL only, and its rule applies per service, not per person; no UDP or industrial protocols;
+- the SQL proxy speaks PostgreSQL only, and its rule applies per service, not per person;
+- of the industrial protocols only Modbus TCP is understood, for reading, and it was not tried on a real device; UDP services run inside a TCP tunnel, and multicast is refused;
 - no desktop or mobile client (there is the CLI and client libraries for Go, Python, TypeScript, PHP, Java and .NET);
 - database failover is drilled on one machine, not between regions; no independent security review, and no 24-hour soak run (two hours are run every week).
 

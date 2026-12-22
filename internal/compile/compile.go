@@ -35,6 +35,8 @@ type Service struct {
 	// issued under a rule that is no longer listed opens nothing, so a
 	// release that withdraws a rule also ends what was issued under it.
 	Policies []string `json:"policies"`
+	// Modbus is what may be read from an industrial device.
+	Modbus *policy.ModbusRule `json:"modbus,omitempty"`
 }
 
 // Workload is what a host agent needs to contain and verify a workload.
@@ -114,7 +116,7 @@ func Source(tenant, environment string, src []byte) (*Result, error) {
 		}
 		sort.Strings(rules)
 		res.Content.Services = append(res.Content.Services, Service{
-			Name: name, Site: s.Spec.Site, Protocol: s.Spec.Protocol, Destination: s.Spec.Destination, Critical: s.Spec.Critical, Limits: l, Policies: rules,
+			Name: name, Site: s.Spec.Site, Protocol: s.Spec.Protocol, Destination: s.Spec.Destination, Critical: s.Spec.Critical, Limits: l, Policies: rules, Modbus: s.Spec.Modbus,
 		})
 	}
 	for _, name := range set.WorkloadNames() {

@@ -175,6 +175,23 @@ pub struct ServiceLimits {
     pub connect_timeout_seconds: u32,
 }
 
+/// What may be read from a service with protocol `modbus`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ModbusRule {
+    pub units: Vec<u8>,
+    pub read: Vec<ModbusRange>,
+    #[serde(rename = "maxRequestsPerSecond")]
+    pub max_requests_per_second: u32,
+}
+
+/// `count` values of a table, starting at address `from`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ModbusRange {
+    pub table: String,
+    pub from: u32,
+    pub count: u32,
+}
+
 /// A privately reachable service. Unknown members are ignored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Service {
@@ -193,6 +210,8 @@ pub struct Service {
     /// issued under a rule that is no longer listed opens nothing.
     #[serde(default)]
     pub policies: Vec<String>,
+    #[serde(default)]
+    pub modbus: Option<ModbusRule>,
 }
 
 /// The rule name carried by emergency ("break-glass") grants. It is not a

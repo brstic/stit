@@ -6,6 +6,7 @@ pub mod config;
 pub mod datagram;
 pub mod flows;
 pub mod handler;
+pub mod modbus;
 pub mod tunnel;
 
 use std::fmt;
@@ -99,6 +100,7 @@ impl Connector {
             verifier,
             tuning: cfg.tuning.clone(),
             draining: AtomicBool::new(false),
+            pace: Arc::default(),
         });
 
         let (stop_sync, sync_shutdown) = shutdown::channel();

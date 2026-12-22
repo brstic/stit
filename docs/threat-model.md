@@ -443,6 +443,12 @@ device behind `stit-hsm` ([`hsm/`](../hsm/)): the services hold neither the
 PIN nor the vendor's library, and each user reaches only its own keys. A
 taken-over service can still ask for signatures by its keys while it runs.
 
+The connector takes the requests to a Modbus device apart
+([`modbus.rs`](../agent/crates/stit-connector/src/modbus.rs)) and lets only reads
+of listed addresses through. Residual: a taken-over connector can write to the
+device, which itself asks nobody who they are, and on some devices reading an
+address has an effect; the policy has to leave such addresses out.
+
 HTTP/3 is a program of its own, `stit-gateway-http3` ([`http3/`](../http3/)).
 Its QUIC implementation, `quic-go`, handles packets of anybody before any rule of
 the gateway applies, and has had faults of its own. Where HTTP/3 is not needed,

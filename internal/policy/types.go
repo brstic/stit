@@ -49,6 +49,10 @@ type Service struct {
 // byte streams over TCP.
 const ProtocolUDP = "udp"
 
+// ProtocolModbus marks an industrial device; ServiceSpec.Modbus says what may
+// be read from it.
+const ProtocolModbus = "modbus"
+
 // ServiceSpec is the body of a Service.
 type ServiceSpec struct {
 	Owner          string        `yaml:"owner" json:"owner"`
@@ -62,6 +66,26 @@ type ServiceSpec struct {
 	Limits         ServiceLimits `yaml:"limits,omitempty" json:"limits,omitempty"`
 	// SQL is enforced by stit-sqlproxy in front of a PostgreSQL database.
 	SQL *SQLRule `yaml:"sql,omitempty" json:"sql,omitempty"`
+	// Modbus is enforced by the connector.
+	Modbus *ModbusRule `yaml:"modbus,omitempty" json:"modbus,omitempty"`
+}
+
+// ModbusRule says what may be read from an industrial device. Writing cannot
+// be allowed.
+type ModbusRule struct {
+	Units []int         `yaml:"units" json:"units"`
+	Read  []ModbusRange `yaml:"read" json:"read"`
+	// MaxRequestsPerSecond counts for the service, over all flows of one
+	// connector.
+	MaxRequestsPerSecond int `yaml:"maxRequestsPerSecond" json:"maxRequestsPerSecond"`
+}
+
+// ModbusRange is Count values of a table, starting at address From, as it is
+// sent (from 0).
+type ModbusRange struct {
+	Table string `yaml:"table" json:"table"`
+	From  int    `yaml:"from" json:"from"`
+	Count int    `yaml:"count" json:"count"`
 }
 
 // SQLRule says which groups of statements a database service accepts and

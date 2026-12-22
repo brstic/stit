@@ -27,6 +27,7 @@ use stit_runtime::{debug, info};
 use crate::config::Tuning;
 use crate::datagram;
 use crate::flows::{FlowMeta, Flows};
+use crate::modbus;
 
 pub const HELLO_PATH: &str = "/stit/v1/hello";
 pub const REVOCATIONS_PATH: &str = "/stit/v1/revocations";
@@ -45,6 +46,7 @@ pub struct Ctx {
     pub tuning: Tuning,
     /// Set on shutdown: no new flows.
     pub draining: AtomicBool,
+    pub pace: Arc<modbus::Pace>,
 }
 
 fn refuse(respond: &mut SendResponse<Bytes>, status: StatusCode, reason: &str) {
@@ -116,21 +118,28 @@ fn hello(ctx: &Ctx) -> serde_json::Value {
 
 /// The protocol of a service is a label for people and for reports; the
 /// connector carries bytes and understands none of them. The set of labels is
-/// closed; these run over TCP, and one more is for datagrams. An unknown label
-/// is refused rather than guessed at.
+/// closed; these run over TCP. The exceptions are `udp` and `modbus`, whose
+/// requests are checked. An unknown label is refused rather than guessed at.
 const TCP_PROTOCOLS: [&str; 8] = [
     "", "tcp", "http", "https", "ssh", "postgres", "mysql", "redis",
 ];
 
 fn is_carried(s: &stit_core::bundle::Service) -> bool {
-    (TCP_PROTOCOLS.contains(&s.protocol.as_str()) || s.protocol == datagram::PROTOCOL)
-        && !s.destination.is_empty()
+    // A rule and its protocol go together: a rule nobody would keep opens
+    // nothing.
+    let known = if s.modbus.is_some() {
+        s.protocol == modbus::PROTOCOL
+    } else {
+        TCP_PROTOCOLS.contains(&s.protocol.as_str()) || s.protocol == datagram::PROTOCOL
+    };
+    known && !s.destination.is_empty()
 }
 
 /// The open way to a destination.
 enum Way {
     Stream(TcpStream),
     Datagrams(UdpSocket),
+    Modbus(TcpStream),
 }
 
 async fn dial(svc: &stit_core::bundle::Service) -> std::io::Result<Way> {
@@ -139,7 +148,10 @@ async fn dial(svc: &stit_core::bundle::Service) -> std::io::Result<Way> {
     }
     let tcp = TcpStream::connect(svc.destination.as_str()).await?;
     let _ = tcp.set_nodelay(true);
-    Ok(Way::Stream(tcp))
+    Ok(match svc.modbus {
+        Some(_) => Way::Modbus(tcp),
+        None => Way::Stream(tcp),
+    })
 }
 
 /// `POST /stit/v1/revocations`: `204` when merged, `400` + reason otherwise.
@@ -326,6 +338,7 @@ async fn connect(ctx: Arc<Ctx>, req: Request<RecvStream>, mut respond: SendRespo
             service: svc.name.clone(),
             destination: svc.destination.clone(),
             datagrams: matches!(way, Way::Datagrams(_)),
+            modbus: svc.modbus.clone(),
             critical,
             subject: inspected.revocation_subject(),
             grant_expires: claims.expires,
@@ -377,7 +390,26 @@ async fn connect(ctx: Arc<Ctx>, req: Request<RecvStream>, mut respond: SendRespo
         svc.limits.idle_timeout_seconds,
         ctx.tuning.default_idle_timeout_seconds,
     )));
-    let (reason, bytes_in, bytes_out) = relay(recv, send, way, cancel, idle).await;
+    let gate = modbus::Gate {
+        rule: svc.modbus.clone().unwrap_or_default(),
+        service: svc.name.clone(),
+        pace: ctx.pace.clone(),
+    };
+    // What a flow tried and was not allowed goes on the record too.
+    let refused = |reason: &'static str| {
+        info!(
+            "request refused",
+            flow = ev.flow,
+            service = ev.service,
+            reason = reason
+        );
+        node.emit(Event {
+            kind: event::FLOW_DENY.into(),
+            reason: reason.to_owned(),
+            ..ev.clone()
+        });
+    };
+    let (reason, bytes_in, bytes_out) = relay(recv, send, way, &gate, refused, cancel, idle).await;
 
     info!(
         "flow close",
@@ -411,6 +443,8 @@ pub(crate) enum End {
     RelayReset,
     /// The destination connection failed.
     Destination,
+    /// The client does not speak the protocol of the service.
+    Protocol,
 }
 
 #[derive(Default)]
@@ -482,6 +516,8 @@ async fn relay(
     mut recv: RecvStream,
     mut send: SendStream<Bytes>,
     way: Way,
+    gate: &modbus::Gate,
+    refused: impl FnMut(&'static str),
     mut cancel: watch::Receiver<Option<&'static str>>,
     idle: Duration,
 ) -> (&'static str, u64, u64) {
@@ -493,6 +529,11 @@ async fn relay(
             let up = pump_up(&mut recv, &mut write, &counters, start);
             let down = pump_down(&mut read, &mut send, &counters, start);
             supervise(up, down, &mut cancel, &counters, start, idle).await
+        }
+        Way::Modbus(tcp) => {
+            let both = modbus::pump(gate, &mut recv, &mut send, tcp, refused, &counters, start);
+            let nothing = std::future::ready(Ok(()));
+            supervise(both, nothing, &mut cancel, &counters, start, idle).await
         }
         Way::Datagrams(socket) => {
             // Datagrams have no end of their own: the flow ends when the
@@ -525,6 +566,10 @@ async fn relay(
         End::Destination => {
             send.send_reset(Reason::CONNECT_ERROR);
             "destination_error"
+        }
+        End::Protocol => {
+            send.send_reset(Reason::CANCEL);
+            "protocol_error"
         }
     };
     debug!("flow relay ended", reason = reason);

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::watch;
 
+use stit_core::bundle::ModbusRule;
 use stit_core::revocation;
 use stit_runtime::node::Node;
 
@@ -22,6 +23,8 @@ pub struct FlowMeta {
     pub destination: String,
     /// Reached with datagrams rather than a TCP connection.
     pub datagrams: bool,
+    /// What may be read, for a service with protocol `modbus`.
+    pub modbus: Option<ModbusRule>,
     /// The service was critical at admission or the grant says so.
     pub critical: bool,
     pub subject: revocation::Subject,
@@ -139,7 +142,8 @@ impl Flows {
                     None => Some("service_unknown"),
                     Some(s)
                         if s.destination != m.destination
-                            || (s.protocol == crate::datagram::PROTOCOL) != m.datagrams =>
+                            || (s.protocol == crate::datagram::PROTOCOL) != m.datagrams
+                            || s.modbus != m.modbus =>
                     {
                         Some("service_changed")
                     }
@@ -238,6 +242,7 @@ mod tests {
                 service: "db".into(),
                 destination: "x:1".into(),
                 datagrams: false,
+                modbus: None,
                 critical: false,
                 subject: Default::default(),
                 grant_expires: 0,
