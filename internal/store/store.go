@@ -287,3 +287,17 @@ func IsUrgent(ctx context.Context) bool {
 	v, _ := ctx.Value(urgentKey{}).(bool)
 	return v
 }
+
+type organisationKey struct{}
+
+// For marks work as done for an organisation, for the parts of the store that
+// have no tenant of their own to go by (budgets, single use): it waits for a
+// connection in that organisation's turn.
+func For(ctx context.Context, tenant string) context.Context {
+	return context.WithValue(ctx, organisationKey{}, tenant)
+}
+
+func organisation(ctx context.Context) string {
+	v, _ := ctx.Value(organisationKey{}).(string)
+	return v
+}

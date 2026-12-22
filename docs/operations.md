@@ -21,7 +21,7 @@ who can reach the hosts when STIT is down, and where the keys are.
 | "audit checkpoint failed" | control plane log | the trail is no longer anchored outside the database |
 | "the identity provider does not answer" | control plane and gateway log | nobody new can sign in; sessions, revocations already made and policy go on. Restarting STIT does not help and does no harm |
 | "signals of other replicas do not arrive" | control plane log | with several replicas a revocation reaches some instances up to 2 s later. Each replica keeps one connection (`stit-signals`) outside the pool for them; it needs a direct connection to PostgreSQL, not a pooler in transaction mode |
-| `busy` (503) | user API | ordinary requests have filled the database connections, or calculations (policy checks, simulations, exposure) wait longer than 20 s for a processor; revocations have room of their own. If it stays, raise `pool_max_conns` in the database URL or give the control plane more processors |
+| `busy` (503) | user API | ordinary requests have filled the database connections (organisations are served in turn, so one that sends many mostly waits for itself), or calculations (policy checks, simulations, exposure) wait longer than 20 s for a processor; revocations have room of their own. If it stays, raise `pool_max_conns` in the database URL or give the control plane more processors |
 | failed `stit-update.service` | systemd | no new version, an expired manifest, or a release that did not stay up |
 
 | Health | First step |

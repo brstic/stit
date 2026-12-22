@@ -38,6 +38,7 @@ import (
 	"github.com/brstic/stit/internal/keys"
 	"github.com/brstic/stit/internal/signer"
 	"github.com/brstic/stit/internal/store"
+	"github.com/brstic/stit/internal/turns"
 )
 
 // Cosigner adds the independent second signature to a bundle.
@@ -192,7 +193,7 @@ type Server struct {
 	hub       hub
 	engines   engineCache
 	anomalies detectors
-	calc      *turns // see calculations
+	calc      *turns.Queue // see calculations
 	statsMu   sync.Mutex
 	stats     map[string]int64
 	mintMu    sync.Mutex
@@ -367,6 +368,8 @@ func (s *Server) user(h handler) http.HandlerFunc {
 			return
 		}
 		c.p = p
+		r = r.WithContext(store.For(r.Context(), p.Tenant))
+		c.r = r
 		if urgentWork[r.Pattern] {
 			r = r.WithContext(store.Urgent(r.Context()))
 			c.r = r
@@ -683,7 +686,7 @@ func (c *engineCache) get(tenant, env string, rev *store.Revision) (*compile.Res
 // Handler returns the administrative API (bearer authenticated).
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	s.calc = newTurns(runtime.GOMAXPROCS(0))
+	s.calc = turns.New(calcPlaces(runtime.GOMAXPROCS(0)))
 	h := func(pattern string, fn handler) {
 		if calculations[pattern] {
 			fn = s.inTurn(fn)
@@ -779,7 +782,12 @@ func (s *Server) InstanceHandler() http.Handler {
 	mux.HandleFunc("POST /v1/delegations/{id}/children", s.delegateChild)
 	mux.HandleFunc("POST /v1/delegations/{id}/sessions", s.delegateSession)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if peer, err := s.Peer(r); err == nil {
+			r = r.WithContext(store.For(r.Context(), peer.Tenant))
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // tx runs fn in a transaction of the caller's organisation.

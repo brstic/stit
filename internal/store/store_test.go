@@ -562,3 +562,58 @@ func TestConnectionsAreKeptForUrgentWork(t *testing.T) {
 		t.Errorf("after the rush: %v", err)
 	}
 }
+
+// An organisation that fills the queue for the database keeps the others
+// waiting for one of its transactions, not for all of them.
+func TestOneOrganisationCannotFillTheQueueForTheDatabase(t *testing.T) {
+	url := os.Getenv("STIT_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("STIT_TEST_DATABASE_URL not set")
+	}
+	sep := "?"
+	if strings.Contains(url, "?") {
+		sep = "&"
+	}
+	p := openPG(t, url+sep+"pool_max_conns=2")
+	if n := p.KeepForUrgent(); n != 1 {
+		t.Fatalf("%d of 2 connections kept", n)
+	}
+	const loud = 30
+	var before, done atomic.Int64
+	release, started := make(chan struct{}), make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		p.Tx(ctx, "loud", func(Tx) error { close(started); <-release; return nil })
+	})
+	<-started
+	for range loud {
+		wg.Go(func() {
+			if err := p.Tx(ctx, "loud", func(Tx) error { time.Sleep(5 * time.Millisecond); done.Add(1); return nil }); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	time.Sleep(100 * time.Millisecond) // all of them wait
+	wg.Go(func() {
+		if err := p.Tx(ctx, "quiet", func(Tx) error { before.Store(done.Load()); return nil }); err != nil {
+			t.Error(err)
+		}
+	})
+	// The same for a budget, which has no tenant but the one it is marked with.
+	var budgetBefore atomic.Int64
+	wg.Go(func() {
+		if _, err := p.Usage(For(ctx, "third"), time.Now(), "k", time.Minute); err != nil {
+			t.Error(err)
+		}
+		budgetBefore.Store(done.Load())
+	})
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	if n := before.Load(); n > 2 {
+		t.Errorf("the quiet organisation waited for %d of %d transactions of the loud one", n, loud)
+	}
+	if n := budgetBefore.Load(); n > 4 {
+		t.Errorf("a budget of the third organisation waited for %d of %d transactions", n, loud)
+	}
+}

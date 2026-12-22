@@ -17,6 +17,7 @@ import (
 
 	"github.com/brstic/stit/internal/budget"
 	"github.com/brstic/stit/internal/revocation"
+	"github.com/brstic/stit/internal/turns"
 )
 
 //go:embed migrations/*.sql
@@ -29,10 +30,10 @@ type Postgres struct {
 	// it empty when the connection already logs in as that role.
 	AppRole string
 	Clock   func() time.Time
-	// ordinary holds one token per connection that ordinary work may use at a
+	// ordinary has one place per connection that ordinary work may use at a
 	// time, shared one per connection that it and Report work may use
 	// together. Nil sets no bound.
-	ordinary, shared chan struct{}
+	ordinary, shared *turns.Queue
 }
 
 // busyAfter is how long ordinary work waits for a connection.
@@ -51,45 +52,44 @@ func (p *Postgres) KeepForUrgent() int {
 	keep := max(size/4, 1)
 	if size >= 4 {
 		keep = max(keep, 2)
-		p.shared = make(chan struct{}, size-1)
+		p.shared = turns.New(size - 1)
 	}
-	p.ordinary = make(chan struct{}, size-keep)
+	p.ordinary = turns.New(size - keep)
 	return keep
 }
 
 // slot waits until ctx's work may take a connection and returns the function
-// that gives the place back.
+// that gives the place back. Those who wait are served one organisation after
+// the other: the requests of one do not keep the others from the database.
 func (p *Postgres) slot(ctx context.Context) (func(), error) {
-	var gates []chan struct{}
+	var gates []*turns.Queue
 	switch {
 	case IsUrgent(ctx):
 	case IsReport(ctx):
-		gates = []chan struct{}{p.shared}
+		gates = []*turns.Queue{p.shared}
 	default:
-		gates = []chan struct{}{p.ordinary, p.shared}
+		gates = []*turns.Queue{p.ordinary, p.shared}
 	}
-	var held []chan struct{}
+	var held []func()
 	release := func() {
-		for _, g := range held {
-			<-g
+		for _, give := range held {
+			give()
 		}
 	}
-	t := time.NewTimer(busyAfter)
-	defer t.Stop()
+	until := time.Now().Add(busyAfter)
 	for _, g := range gates {
 		if g == nil {
 			continue
 		}
-		select {
-		case g <- struct{}{}:
-			held = append(held, g)
-		case <-ctx.Done():
+		give := g.Take(ctx, organisation(ctx), time.Until(until))
+		if give == nil {
 			release()
-			return nil, ctx.Err()
-		case <-t.C:
-			release()
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			return nil, ErrBusy
 		}
+		held = append(held, give)
 	}
 	return release, nil
 }
@@ -199,7 +199,7 @@ type pgTx struct {
 // Both settings are transaction local, so a pooled connection carries no
 // tenant context into its next use.
 func (p *Postgres) begin(ctx context.Context, tenant string, fn func(pgx.Tx) error) error {
-	done, err := p.slot(ctx)
+	done, err := p.slot(For(ctx, tenant))
 	if err != nil {
 		return err
 	}
