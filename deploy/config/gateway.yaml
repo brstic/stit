@@ -87,6 +87,10 @@ secrets:
 # Limits; absent means the built-in default (16 KiB of request head, 10000
 # connections, 15s to read a body, 30s for the exchange with the backend).
 # maxHeaderBytes: 16384
+# How many gateways serve the same public addresses (a pair: 2). Each counts
+# requests for itself, so each gives out that part of the budgets in policy and
+# together they stay within them. The same number on every one of them.
+# instances: 1
 # maxConns: 10000
 # bodyTimeout: 15s
 # backendTimeout: 30s

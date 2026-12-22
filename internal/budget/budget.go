@@ -160,6 +160,32 @@ func (m *Memory) gc(now time.Time) {
 	}
 }
 
+// Share is the part of every limit that one of N equal instances may give out
+// when they do not share a ledger. Together they stay within the limit without
+// asking each other; what an instance does not use, the others do not get.
+type Share struct {
+	Ledger
+	N int
+}
+
+// Reserve implements Ledger. A cost above the instance's part passes if
+// nothing else was spent in the window: otherwise such a request could never
+// be made, although the limit itself has room for it.
+func (s Share) Reserve(ctx context.Context, now time.Time, rs []Reservation) (Result, error) {
+	if s.N > 1 {
+		// Merged first: the parts of one request count together.
+		norm, err := Normalize(rs)
+		if err != nil {
+			return Result{}, err
+		}
+		for i := range norm {
+			norm[i].Limit = max(norm[i].Limit/int64(s.N), min(norm[i].Cost, norm[i].Limit))
+		}
+		rs = norm
+	}
+	return s.Ledger.Reserve(ctx, now, rs)
+}
+
 // Unavailable is a Ledger that always fails, used to prove that enforcement
 // points fail closed when the quota store is unreachable.
 type Unavailable struct{}

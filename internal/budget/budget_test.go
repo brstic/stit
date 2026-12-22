@@ -121,3 +121,34 @@ func TestUnavailableFailsClosed(t *testing.T) {
 		t.Fatal("unavailable ledger granted budget")
 	}
 }
+
+func TestSharesStayWithinTheLimit(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	pair := []Share{{NewMemory(), 2}, {NewMemory(), 2}}
+	passed := func(key string, limit, cost int64, tries int) (n int) {
+		for i := range tries {
+			r, err := pair[i%2].Reserve(context.Background(), now, []Reservation{{Key: key, Limit: limit, Cost: cost, Window: time.Minute}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.OK {
+				n++
+			}
+		}
+		return n
+	}
+	if n := passed("a", 31, 1, 100); n != 30 {
+		t.Errorf("31 units shared by two let %d through", n)
+	}
+	// More than a share, but within the limit: once each.
+	if n := passed("b", 30, 20, 10); n != 2 {
+		t.Errorf("a request of 20 of 30 units passed %d times", n)
+	}
+	if n := passed("c", 10, 20, 10); n != 0 {
+		t.Errorf("a request above the limit passed %d times", n)
+	}
+	one := Share{NewMemory(), 0}
+	if r, err := one.Reserve(context.Background(), now, []Reservation{{Key: "d", Limit: 5, Cost: 5, Window: time.Minute}}); err != nil || !r.OK {
+		t.Errorf("a single gateway: %+v %v", r, err)
+	}
+}

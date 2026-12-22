@@ -376,6 +376,7 @@ func TestGateway(t *testing.T) {
 		"bad scheme":          func(c *Gateway) { c.Scheme = "gopher" },
 		"no name":             func(c *Gateway) { c.Name = "" },
 		"half tls":            func(c *Gateway) { c.TLS.Key = "" },
+		"instances":           func(c *Gateway) { c.Instances = -1 },
 		"no contact":          func(c *Gateway) { c.SecurityTxt.Contact = nil },
 		"contact not a URI":   func(c *Gateway) { c.SecurityTxt.Contact = []string{"security@shop.example"} },
 		"a second line": func(c *Gateway) {

@@ -190,3 +190,28 @@ refused.
   since nobody can connect to it afterwards.
 - `nft list chain inet stit_site_belgrade_dc refuse` counts the refusals; the log
   has them under `stit-site-deny`, at most ten a second.
+
+## A pair of gateways in every region
+
+For a customer with an installation of their own, or wherever one gateway is
+not enough:
+
+1. Every gateway has its own `name`, certificate and `stateDir`. The policy,
+   the trust file and `listen` are the same.
+2. Set `instances` to the number of gateways that serve the same public
+   addresses, 2 for a pair, on all of them. Gateways do not share a counter:
+   each gives out its part of `clientPerMinute` and `servicePerMinute`, so
+   together they never exceed the policy. While one is down the other still
+   gives out only its part. If a pair has to carry everything with one member,
+   the policy's budgets must be twice what is needed.
+3. Publish both addresses in the region's DNS name, or put them behind a load
+   balancer that passes TLS through and asks `/readyz` on `health.listen`. One that terminates TLS
+   belongs in `trustedProxies`, or every visitor counts as one client.
+4. A region is a pair of gateways, a pair of relays and the applications they
+   lead to. The gateways go on by the policy they hold when the control plane
+   is out of reach, until it expires.
+
+What a pair does not share: uploads in quarantine are on the gateway that
+received them, so release them there or keep `quarantine` on storage both see.
+A webhook the sender repeats may arrive at the other gateway; that it takes
+effect once is the broker's matter (intent), not the gateway's.

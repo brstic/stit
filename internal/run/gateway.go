@@ -123,8 +123,8 @@ func BuildGateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, l
 		return nil, err
 	}
 	id := identity.Gateway(cfg.TrustDomain, cfg.Tenant, cfg.Environment, cfg.Name)
-	// Budgets of public routes are kept per gateway instance.
-	pt, err := newPoint(&cfg.Point, id, true, budget.NewMemory(), log)
+	// Budgets of public routes are counted per gateway, each with its part.
+	pt, err := newPoint(&cfg.Point, id, true, budget.Share{Ledger: budget.NewMemory(), N: cfg.Instances}, log)
 	if err != nil {
 		return nil, err
 	}

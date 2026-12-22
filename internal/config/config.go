@@ -1028,6 +1028,9 @@ type Gateway struct {
 	// ExtAuthz runs the gateway as an Envoy ext_authz HTTP service: it
 	// decides and returns headers, Envoy forwards. Backends are not used.
 	ExtAuthz bool `yaml:"extAuthz"`
+	// Instances is how many gateways serve the same public addresses. Each
+	// counts for itself, so each gives out this part of the policy's budgets.
+	Instances int `yaml:"instances"`
 	// XDS makes stit-extauthz also serve Envoy its configuration, rendered
 	// from the verified policy. stit-gateway refuses it.
 	XDS *XDS `yaml:"xds"`
@@ -1214,6 +1217,9 @@ func (c *Gateway) Validate() error {
 		if !IsLoopback(c.Listen) {
 			p.add("listen must be on loopback, next to Envoy, when xds is configured")
 		}
+	}
+	if c.Instances < 0 || c.Instances > 100 {
+		p.add("instances must be between 1 and 100")
 	}
 	if c.SecurityTxt != nil {
 		c.SecurityTxt.check(&p)

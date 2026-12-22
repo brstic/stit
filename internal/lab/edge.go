@@ -25,6 +25,8 @@ type Edge struct {
 	Gateway *gateway.Gateway
 	Runner  *enforce.Runner
 	Events  chan audit.Event
+	// Stop takes the gateway away: listener and connections closed.
+	Stop func()
 }
 
 // PublicHost is the host name of the example's public routes.
@@ -33,12 +35,17 @@ const PublicHost = "shop.workshop.example"
 // StartGateway starts a public gateway named name in front of backends
 // (keyed by workload).
 func (l *Lab) StartGateway(name string, backends map[string]gateway.Backend, secrets func(string) ([]byte, bool)) (*Edge, error) {
+	return l.startGateway(name, 1, backends, secrets)
+}
+
+// startGateway starts one of n gateways of the same public address.
+func (l *Lab) startGateway(name string, n int, backends map[string]gateway.Backend, secrets func(string) ([]byte, bool)) (*Edge, error) {
 	id := identity.Gateway(TrustDomain, Tenant, Environment, name)
 	leaf, err := l.CA.Issue(id, 12*time.Hour, PublicHost, "127.0.0.1")
 	if err != nil {
 		return nil, err
 	}
-	run := &enforce.Runner{ID: id, Version: "1.0.0", Trust: l.H.Trust, Ledger: budget.NewMemory(), Wait: 2,
+	run := &enforce.Runner{ID: id, Version: "1.0.0", Trust: l.H.Trust, Ledger: budget.Share{Ledger: budget.NewMemory(), N: n}, Wait: 2,
 		Transport: enforce.HTTPTransport("https://"+l.ControlAddr, identity.ClientTLS(&leaf.TLS, l.CA.Pool(), TrustDomain, identity.RoleControl, ""))}
 	ctx, cancel := context.WithCancel(context.Background())
 	l.closers = append(l.closers, cancel)
@@ -67,7 +74,8 @@ func (l *Lab) StartGateway(name string, backends map[string]gateway.Backend, sec
 	gateway.Configure(srv)
 	// TLS first, then the strict framing check on what the client really sent.
 	go srv.Serve(&gateway.Listener{Listener: tls.NewListener(raw, identity.ServerTLS(leaf.TLS, l.CA.Pool(), false, "h2", "http/1.1")), MaxHeaderBytes: 16 << 10, MaxConns: 1024})
-	l.closers = append(l.closers, func() { srv.Close() })
+	e.Stop = func() { cancel(); srv.Close() }
+	l.closers = append(l.closers, e.Stop)
 	return e, nil
 }
 
