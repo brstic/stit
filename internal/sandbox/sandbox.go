@@ -109,9 +109,14 @@ func ForWorkload(w *policy.Workload) Profile {
 		}
 	}
 	sort.Strings(deny)
+	// Daemons and shells do not start without it, and it holds nothing.
+	writable := append([]string{}, sb.ReadWrite...)
+	if !contains(writable, "/dev/null") {
+		writable = append(writable, "/dev/null")
+	}
 	p := Profile{
 		Workload: w.Metadata.Name, Profile: w.Spec.Profile, Require: require,
-		FS:  FS{ReadOnly: emptyIfNil(sb.ReadOnly), ReadWrite: emptyIfNil(sb.ReadWrite), Execute: emptyIfNil(sb.Execute)},
+		FS:  FS{ReadOnly: emptyIfNil(sb.ReadOnly), ReadWrite: writable, Execute: emptyIfNil(sb.Execute)},
 		Net: Net{ConnectTCPPorts: emptyIfNil(sb.ConnectTCP), BindTCPPorts: emptyIfNil(sb.BindTCP)},
 		Limits: Limits{
 			MemoryBytes: int64(sb.Limits.MemoryMiB) << 20, MaxProcesses: sb.Limits.MaxProcesses,

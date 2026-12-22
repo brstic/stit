@@ -27,6 +27,7 @@ import (
 
 	"github.com/brstic/stit/internal/compile"
 	"github.com/brstic/stit/internal/gateway"
+	"github.com/brstic/stit/internal/policy"
 	"github.com/brstic/stit/internal/sandbox"
 )
 
@@ -496,5 +497,254 @@ spec:
 	if t.Failed() {
 		stop()
 		t.Logf("the application said:\n%s", said.String())
+	}
+}
+
+// The same shop in the languages applications are written in. Both have the
+// hole of the test application: ?read= shows any file the process can read.
+const phpShop = `<?php
+$path = parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);
+header("Content-Type: application/json");
+if (isset($_GET["read"])) { echo json_encode(["got" => @file_get_contents($_GET["read"])]); return; }
+if (isset($_GET["exec"])) { echo json_encode(["got" => @shell_exec($_GET["exec"]) ?? false]); return; }
+if (isset($_GET["port"])) { echo json_encode(["got" => @fsockopen("127.0.0.1", (int)$_GET["port"]) !== false]); return; }
+if ($path === "/cart/items") {
+  $in = json_decode(file_get_contents("php://input"), true);
+  file_put_contents(getenv("SHOP_DATA") . "/cart", $in["sku"]);
+  echo json_encode(["subject" => $_SERVER["HTTP_STIT_SUBJECT"] ?? ""]); return;
+}
+echo json_encode(["sku" => basename($path)]);
+`
+
+const nodeShop = `const http = require("http"), fs = require("fs"), net = require("net"), cp = require("child_process");
+http.createServer((q, r) => {
+  const u = new URL(q.url, "http://shop"), say = v => { r.setHeader("Content-Type", "application/json"); r.end(JSON.stringify(v)); };
+  const attempt = f => { try { say({got: f()}); } catch { say({got: false}); } };
+  if (u.searchParams.has("read")) return attempt(() => fs.readFileSync(u.searchParams.get("read"), "utf8"));
+  if (u.searchParams.has("exec")) return attempt(() => cp.execSync(u.searchParams.get("exec"), {stdio: ["ignore", "pipe", "ignore"]}).toString());
+  if (u.searchParams.has("port")) {
+    const c = net.connect(+u.searchParams.get("port"), "127.0.0.1");
+    c.on("connect", () => { c.destroy(); say({got: true}); }); c.on("error", () => say({got: false})); return;
+  }
+  if (u.pathname === "/cart/items") {
+    let b = ""; q.on("data", d => b += d);
+    q.on("end", () => { fs.writeFileSync(process.env.SHOP_DATA + "/cart", JSON.parse(b).sku); say({subject: q.headers["stit-subject"] || ""}); }); return;
+  }
+  say({sku: u.pathname.split("/").pop()});
+}).listen(+process.env.SHOP_PORT, "127.0.0.1");
+`
+
+// T16 and T04 with the interpreters applications really run on: the isolated
+// profile has to leave PHP and Node what they need and nothing else.
+func TestRealRuntimesUnderTheIsolatedProfile(t *testing.T) {
+	launcher, err := Bin("stit-sandbox")
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, r := range []struct {
+		program, runtime, file, source string
+		jit                            bool
+		memory                         int // as in the example policy
+		args                           func(file, addr string) []string
+	}{
+		{"php", "other", "shop.php", phpShop, false, 512, func(f, a string) []string { return []string{"-d", "opcache.lockfile_path=" + filepath.Join(filepath.Dir(filepath.Dir(f)), "data"), "-S", a, f} }},
+		{"node", "node", "shop.js", nodeShop, true, 768, func(f, _ string) []string { return []string{f} }},
+	} {
+		t.Run(r.program, func(t *testing.T) {
+			program, err := exec.LookPath(r.program)
+			if err != nil {
+				t.Skip(err)
+			}
+			program, err = filepath.EvalSymlinks(program)
+			must(t, err)
+			dir, err := os.MkdirTemp("", "stit-runtime-")
+			must(t, err)
+			t.Cleanup(func() { os.RemoveAll(dir) })
+			must(t, os.Chmod(dir, 0o755))
+			at := func(p string) string { return filepath.Join(dir, p) }
+			for _, d := range []string{"code", "data", "other"} {
+				must(t, os.Mkdir(at(d), 0o755))
+			}
+			must(t, os.WriteFile(at("code/"+r.file), []byte(r.source), 0o644))
+			// Open to every user: what closes it is the profile.
+			must(t, os.WriteFile(at("other/customers"), []byte("customers"), 0o644))
+			tcpLn, err := net.Listen("tcp", "127.0.0.1:0")
+			must(t, err)
+			defer tcpLn.Close()
+			user := ""
+			if os.Geteuid() == 0 {
+				user = "    user: {uid: 61011, gid: 61011}\n"
+				must(t, os.Chown(at("data"), 61011, 61011))
+			}
+			port := freePort(t)
+			addr := "127.0.0.1:" + strconv.Itoa(port)
+			l, _ := startWith(t, Options{Edit: func(src string) string {
+				return src + fmt.Sprintf(`
+---
+apiVersion: stit/v1
+kind: Workload
+metadata: {tenant: workshop, environment: production, name: profiled}
+spec:
+  owner: team-shop
+  site: belgrade-dc
+  runtime: %s
+  imageDigest: sha256:%s
+  profile: isolated
+  sandbox:
+%s    readOnly: [/usr, /lib, /lib64, /etc/ssl, /etc/php, /etc/ld.so.cache, %s]
+    readWrite: [%s]
+    execute: [%s]
+    bindTcpPorts: [%d]
+    limits: {memoryMiB: %d, maxProcesses: 64, maxOpenFiles: 1024, maxFileMiB: 64}
+    allowJit: %v
+`, r.runtime, strings.Repeat("ab", 32), user, at("code"), at("data"), program, port, r.memory, r.jit)
+			}}, 0)
+			res, err := compile.Source(Tenant, Environment, l.Source)
+			must(t, err)
+			p := sandbox.ForWorkload(res.Set.Workloads["profiled"])
+			p.Env.Set["SHOP_DATA"], p.Env.Set["SHOP_PORT"] = at("data"), strconv.Itoa(port)
+			raw, err := json.Marshal(p)
+			must(t, err)
+			must(t, os.WriteFile(at("profile.json"), raw, 0o644))
+			cmd := exec.Command(launcher, append([]string{"run", "--profile", at("profile.json"), "--", program}, r.args(at("code/"+r.file), addr)...)...)
+			var said bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &said, &said
+			must(t, cmd.Start())
+			ended := make(chan struct{})
+			go func() { cmd.Wait(); close(ended) }()
+			defer func() {
+				cmd.Process.Kill()
+				<-ended
+				if t.Failed() {
+					t.Logf("the application said:\n%s", said.String())
+				}
+			}()
+			for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if c, err := net.Dial("tcp", addr); err == nil {
+					c.Close()
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatal("the application did not start")
+				}
+			}
+
+			edge, err := l.StartGateway("gw-1", map[string]gateway.Backend{"shop-web": {URL: "http://" + addr}}, func(string) ([]byte, bool) { return nil, false })
+			must(t, err)
+			client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: l.CA.Pool(), ServerName: PublicHost, MinVersion: tls.VersionTLS13}}}
+			defer client.CloseIdleConnections()
+			do := func(method, path, body, want string) error {
+				req, _ := http.NewRequest(method, "https://"+edge.Addr+path, strings.NewReader(body))
+				req.Host = PublicHost
+				req.Header.Set("Authorization", "Bearer token-c-77")
+				if body != "" {
+					req.Header.Set("Content-Type", "application/json")
+				}
+				resp, err := client.Do(req)
+				if err != nil {
+					return err
+				}
+				defer resp.Body.Close()
+				b, err := io.ReadAll(resp.Body)
+				if err == nil && (resp.StatusCode != 200 || !strings.Contains(string(b), want)) {
+					err = fmt.Errorf("status %d %s", resp.StatusCode, b)
+				}
+				return err
+			}
+			pages := timed(t, 200, func(i int) error { return do("GET", fmt.Sprintf("/products/MF-%d", i), "", fmt.Sprintf("MF-%d", i)) })
+			cart := timed(t, 100, func(int) error { return do("POST", "/cart/items", `{"sku":"MF-PRO-1","qty":2}`, "c-77") })
+			t.Logf("page p50 %.2f ms, p95 %.2f ms; cart p50 %.2f ms, p95 %.2f ms",
+				ms(percentile(pages, 0.5)), ms(percentile(pages, 0.95)), ms(percentile(cart, 0.5)), ms(percentile(cart, 0.95)))
+			if b, err := os.ReadFile(at("data/cart")); err != nil || string(b) != "MF-PRO-1" {
+				t.Errorf("what the application stored: %q %v", b, err)
+			}
+
+			for query, open := range map[string]bool{
+				"read=" + at("code/"+r.file):    true,
+				"read=" + at("other/customers"): false,
+				"read=/etc/passwd":              false,
+				"exec=id":                       false,
+				"port=" + strconv.Itoa(tcpLn.Addr().(*net.TCPAddr).Port): false,
+			} {
+				resp, err := http.Get("http://" + addr + "/?" + query)
+				must(t, err)
+				var got struct{ Got any }
+				err = json.NewDecoder(resp.Body).Decode(&got)
+				resp.Body.Close()
+				must(t, err)
+				if (got.Got != false && got.Got != nil && got.Got != "") != open {
+					t.Errorf("%s: %v", query, got.Got)
+				}
+			}
+		})
+	}
+}
+
+// PHP-FPM starts under the launcher with the configuration and the command
+// that `stit policy php-fpm` writes.
+func TestPHPFPMStartsUnderTheLauncher(t *testing.T) {
+	launcher, err := Bin("stit-sandbox")
+	if err != nil {
+		t.Skip(err)
+	}
+	found, _ := filepath.Glob("/usr/sbin/php-fpm*")
+	if len(found) == 0 {
+		t.Skip("no php-fpm here")
+	}
+	dir, err := os.MkdirTemp("", "stit-fpm-")
+	must(t, err)
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	must(t, os.Chmod(dir, 0o755))
+	at := func(p string) string { return filepath.Join(dir, p) }
+	must(t, os.Mkdir(at("code"), 0o755))
+	must(t, os.Mkdir(at("tmp"), 0o755))
+	w := &policy.Workload{}
+	w.Metadata.Name, w.Spec.Runtime, w.Spec.Profile = "shop-web", "php-fpm", "isolated"
+	sb := &w.Spec.Sandbox
+	if os.Geteuid() == 0 {
+		sb.User = &policy.SandboxUser{UID: 61011, GID: 61011}
+		must(t, os.Chown(at("tmp"), 61011, 61011))
+	}
+	port := freePort(t)
+	sb.ReadOnly = []string{"/usr", "/lib", "/etc/php", "/etc/ld.so.cache", at("code"), at("fpm.conf")}
+	sb.ReadWrite, sb.Execute, sb.BindTCP = []string{at("tmp")}, []string{found[0]}, []int{port}
+	sb.Limits.MemoryMiB, sb.Limits.MaxProcesses = 512, 64
+	conf, err := sandbox.PHPFPM(w, "")
+	must(t, err)
+	must(t, os.WriteFile(at("fpm.conf"), []byte(conf), 0o644))
+	raw, err := json.Marshal(sandbox.ForWorkload(w))
+	must(t, err)
+	must(t, os.WriteFile(at("profile.json"), raw, 0o644))
+	var command []string
+	for _, line := range strings.Split(conf, "\n") {
+		if rest, ok := strings.CutPrefix(line, "; php-fpm "); ok {
+			command = strings.Fields(strings.Replace(rest, "FILE", at("fpm.conf"), 1))
+		}
+	}
+	if command == nil {
+		t.Fatal("the configuration does not say how to start it")
+	}
+	// Whatever this host does by default: with the code cache on.
+	command = append([]string{"-d", "opcache.enable=1"}, command...)
+	cmd := exec.Command(launcher, append([]string{"run", "--profile", at("profile.json"), "--", found[0]}, command...)...)
+	var said bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &said, &said
+	must(t, cmd.Start())
+	ended := make(chan struct{})
+	go func() { cmd.Wait(); close(ended) }()
+	defer func() { cmd.Process.Signal(syscall.SIGTERM); <-ended }()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port)); err == nil {
+			c.Close()
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("PHP-FPM does not listen")
+		}
+		select {
+		case <-ended:
+			t.Fatalf("PHP-FPM ended: %s", said.String())
+		default:
+		}
 	}
 }

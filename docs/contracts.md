@@ -571,6 +571,9 @@ it prints `{"active": false, "missing": […]}` and exits with status 78. It
 never falls back to a weaker profile silently. `stit-sandbox check --profile`
 reports the same structure without running anything.
 
+A generated profile always has `/dev/null` in `readWrite`: PHP-FPM and other
+services do not start without it.
+
 **`denyExecutableMemory`** is `true` for every workload without `allowJit` and
 left out otherwise. No memory of the process, its children and the programs they
 execute can then be writable and executable at once, or become executable later

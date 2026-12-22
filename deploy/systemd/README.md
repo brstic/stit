@@ -82,7 +82,8 @@ stit policy unit --tenant workshop --env production \
 ```
 
 Put the file where the workload may read it and add `--fpm-config` with its path
-to `--exec`. PHP's own limits are a second line behind the unit; they alone do not
+to `--exec`. The top of the file has the whole command; its `opcache.lockfile_path`
+is needed under `stit-sandbox`, where PHP may not write to `/tmp`. PHP's own limits are a second line behind the unit; they alone do not
 hold a taken-over application.
 
 Without `--exec` the result is a drop-in for a unit you already have. The
