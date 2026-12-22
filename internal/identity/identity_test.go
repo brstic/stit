@@ -151,3 +151,62 @@ func TestIssueLimits(t *testing.T) {
 		t.Fatalf("trust domain check: %v", err)
 	}
 }
+
+// Whoever gets the key of a workload CA signs what they like with it; the
+// limits must hold where certificates are checked.
+func TestAWorkloadCACountsForItsWorkloadsOnly(t *testing.T) {
+	root, err := NewCA("stit.example", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited, err := NewWorkloadCA("stit.example", "workshop", "production", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !limited.OnlyWorkloads("workshop", "production") || limited.OnlyWorkloads("workshop", "test") || root.OnlyWorkloads("workshop", "production") {
+		t.Error("the scope of a CA is not told apart")
+	}
+	pool := root.Pool()
+	pool.AddCert(limited.Cert)
+	// The stolen key: the same certificate without STIT's own check.
+	open := *limited.Cert
+	open.URIs = nil
+	stolen := &CA{TrustDomain: "stit.example", Cert: &open, key: limited.key}
+
+	good := Workload("stit.example", "workshop", "production", "shop-web")
+	server, err := root.Issue(Broker("stit.example", "workshop", "production", "orders"), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		id ID
+		ok bool
+	}{
+		{good, true},
+		{Workload("stit.example", "workshop", "test", "shop-web"), false},
+		{Workload("stit.example", "other", "production", "shop-web"), false},
+		{Broker("stit.example", "workshop", "production", "orders"), false},
+		{Connector("stit.example", "workshop", "production", "dc", "c-1"), false},
+		{Control("stit.example"), false},
+	} {
+		if _, err := limited.Issue(c.id, time.Hour); (err == nil) != c.ok {
+			t.Errorf("issue %s: %v", c.id, err)
+		}
+		leaf, err := stolen.Issue(c.id, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// As a client ...
+		cs, err := handshake(t, ServerTLS(server.TLS, pool, true), ClientTLS(&leaf.TLS, pool, "stit.example", RoleBroker, ""))
+		if err != nil {
+			t.Fatalf("%s: %v", c.id, err)
+		}
+		if id, err := PeerID(cs, "stit.example"); (err == nil) != c.ok || c.ok && id != c.id {
+			t.Errorf("client %s: %v, %v", c.id, id, err)
+		}
+		// ... and as a server.
+		if _, err := handshake(t, ServerTLS(leaf.TLS, pool, false), ClientTLS(nil, pool, "stit.example", c.id.Role, "")); (err == nil) != c.ok {
+			t.Errorf("server %s: %v", c.id, err)
+		}
+	}
+}

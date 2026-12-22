@@ -1175,6 +1175,63 @@ func (c *Egress) Validate() error {
 	return p.err()
 }
 
+// PodSigner is the configuration of stit-podsigner, which gives the pods of
+// a Kubernetes cluster the certificates of their workloads. It runs with a
+// gateway identity and follows the signed policy and the revocations.
+//
+// Environment: STIT_QUEUE_KEY.
+type PodSigner struct {
+	Point `yaml:",inline"`
+	// WorkloadCA is made by `stit ca init --workloads TENANT/ENV`. A CA that
+	// could issue other identities is refused.
+	WorkloadCA struct {
+		Cert string `yaml:"cert"`
+		Key  string `yaml:"key"`
+	} `yaml:"workloadCA"`
+	// Namespaces are the ones whose service accounts are named after the
+	// workloads (`stit policy kubernetes`).
+	Namespaces []string `yaml:"namespaces"`
+	// Lifetime of a certificate (default 2h, at least 1h). A pod can ask
+	// for less.
+	Lifetime Duration `yaml:"lifetime"`
+	// Kubernetes is empty in a pod: the service account is used.
+	Kubernetes struct {
+		URL       string `yaml:"url"`
+		CA        string `yaml:"ca"`
+		TokenFile string `yaml:"tokenFile"`
+	} `yaml:"kubernetes"`
+	Health Health `yaml:"health"`
+}
+
+// ApplyEnv applies the environment overrides.
+func (c *PodSigner) ApplyEnv(env Getenv) { c.applyEnv(env) }
+
+// Validate checks the configuration.
+func (c *PodSigner) Validate() error {
+	var p problems
+	c.check(&p, true)
+	p.require("workloadCA.cert", c.WorkloadCA.Cert)
+	p.require("workloadCA.key", c.WorkloadCA.Key)
+	if len(c.Namespaces) == 0 {
+		p.add("namespaces is required")
+	}
+	for i, n := range c.Namespaces {
+		checkName(&p, fmt.Sprintf("namespaces[%d]", i), n)
+	}
+	if d := c.Lifetime.D(); d != 0 && (d < time.Hour || d > 7*24*time.Hour) {
+		p.add("lifetime must be between 1h and 168h")
+	}
+	if k := c.Kubernetes; k.URL != "" || k.CA != "" || k.TokenFile != "" {
+		checkHTTPSURL(&p, "kubernetes.url", k.URL)
+		p.require("kubernetes.ca", k.CA)
+		p.require("kubernetes.tokenFile", k.TokenFile)
+	}
+	if c.Health.Listen != "" {
+		checkListen(&p, "health.listen", c.Health.Listen)
+	}
+	return p.err()
+}
+
 // Broker domains.
 const (
 	DomainOrders    = "orders"

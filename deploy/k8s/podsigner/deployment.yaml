@@ -1,0 +1,88 @@
+# stit-podsigner in the cluster. Needs, created by hand (README.md):
+#   Secret    stit-podsigner-identity     podsigner.crt, podsigner.key, ca.crt
+#   Secret    stit-podsigner-workload-ca  ca.crt, ca.key (stit ca init --workloads)
+#   ConfigMap stit-podsigner-config       podsigner.yaml (deploy/config/podsigner.yaml)
+#   ConfigMap stit-trust                  trust.json
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stit-podsigner
+  namespace: stit
+  labels: {app.kubernetes.io/name: stit-podsigner, app.kubernetes.io/part-of: stit}
+spec:
+  # Without it no pod with a certificate starts and none renews; those that
+  # run keep theirs for at least half its lifetime.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: stit-podsigner}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: stit-podsigner, app.kubernetes.io/part-of: stit}
+    spec:
+      serviceAccountName: stit-podsigner
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: podsigner
+          image: stit/stit
+          command: ["stit-podsigner", "--config", "/etc/stit/config/podsigner.yaml"]
+          ports: [{name: health, containerPort: 8081}]
+          livenessProbe:
+            httpGet: {path: /healthz, port: health}
+          readinessProbe:
+            httpGet: {path: /readyz, port: health}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/stit/config, readOnly: true}
+            - {name: trust, mountPath: /etc/stit/trust, readOnly: true}
+            - {name: identity, mountPath: /etc/stit/tls, readOnly: true}
+            - {name: workload-ca, mountPath: /etc/stit/workload-ca, readOnly: true}
+            - {name: state, mountPath: /var/lib/stit}
+      volumes:
+        - {name: config, configMap: {name: stit-podsigner-config}}
+        - {name: trust, configMap: {name: stit-trust}}
+        - {name: identity, secret: {secretName: stit-podsigner-identity, defaultMode: 0440}}
+        - {name: workload-ca, secret: {secretName: stit-podsigner-workload-ca, defaultMode: 0440}}
+        - {name: state, emptyDir: {sizeLimit: 256Mi}}
+---
+# It opens two connections: the control plane and the API server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: stit-podsigner, namespace: stit}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: stit-podsigner}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: stit-control}
+      ports: [{protocol: TCP, port: 9443}]
+    - to:
+        - ipBlock: {cidr: 192.0.2.10/32} # REPLACE: address of the API server
+      ports: [{protocol: TCP, port: 6443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: stit-podsigner-to-control, namespace: stit}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: stit-control}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: stit-podsigner}
+      ports: [{protocol: TCP, port: 9443}]

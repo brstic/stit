@@ -103,8 +103,16 @@ pub struct Leaf {
 
 impl Pki {
     pub fn new(trust_domain: &str) -> Self {
+        Self::with_uri(trust_domain, &format!("spiffe://{trust_domain}"))
+    }
+
+    /// A CA whose certificate carries this URI.
+    pub fn with_uri(trust_domain: &str, uri: &str) -> Self {
         let key = KeyPair::generate().unwrap();
         let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
+        params
+            .subject_alt_names
+            .push(SanType::URI(uri.try_into().unwrap()));
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         params
             .distinguished_name

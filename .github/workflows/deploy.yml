@@ -3,7 +3,7 @@ name: deploy
 # they are made of changes.
 on:
   push:
-    paths: ["deploy/**", "scripts/compose-walkthrough.sh", "scripts/k8s-kind.sh", "scripts/k8s-workload.sh", "internal/sandbox/**", ".github/workflows/deploy.yml", "internal/run/**", "internal/config/**", "go.mod", "agent/Cargo.lock"]
+    paths: ["deploy/**", "scripts/compose-walkthrough.sh", "scripts/k8s-kind.sh", "scripts/k8s-workload.sh", "scripts/k8s-podcert.sh", "scripts/dev-stack.sh", "internal/podcert/**", "internal/identity/**", "internal/sandbox/**", ".github/workflows/deploy.yml", "internal/run/**", "internal/config/**", "go.mod", "agent/Cargo.lock"]
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:
@@ -47,3 +47,23 @@ jobs:
           go-version-file: go.mod
       - run: CGO_ENABLED=0 go build -o /tmp/stit ./cmd/stit
       - run: STIT=/tmp/stit scripts/k8s-workload.sh
+  kubernetes-certificates:
+    name: A certificate per workload (kind, Kubernetes 1.37)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: kind that knows Kubernetes 1.37
+        run: |
+          curl -fsSLo kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          echo "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind" | sha256sum -c
+          sudo install -m 0755 kind /usr/local/bin/kind
+      - run: CGO_ENABLED=0 go build -o /tmp/bin/ ./cmd/...
+      - run: cargo build -p stit-connector
+        working-directory: agent
+      - run: BIN=/tmp/bin CONNECTOR=$PWD/agent/target/debug/stit-connector scripts/k8s-podcert.sh

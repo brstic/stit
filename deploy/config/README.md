@@ -30,6 +30,7 @@ with the schema owner's URL, one database of a cluster at a time; `seed`
 | `broker-ledger.yaml` | `stit-broker` | domain `ledger` (payment ledger) |
 | `license-signer.yaml` | `stit-license-signer` | holder of the licence key |
 | `egress.yaml` | `stit-egress` | egress proxy for workloads: shared (mutual TLS) or a sidecar of one workload |
+| `podsigner.yaml` | `stit-podsigner` | certificates for the workloads of a Kubernetes cluster |
 | `hsm.yaml` | `stit-hsm` | keys in a PKCS#11 device, served to the other services over a Unix socket |
 | `sqlproxy.yaml` | `stit-sqlproxy` | the SQL rule of a service (`spec.sql`) in front of PostgreSQL |
 | `connector.json` | `stit-connector` (Rust) | generate it, see below |

@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -13,6 +14,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -45,6 +47,21 @@ func serial() *big.Int {
 
 // NewCA creates a self signed root for the trust domain.
 func NewCA(trustDomain string, validity time.Duration) (*CA, error) {
+	return newCA(trustDomain, "STIT CA "+trustDomain, "", validity)
+}
+
+// NewWorkloadCA creates a CA for the applications of one organisation and
+// environment. Its key can be kept where certificates are issued without a
+// person: it is good for no other identity (see inScope).
+func NewWorkloadCA(trustDomain, tenant, environment string, validity time.Duration) (*CA, error) {
+	if !validSegment(tenant) || !validSegment(environment) {
+		return nil, ErrMalformedID
+	}
+	scope := strings.TrimSuffix(Workload(trustDomain, tenant, environment, "x").String()[len("spiffe://"+trustDomain):], "/x")
+	return newCA(trustDomain, "STIT workload CA "+tenant+" "+environment, scope, validity)
+}
+
+func newCA(trustDomain, name, scope string, validity time.Duration) (*CA, error) {
 	if !validSegment(trustDomain) {
 		return nil, errors.New("identity: invalid trust domain")
 	}
@@ -53,10 +70,10 @@ func NewCA(trustDomain string, validity time.Duration) (*CA, error) {
 		return nil, err
 	}
 	now := time.Now()
-	uri, _ := url.Parse("spiffe://" + trustDomain)
+	uri, _ := url.Parse("spiffe://" + trustDomain + scope)
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial(),
-		Subject:               pkix.Name{CommonName: "STIT CA " + trustDomain, Organization: []string{"STIT"}},
+		Subject:               pkix.Name{CommonName: name, Organization: []string{"STIT"}},
 		NotBefore:             now.Add(-time.Minute),
 		NotAfter:              now.Add(validity),
 		IsCA:                  true,
@@ -132,38 +149,12 @@ type Leaf struct {
 // Issue creates a certificate for id. hosts are DNS names or IP addresses the
 // holder listens on; they are needed by TLS but are not the identity.
 func (c *CA) Issue(id ID, ttl time.Duration, hosts ...string) (*Leaf, error) {
-	if id.TrustDomain != c.TrustDomain {
-		return nil, ErrTrustDomain
-	}
-	if _, err := Parse(id.String()); err != nil {
-		return nil, err
-	}
-	if ttl <= 0 || ttl > MaxLeafTTL {
-		return nil, errors.New("identity: certificate lifetime out of range")
-	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-	uri, _ := url.Parse(id.String())
 	now := c.now()
-	tmpl := &x509.Certificate{
-		SerialNumber: serial(),
-		Subject:      pkix.Name{CommonName: id.Role + " " + id.Name, Organization: []string{"STIT"}},
-		NotBefore:    now.Add(-time.Minute),
-		NotAfter:     now.Add(ttl),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
-		URIs:         []*url.URL{uri},
-	}
-	for _, h := range hosts {
-		if ip := net.ParseIP(h); ip != nil {
-			tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
-		} else if h != "" {
-			tmpl.DNSNames = append(tmpl.DNSNames, h)
-		}
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, c.Cert, &key.PublicKey, c.key)
+	der, err := c.Certify(id, &key.PublicKey, now.Add(-time.Minute), now.Add(ttl), hosts...)
 	if err != nil {
 		return nil, err
 	}
@@ -181,6 +172,41 @@ func (c *CA) Issue(id ID, ttl time.Duration, hosts ...string) (*Leaf, error) {
 		return nil, err
 	}
 	return leaf, nil
+}
+
+// Certify signs a certificate (DER) for a key somebody else holds. Whether
+// they hold it is for the caller to have checked.
+func (c *CA) Certify(id ID, pub crypto.PublicKey, notBefore, notAfter time.Time, hosts ...string) ([]byte, error) {
+	if id.TrustDomain != c.TrustDomain {
+		return nil, ErrTrustDomain
+	}
+	if _, err := Parse(id.String()); err != nil {
+		return nil, err
+	}
+	if s := caScope(c.Cert); s != "" && s+"/"+id.Name != id.String() {
+		return nil, ErrScope
+	}
+	if ttl := notAfter.Sub(notBefore); ttl <= time.Minute || ttl > MaxLeafTTL+time.Minute {
+		return nil, errors.New("identity: certificate lifetime out of range")
+	}
+	uri, _ := url.Parse(id.String())
+	tmpl := &x509.Certificate{
+		SerialNumber: serial(),
+		Subject:      pkix.Name{CommonName: id.Role + " " + id.Name, Organization: []string{"STIT"}},
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		URIs:         []*url.URL{uri},
+	}
+	for _, h := range hosts {
+		if ip := net.ParseIP(h); ip != nil {
+			tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
+		} else if h != "" {
+			tmpl.DNSNames = append(tmpl.DNSNames, h)
+		}
+	}
+	return x509.CreateCertificate(rand.Reader, tmpl, c.Cert, pub, c.key)
 }
 
 // WriteFiles stores the certificate, key and CA under dir with owner-only
@@ -235,11 +261,15 @@ func ClientTLS(leaf *tls.Certificate, pool *x509.CertPool, trustDomain, wantRole
 			for _, c := range cs.PeerCertificates[1:] {
 				opts.Intermediates.AddCert(c)
 			}
-			if _, err := cs.PeerCertificates[0].Verify(opts); err != nil {
+			chains, err := cs.PeerCertificates[0].Verify(opts)
+			if err != nil {
 				return err
 			}
 			id, err := FromCertificate(cs.PeerCertificates[0], trustDomain)
 			if err != nil {
+				return err
+			}
+			if err := inScope(chains, id); err != nil {
 				return err
 			}
 			if id.Role != wantRole || (wantName != "" && id.Name != wantName) {

@@ -1,0 +1,46 @@
+# stit-podsigner - certificates for the workloads of a Kubernetes cluster
+# (1.37 or newer).
+#
+#   stit-podsigner --config /etc/stit/podsigner.yaml
+#
+# A pod asks through a projected volume; see deploy/k8s/podsigner/README.md.
+
+trustDomain: stit.example
+tenant: workshop
+environment: production
+# Instance name. The signer follows policy and revocations like a gateway:
+# spiffe://<trustDomain>/tenant/<tenant>/env/<environment>/gateway/<name>.
+name: podsigner-1
+
+identity:
+  cert: /etc/stit/tls/podsigner.crt
+  key: /etc/stit/tls/podsigner.key
+  ca: /etc/stit/tls/ca.crt
+
+control:
+  url: https://control.example.internal:9443
+trust: /etc/stit/trust.json
+stateDir: /var/lib/stit/podsigner
+queue:
+  persist: false
+
+# Made by `stit ca init --workloads workshop/production`. It can vouch for the
+# applications of this organisation and environment only; the CA of the whole
+# trust domain is refused here.
+workloadCA:
+  cert: /etc/stit/workload-ca/ca.crt
+  key: /etc/stit/workload-ca/ca.key
+
+# Namespaces whose service accounts are named after the workloads.
+namespaces: [shop]
+
+# lifetime: 2h    # at least 1h; the kubelet renews after half of it
+
+# Outside the cluster. In a pod its service account is used.
+# kubernetes:
+#   url: https://kubernetes.example.internal:6443
+#   ca: /etc/stit/kubernetes/ca.crt
+#   tokenFile: /etc/stit/kubernetes/token
+
+health:
+  listen: 127.0.0.1:9190

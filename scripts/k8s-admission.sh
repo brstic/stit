@@ -81,6 +81,7 @@ refused "another workload's name" "service account of its workload" '[{"op":"rep
 refused "another account" "service account of its workload" '[{"op":"replace","path":"/spec/serviceAccountName","value":"orders-api"}]'
 refused "a mounted token" "token must not be mounted" '[{"op":"remove","path":"/spec/automountServiceAccountToken"}]'
 refused "a projected token" "token must not be mounted" '[{"op":"add","path":"/spec/volumes","value":[{"name":"t","projected":{"sources":[{"serviceAccountToken":{"path":"t"}}]}}]}]'
+refused "a certificate of another signer" "must be from stit-podsigner" '[{"op":"add","path":"/spec/volumes","value":[{"name":"t","projected":{"sources":[{"podCertificate":{"signerName":"kubernetes.io/kube-apiserver-client-pod","keyType":"ED25519","credentialBundlePath":"b"}}]}}]}]'
 refused "a tag instead of a digest" "approved one, by digest" '[{"op":"replace","path":"'$c'/image","value":"registry.example/shop:latest"}]'
 refused "another digest" "approved one, by digest" '[{"op":"replace","path":"'$c'/image","value":"registry.example/shop@sha256:'$(printf '0%.0s' $(seq 64))'"}]'
 refused "an init container of another image" "approved one, by digest" '[{"op":"add","path":"/spec/initContainers","value":[{"name":"i","image":"busybox"}]}]'

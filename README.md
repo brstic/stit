@@ -83,6 +83,7 @@ shared cache.
 | HSM process | Go | [`hsm`](hsm) | signing keys stay in a PKCS#11 device; each service reaches only its own |
 | SQL proxy | Go | [`sqlproxy`](sqlproxy) | statement groups, rows, bytes and time in front of PostgreSQL, with PostgreSQL's own parser |
 | Egress proxy | Go | [`cmd/stit-egress`](cmd/stit-egress), [`internal/egress`](internal/egress) | outbound connections by rule only, every resolved address checked |
+| Pod signer | Go | [`cmd/stit-podsigner`](cmd/stit-podsigner), [`internal/podcert`](internal/podcert) | certificates for the pods of a Kubernetes cluster, by policy and revocation |
 | Console | Vue 3 + TS | [`ui`](ui) | overview, exposure, policy, incidents, sessions |
 | CLI | Go | [`cmd/stit`](cmd/stit), [`internal/cli`](internal/cli) | PKI, sign-in, device key, policy, `stit connect`, revocation, audit |
 | Terraform / OpenTofu provider | Go | [`terraform`](terraform) | propose policy revisions and release approved ones from a pipeline |
@@ -253,8 +254,8 @@ stated in [`deploy/README.md`](deploy/README.md).
 
 ```
 cmd/            programs: stit-control, stit-signer, stit-relay, stit-gateway,
-                stit-broker, stit-license-signer, stit-egress, stit (CLI),
-                stit-demo
+                stit-broker, stit-license-signer, stit-egress, stit-podsigner,
+                stit (CLI), stit-demo
 internal/       Go packages: control, decision, policy, compile, bundle, dsse,
                 grant, lease, revocation, relay, tunnel, gateway, broker,
                 egress, anomaly, audit, store, identity, … and lab (T01–T16,

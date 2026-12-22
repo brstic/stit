@@ -83,6 +83,12 @@ pub fn load_identity(files: &TlsFiles) -> Result<Identity, TlsError> {
         .map_err(|e| TlsError(format!("{}: {e}", files.ca.display())))?;
     for ca in cas {
         let ca = ca.map_err(|e| TlsError(format!("{}: {e}", files.ca.display())))?;
+        if is_workload_ca(&ca) {
+            return Err(TlsError(format!(
+                "{}: a workload CA cannot vouch for the control plane or a relay",
+                files.ca.display()
+            )));
+        }
         roots
             .add(ca)
             .map_err(|e| TlsError(format!("{}: {e}", files.ca.display())))?;
@@ -97,6 +103,19 @@ pub fn load_identity(files: &TlsFiles) -> Result<Identity, TlsError> {
         chain,
         key,
         roots: Arc::new(roots),
+    })
+}
+
+/// A CA limited to the applications of one environment names them in its URI:
+/// `spiffe://<trust-domain>/tenant/…`. This side only ever talks to the
+/// control plane and to relays, for which such a CA must not count.
+fn is_workload_ca(der: &[u8]) -> bool {
+    uri_sans(der).is_ok_and(|uris| {
+        uris.iter().any(|u| {
+            u.strip_prefix("spiffe://")
+                .and_then(|r| r.split_once('/'))
+                .is_some_and(|(_, path)| !path.is_empty())
+        })
     })
 }
 
@@ -338,6 +357,17 @@ mod tests {
         assert!(check_spiffe(&two.cert_der(), &SpiffeId::relay("stit.example")).is_err());
         assert!(check_spiffe(&two.cert_der(), &SpiffeId::control("stit.example")).is_err());
         assert!(uri_sans(b"not a certificate").is_err());
+    }
+
+    #[test]
+    fn a_workload_ca_is_not_taken() {
+        let pki = crate::testkit::Pki::with_uri(
+            "stit.example",
+            "spiffe://stit.example/tenant/t/env/e/workload",
+        );
+        let files = pki.control().write_files(&pki);
+        let err = load_identity(&files).unwrap_err();
+        assert!(err.0.contains("workload CA"), "{err}");
     }
 
     #[test]

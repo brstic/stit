@@ -267,13 +267,16 @@ Give the workloads a namespace of their own: nothing else can start in it
 afterwards, and pods already there are not checked until something changes them.
 One container per pod is allowed, so a mesh that injects sidecars does not fit.
 Files, ports and programs inside the container are not covered by these
-objects; run the program under `stit-run` for that. Whoever may change
+objects; run the program under `stit-sandbox run` for that. Whoever may change
 admission policies or the namespace can lift them.
 
 [k8s-admission.sh](../../scripts/k8s-admission.sh) asks a real API server
 (1.38) which pods it takes under these objects, and
 [k8s-workload.sh](../../scripts/k8s-workload.sh) runs one on a kind cluster and
 tries who reaches whom.
+
+A pod gets the certificate of its workload from
+[`stit-podsigner`](podsigner/README.md) (Kubernetes 1.37 or newer).
 
 ## After a change
 

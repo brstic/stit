@@ -23,9 +23,10 @@ const PaymentKey = "payment"
 // ---- stit ca ---------------------------------------------------------------
 
 func caInit(e *Env, args []string) error {
-	fs := e.flagSet("ca init", "ca init --dir DIR --trust-domain DOMAIN [--validity 87600h]")
+	fs := e.flagSet("ca init", "ca init --dir DIR --trust-domain DOMAIN [--workloads TENANT/ENV] [--validity 87600h]")
 	dir := fs.String("dir", "", "directory for ca.crt and ca.key")
 	td := fs.String("trust-domain", "", "trust domain of the deployment, for example stit.example.com")
+	workloads := fs.String("workloads", "", "create a CA that can only issue certificates for the applications of this organisation and environment (TENANT/ENV)")
 	validity := fs.Duration("validity", 10*365*24*time.Hour, "lifetime of the CA certificate")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -40,7 +41,13 @@ func caInit(e *Env, args []string) error {
 	if *validity < 24*time.Hour {
 		return usagef("--validity must be at least 24h")
 	}
-	ca, err := identity.NewCA(*td, *validity)
+	var ca *identity.CA
+	if *workloads != "" {
+		tenant, env, _ := strings.Cut(*workloads, "/")
+		ca, err = identity.NewWorkloadCA(*td, tenant, env, *validity)
+	} else {
+		ca, err = identity.NewCA(*td, *validity)
+	}
 	if err != nil {
 		return err
 	}

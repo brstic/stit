@@ -86,8 +86,13 @@ trap 'exit 130' INT TERM
 say() { echo "dev-stack: $*" >&2; }
 
 # ---- binaries ---------------------------------------------------------------
-say "building the Go binaries"
-(cd "$ROOT" && go build -o "$BIN/" ./cmd/stit ./cmd/stit-control ./cmd/stit-signer ./cmd/stit-relay)
+if [ -n "${STIT_DEV_BIN:-}" ]; then
+  # Built elsewhere, for a machine without Go.
+  cp "$STIT_DEV_BIN"/stit "$STIT_DEV_BIN"/stit-control "$STIT_DEV_BIN"/stit-signer "$STIT_DEV_BIN"/stit-relay "$BIN/"
+else
+  say "building the Go binaries"
+  (cd "$ROOT" && go build -o "$BIN/" ./cmd/stit ./cmd/stit-control ./cmd/stit-signer ./cmd/stit-relay)
+fi
 STIT=$BIN/stit
 
 CONNECTOR=${STIT_CONNECTOR_BIN:-}

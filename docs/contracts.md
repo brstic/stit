@@ -313,6 +313,14 @@ X.509, ECDSA P-256, issued by the organisation CA, identity in a URI SAN:
 Peers verify the chain to the pinned CA **and** the URI SAN; the hostname in
 the certificate is not an identity. TLS 1.3 only.
 
+#### Workload CA
+
+A CA whose certificate carries a `spiffe://` URI with a path,
+`spiffe://<trust-domain>/tenant/<t>/env/<e>/workload` (`stit ca init --workloads
+<t>/<e>`), vouches only for `<that URI>/<name>`. A certificate from it for any other
+identity is refused, as a client and as a server. Connectors and host agents do not
+start with a CA file that contains one.
+
 ### 6.2 Reverse tunnel (connector → relay)
 
 1. The connector dials each configured relay (TCP), TLS 1.3, ALPN
@@ -918,7 +926,8 @@ The key that signs now is refused with `409 key_in_use` unless the body has
 `POST /v1/workloads/{name}/revoke` (same authentication) voids the certificates
 an application holds. It works again with a certificate valid from a later
 time; `stit ca issue` dates certificates back one minute, so issue it a minute
-later. A sidecar egress proxy sees no certificate and counts its own start.
+later. `stit-podsigner` gives a new certificate only to pods made after the
+revocation ([ADR 0014](adr/0014-certificates-for-pods.md)). A sidecar egress proxy sees no certificate and counts its own start.
 Tunnels already open through the egress proxy are cut within a second. With
 `onWeakIsolation: revoke` in the Workload the control plane does the same when
 the host agent of the workload's site reports the sandbox off or a probe

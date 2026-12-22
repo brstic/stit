@@ -67,6 +67,8 @@ func Admission(workloads []*policy.Workload, namespace string) (string, error) {
 	rule("a pod runs under the service account of its workload", "object.spec.?serviceAccountName.orValue('') == variables.name")
 	rule("the service account's token must not be mounted", "object.spec.?automountServiceAccountToken.orValue(true) == false"+
 		" && object.spec.?volumes.orValue([]).all(v, v.?projected.?sources.orValue([]).all(s, !has(s.serviceAccountToken)))")
+	rule("a certificate in the pod must be from stit-podsigner",
+		"object.spec.?volumes.orValue([]).all(v, v.?projected.?sources.orValue([]).all(s, !has(s.podCertificate) || s.podCertificate.signerName == 'stit.io/workload'))")
 	rule("one container per pod, and none attached later", "size(object.spec.containers) == 1 && size(object.spec.?ephemeralContainers.orValue([])) == 0")
 	rule("the pod must not share the network, processes or IPC of the node",
 		"!object.spec.?hostNetwork.orValue(false) && !object.spec.?hostPID.orValue(false) && !object.spec.?hostIPC.orValue(false)")

@@ -1,0 +1,42 @@
+# What stit-podsigner may do. The Role and its binding are needed once in
+# every namespace listed under `namespaces` (here: shop).
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: stit-podsigner, namespace: stit}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: stit-podsigner}
+rules:
+  - apiGroups: [certificates.k8s.io]
+    resources: [signers]
+    resourceNames: [stit.io/workload]
+    verbs: [sign]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: stit-podsigner}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: stit-podsigner}
+subjects:
+  - {kind: ServiceAccount, name: stit-podsigner, namespace: stit}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: stit-podsigner, namespace: shop}
+rules:
+  - apiGroups: [certificates.k8s.io]
+    resources: [podcertificaterequests]
+    verbs: [list, watch]
+  - apiGroups: [certificates.k8s.io]
+    resources: [podcertificaterequests/status]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: stit-podsigner, namespace: shop}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: stit-podsigner}
+subjects:
+  - {kind: ServiceAccount, name: stit-podsigner, namespace: stit}

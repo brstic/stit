@@ -42,6 +42,7 @@ type ID struct {
 var (
 	ErrNoIdentity  = errors.New("identity: certificate carries no single SPIFFE URI")
 	ErrTrustDomain = errors.New("identity: certificate belongs to another trust domain")
+	ErrScope       = errors.New("identity: the CA may not issue this identity")
 	ErrMalformedID = errors.New("identity: malformed SPIFFE id")
 )
 
@@ -146,7 +147,36 @@ func PeerID(cs tls.ConnectionState, trustDomain string) (ID, error) {
 	if len(cs.VerifiedChains) == 0 || len(cs.VerifiedChains[0]) == 0 {
 		return ID{}, ErrNoIdentity
 	}
-	return FromCertificate(cs.VerifiedChains[0][0], trustDomain)
+	id, err := FromCertificate(cs.VerifiedChains[0][0], trustDomain)
+	if err != nil {
+		return ID{}, err
+	}
+	return id, inScope(cs.VerifiedChains, id)
+}
+
+// inScope holds a workload CA to its scope. A CA whose certificate names
+// spiffe://DOMAIN/tenant/T/env/E/workload vouches for the applications of
+// that organisation and environment and for nobody else, whoever has its key.
+func inScope(chains [][]*x509.Certificate, id ID) error {
+	for _, chain := range chains {
+		for _, c := range chain[1:] {
+			if s := caScope(c); s != "" && s+"/"+id.Name != id.String() {
+				return ErrScope
+			}
+		}
+	}
+	return nil
+}
+
+// caScope is the URI of a CA that is limited to some identities, empty for
+// the CA of a whole trust domain and for one that names none.
+func caScope(c *x509.Certificate) string {
+	for _, u := range c.URIs {
+		if u.Scheme == "spiffe" && strings.Trim(u.Path, "/") != "" {
+			return u.String()
+		}
+	}
+	return ""
 }
 
 // IssuedAt is the unix time from which the caller's certificate is valid, 0
@@ -156,4 +186,10 @@ func IssuedAt(cs *tls.ConnectionState) int64 {
 		return 0
 	}
 	return cs.PeerCertificates[0].NotBefore.Unix()
+}
+
+// OnlyWorkloads reports whether the CA can issue certificates for the
+// applications of that organisation and environment and for nobody else.
+func (c *CA) OnlyWorkloads(tenant, environment string) bool {
+	return caScope(c.Cert)+"/x" == Workload(c.TrustDomain, tenant, environment, "x").String()
 }

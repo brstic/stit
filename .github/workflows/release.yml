@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           version="${GITHUB_REF_NAME}"
-          for c in stit stit-control stit-signer stit-relay stit-gateway stit-broker stit-egress stit-license-signer; do
+          for c in stit stit-control stit-signer stit-relay stit-gateway stit-broker stit-egress stit-license-signer stit-podsigner; do
             CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/brstic/stit/internal/run.Version=${version}" -o "dist/$c" "./cmd/$c"
           done
           # The command of people runs on their computers.
