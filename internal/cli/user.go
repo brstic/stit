@@ -970,12 +970,16 @@ func instancesList(e *Env, args []string) error {
 }
 
 func auditVerify(e *Env, args []string) error {
-	fs := e.flagSet("audit verify", "audit verify | audit verify --offline --database-url URL --anchor-dir DIR --trust trust.json --tenant T")
+	fs := e.flagSet("audit verify", "audit verify | audit verify --offline --database-url URL (--anchor-dir DIR | --anchor-s3 URL --anchor-region R) --trust trust.json --tenant T")
 	var u userFlags
 	u.register(e, fs)
 	offline := fs.Bool("offline", false, "verify directly against the database and the anchored checkpoints, without the control plane")
 	dbURL := fs.String("database-url", e.Getenv("STIT_DATABASE_URL"), "PostgreSQL URL of the control plane's database (env STIT_DATABASE_URL)")
 	anchorDir := fs.String("anchor-dir", "", "directory with the anchored checkpoints")
+	anchorS3 := fs.String("anchor-s3", "", "URL of the bucket with them (credentials in STIT_AUDIT_S3_ACCESS_KEY and STIT_AUDIT_S3_SECRET_KEY)")
+	anchorRegion := fs.String("anchor-region", "us-east-1", "region of the bucket")
+	anchorPrefix := fs.String("anchor-prefix", "", "prefix of the objects in the bucket")
+	anchorCA := fs.String("anchor-ca", "", "CA of the bucket's certificate (default: the system's)")
 	trustFile := fs.String("trust", "", "trust file (pins the audit key)")
 	tenant := fs.String("tenant", "", "organisation to verify")
 	pos, err := parse(fs, args)
@@ -988,8 +992,8 @@ func auditVerify(e *Env, args []string) error {
 	var res audit.Result
 	anchored := true
 	if *offline {
-		if *dbURL == "" || *anchorDir == "" || *trustFile == "" || *tenant == "" {
-			return usagef("--offline needs --database-url, --anchor-dir, --trust and --tenant")
+		if *dbURL == "" || (*anchorDir == "") == (*anchorS3 == "") || *trustFile == "" || *tenant == "" {
+			return usagef("--offline needs --database-url, --trust, --tenant and one of --anchor-dir and --anchor-s3")
 		}
 		t, err := keys.LoadTrust(*trustFile)
 		if err != nil {
@@ -1009,17 +1013,41 @@ func auditVerify(e *Env, args []string) error {
 		}
 		defer pg.Close()
 		var events []store.AuditEvent
+		var through int64
+		var boundary string
 		if err := pg.Tx(ctx, *tenant, func(tx store.Tx) error {
+			// What retention deleted is vouched for by a checkpoint.
+			if through, boundary, err = tx.AuditRetention(); err != nil {
+				return err
+			}
 			events, err = tx.ListAudit(store.AuditQuery{})
 			return err
 		}); err != nil {
 			return err
 		}
-		cps, err := (&audit.FileAnchor{Dir: *anchorDir}).List(ctx, *tenant)
+		var anchor audit.Anchor = &audit.FileAnchor{Dir: *anchorDir}
+		if *anchorS3 != "" {
+			if !strings.HasPrefix(*anchorS3, "https://") {
+				return usagef("--anchor-s3 must be an https URL")
+			}
+			var ca []byte
+			if *anchorCA != "" {
+				if ca, err = os.ReadFile(*anchorCA); err != nil {
+					return err
+				}
+			}
+			client, err := audit.S3Client(ca)
+			if err != nil {
+				return err
+			}
+			anchor = &audit.S3Anchor{URL: *anchorS3, Region: *anchorRegion, Prefix: *anchorPrefix, Client: client,
+				AccessKey: e.Getenv("STIT_AUDIT_S3_ACCESS_KEY"), SecretKey: e.Getenv("STIT_AUDIT_S3_SECRET_KEY")}
+		}
+		cps, err := anchor.List(ctx, *tenant)
 		if err != nil {
 			return err
 		}
-		res = audit.Verify(events, cps, root, *tenant)
+		res = audit.VerifyFrom(events, cps, root, *tenant, through, boundary)
 		if u.json {
 			raw, _ := json.MarshalIndent(map[string]any{"result": res, "anchored": true}, "", "  ")
 			e.outf("%s\n", raw)

@@ -21,6 +21,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -419,11 +420,13 @@ type Control struct {
 		// AnchorDir is where signed checkpoints of the audit chain are
 		// appended. Put it on storage the database administrators cannot
 		// write. Empty disables checkpoints.
-		AnchorDir          string   `yaml:"anchorDir"`
-		CheckpointInterval Duration `yaml:"checkpointInterval"`
+		AnchorDir string `yaml:"anchorDir"`
+		// AnchorS3 keeps them in a bucket with Object Lock instead.
+		AnchorS3           *AnchorS3 `yaml:"anchorS3"`
+		CheckpointInterval Duration  `yaml:"checkpointInterval"`
 		// RetentionDays deletes audit events older than this many days,
 		// up to an anchored checkpoint (at least 30; 0 keeps everything).
-		// Needs anchorDir: the checkpoints vouch for the deleted part.
+		// Needs an anchor: the checkpoints vouch for the deleted part.
 		RetentionDays int `yaml:"retentionDays"`
 		// Export copies the whole trail to a SIEM.
 		Export AuditExport `yaml:"export"`
@@ -512,6 +515,41 @@ func (e AuditExport) check(p *problems) {
 	}
 }
 
+// AnchorS3 is a bucket with Object Lock for the checkpoints of the audit trail.
+type AnchorS3 struct {
+	// URL is the bucket: https://s3.example.com/bucket or
+	// https://bucket.s3.example.com.
+	URL    string `yaml:"url"`
+	Region string `yaml:"region"`
+	Prefix string `yaml:"prefix"`
+	// LockDays is how long nobody can delete a checkpoint.
+	LockDays int `yaml:"lockDays"`
+	// CA is the CA of the store's certificate (default: the system's).
+	CA string `yaml:"ca"`
+	// From STIT_AUDIT_S3_ACCESS_KEY and STIT_AUDIT_S3_SECRET_KEY only.
+	AccessKey string `yaml:"-"`
+	SecretKey string `yaml:"-"`
+}
+
+var s3Prefix = regexp.MustCompile(`^([A-Za-z0-9_-][A-Za-z0-9._-]*/)*$`)
+
+func (s *AnchorS3) check(p *problems, retentionDays int) {
+	if u, err := url.Parse(s.URL); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" {
+		p.add("audit.anchorS3.url must be the https URL of a bucket")
+	}
+	p.require("audit.anchorS3.region", s.Region)
+	if !s3Prefix.MatchString(s.Prefix) {
+		p.add("audit.anchorS3.prefix must be empty or end in \"/\"")
+	}
+	// The checkpoint at the edge of what was deleted has to be there still.
+	if s.LockDays < 30 || s.LockDays <= retentionDays {
+		p.add("audit.anchorS3.lockDays must be at least 30 and more than audit.retentionDays")
+	}
+	if s.AccessKey == "" || s.SecretKey == "" {
+		p.add("audit.anchorS3 needs STIT_AUDIT_S3_ACCESS_KEY and STIT_AUDIT_S3_SECRET_KEY")
+	}
+}
+
 // ApplyEnv applies the environment overrides.
 func (c *Control) ApplyEnv(env Getenv) {
 	if v := env("STIT_DATABASE_URL"); v != "" {
@@ -519,6 +557,9 @@ func (c *Control) ApplyEnv(env Getenv) {
 	}
 	c.Outbox.WebhookSecret = env("STIT_OUTBOX_WEBHOOK_SECRET")
 	c.Audit.Export.Authorization = env("STIT_AUDIT_EXPORT_AUTHORIZATION")
+	if s := c.Audit.AnchorS3; s != nil {
+		s.AccessKey, s.SecretKey = env("STIT_AUDIT_S3_ACCESS_KEY"), env("STIT_AUDIT_S3_SECRET_KEY")
+	}
 	if c.Keys.Vault != nil {
 		c.Keys.Vault.Token = env("STIT_VAULT_TOKEN")
 	}
@@ -532,8 +573,14 @@ func (c *Control) Validate(dev bool) error {
 	c.Tracing.check(&p)
 	c.Keys.Vault.check(&p, "keys.vault")
 	c.Keys.HSM.check(&p, "keys.hsm", c.Keys.Vault)
-	if r := c.Audit.RetentionDays; r != 0 && (r < 30 || c.Audit.AnchorDir == "") {
-		p.add("audit.retentionDays must be 0 or at least 30, and needs audit.anchorDir")
+	if r := c.Audit.RetentionDays; r != 0 && (r < 30 || c.Audit.AnchorDir == "" && c.Audit.AnchorS3 == nil) {
+		p.add("audit.retentionDays must be 0 or at least 30, and needs audit.anchorDir or audit.anchorS3")
+	}
+	if s := c.Audit.AnchorS3; s != nil {
+		if c.Audit.AnchorDir != "" {
+			p.add("audit.anchorDir and audit.anchorS3 exclude each other")
+		}
+		s.check(&p, c.Audit.RetentionDays)
 	}
 	c.Audit.Export.check(&p)
 	c.Store.check(&p, "store", "STIT_DATABASE_URL")

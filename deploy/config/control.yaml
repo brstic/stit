@@ -107,6 +107,16 @@ audit:
   # Signed checkpoints of the audit chain are appended here. Use storage the
   # database administrators cannot write. Empty disables checkpoints.
   anchorDir: /var/lib/stit/control/anchor
+  # Better: a bucket with Object Lock, in an account of its own. Nobody can
+  # delete a checkpoint before lockDays are over, not even with the credentials
+  # STIT holds (STIT_AUDIT_S3_ACCESS_KEY, STIT_AUDIT_S3_SECRET_KEY; they need to
+  # put objects with retention, list versions and get versions). Create the
+  # bucket with Object Lock; without it every checkpoint fails. Replaces
+  # anchorDir.
+  # anchorS3:
+  #   url: https://s3.eu-central-1.amazonaws.com/example-stit-audit
+  #   region: eu-central-1
+  #   lockDays: 400               # more than retentionDays
   # checkpointInterval: 5m
   # Delete audit events older than this many days (at least 30; 0 keeps
   # everything). Deletion stops at the newest anchored checkpoint among the

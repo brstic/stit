@@ -116,7 +116,25 @@ func TestControlValidation(t *testing.T) {
 		edit(&c)
 		return &c
 	}
+	bucket := func(edit func(*AnchorS3)) func(*Control) {
+		return func(c *Control) {
+			c.Audit.AnchorDir, c.Audit.RetentionDays = "", 365
+			c.Audit.AnchorS3 = &AnchorS3{URL: "https://s3.example/audit", Region: "eu", LockDays: 400, AccessKey: "a", SecretKey: "b"}
+			edit(c.Audit.AnchorS3)
+		}
+	}
+	if err := load(bucket(func(*AnchorS3) {})).Validate(false); err != nil {
+		t.Fatalf("a bucket for the checkpoints: %v", err)
+	}
 	bad := map[string]func(*Control){
+		"bucket over http":           bucket(func(s *AnchorS3) { s.URL = "http://s3.example/audit" }),
+		"bucket without credentials": bucket(func(s *AnchorS3) { s.SecretKey = "" }),
+		"prefix without a slash":     bucket(func(s *AnchorS3) { s.Prefix = "stit" }),
+		"lock ends before retention": bucket(func(s *AnchorS3) { s.LockDays = 365 }),
+		"two anchors": func(c *Control) {
+			bucket(func(*AnchorS3) {})(c)
+			c.Audit.AnchorDir = "/var/lib/stit/anchor"
+		},
 		"no trust domain":      func(c *Control) { c.TrustDomain = "" },
 		"upper case domain":    func(c *Control) { c.TrustDomain = "Stit.Example" },
 		"unknown driver":       func(c *Control) { c.Store.Driver = "sqlite" },

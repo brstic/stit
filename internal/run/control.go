@@ -318,10 +318,23 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 		AuditExport: cfg.Audit.Export.Format != "", Relays: cfg.Relays, SCIMTokens: scimTokens, TenantEnvironments: tenantEnvs, WebAuthn: webAuthn,
 	}, st, auth, k, cosigner)
 	srv.Log = log
-	if cfg.Audit.AnchorDir != "" {
+	if x := cfg.Audit.AnchorS3; x != nil {
+		var ca []byte
+		if x.CA != "" {
+			if ca, err = os.ReadFile(x.CA); err != nil {
+				return err
+			}
+		}
+		client, err := audit.S3Client(ca)
+		if err != nil {
+			return err
+		}
+		srv.Anchor = &audit.S3Anchor{URL: x.URL, Region: x.Region, Prefix: x.Prefix, AccessKey: x.AccessKey, SecretKey: x.SecretKey,
+			Lock: time.Duration(x.LockDays) * 24 * time.Hour, Client: client}
+	} else if cfg.Audit.AnchorDir != "" {
 		srv.Anchor = &audit.FileAnchor{Dir: cfg.Audit.AnchorDir}
 	} else {
-		log.Warn("audit.anchorDir is not set: the audit chain is not checkpointed outside the database")
+		log.Warn("neither audit.anchorDir nor audit.anchorS3 is set: the audit chain is not checkpointed outside the database")
 	}
 	if len(cfg.Relays) == 0 {
 		log.Warn("relays is empty: sessions are granted without telling the client where to connect")

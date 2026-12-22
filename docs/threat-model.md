@@ -396,7 +396,7 @@ chapter 3.
 | Bundle release key together with the cosigner key | Arbitrary policy, including destinations and sandbox profiles. Each key alone is not enough. |
 | Lease key | Critical services can run without the control plane, in steps of at most 60 s per lease. |
 | Revocation notice key | False revocations (denial of service). A revocation cannot be removed: the list only grows. |
-| Audit checkpoint key and the independent store | A rewrite of the trail in the database stays undetected only if the attacker, besides the database, also holds this key or the checkpoint store. |
+| Audit checkpoint key and the independent store | A rewrite of the trail in the database stays undetected only if the attacker, besides the database, also holds this key or the checkpoint store. In a bucket with Object Lock (`audit.anchorS3`) holding the store is not enough: checkpoints already written stay until their lock ends. |
 | Organisation CA | False identities for all roles: connector, relay, workload, control plane. |
 | Operation broker | All named operations on its own records, without a grant. It cannot sign a license without a payment confirmation. |
 | License signer and payment ledger | Arbitrary licenses. |

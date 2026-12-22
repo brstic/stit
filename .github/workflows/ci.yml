@@ -340,6 +340,23 @@ jobs:
           go vet ./...
           go test -race -count=1 -v ./...
 
+  s3-lock:
+    name: Locked audit checkpoints (S3 Object Lock)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Try to delete them with the credentials they were written with
+        run: |
+          curl -fsSLo weed.tar.gz https://github.com/seaweedfs/seaweedfs/releases/download/4.59/linux_amd64.tar.gz
+          echo "6d4d63ecde9772b34aea4a23d159179dab050ad5d0163d2718d619c88728d8ab  weed.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/weed" && tar xzf weed.tar.gz -C "$RUNNER_TEMP/weed"
+          WEED="$RUNNER_TEMP/weed/weed" scripts/s3-lock.sh
+
   hsm:
     name: Keys in a PKCS#11 device (SoftHSM)
     runs-on: ubuntu-24.04
