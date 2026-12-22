@@ -215,8 +215,30 @@ func BuildGateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, l
 	return &GatewayInstance{Gateway: gw, point: pt, ID: id}, nil
 }
 
+// HTTP3 is what a server of HTTP/3 needs from the gateway it belongs to.
+type HTTP3 struct {
+	Listen      string
+	Certificate func() *tls.Certificate
+	// Limits is the listener of the same gateway over TCP: connections of
+	// both count against one limit.
+	Limits  *gateway.Listener
+	Handler http.Handler
+	Log     *slog.Logger
+}
+
 // Gateway runs the public HTTP gateway until ctx ends.
 func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *slog.Logger) error {
+	return GatewayHTTP3(ctx, cfg, env, log, nil)
+}
+
+// GatewayHTTP3 is Gateway with a server of HTTP/3 beside it. listen opens the
+// UDP side and returns what serves it until its context ends. The library for
+// QUIC is large and reads what anybody sends, so only the program that has
+// asked for it contains it.
+func GatewayHTTP3(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *slog.Logger, listen func(HTTP3) (serve func(context.Context) error, err error)) error {
+	if cfg.HTTP3 != nil && listen == nil {
+		return errors.New("http3 is served by stit-gateway-http3, not by stit-gateway")
+	}
 	if cfg.XDS != nil {
 		return errors.New("xds is served by stit-extauthz, not by stit-gateway")
 	}
@@ -230,6 +252,7 @@ func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *s
 		return err
 	}
 	var ln net.Listener = raw
+	var certificate func() *tls.Certificate
 	if cfg.TLS.Set() {
 		cert, err := LoadKeypair(cfg.TLS)
 		if err != nil {
@@ -237,6 +260,7 @@ func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *s
 			return err
 		}
 		cert.Log = log
+		certificate = cert.Get
 		ln = tls.NewListener(raw, &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"},
 			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cert.Get(), nil }})
 	} else if len(gw.TrustedProxies) == 0 && !config.IsLoopback(cfg.Listen) {
@@ -248,15 +272,31 @@ func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *s
 	// The public side never continues a trace an outside caller sends.
 	tracer := newTracer("stit-gateway", cfg.Tracing, true)
 	defer tracer.Close()
+	handler := tracer.Middleware(gw)
+	public := &gateway.Listener{Listener: ln, MaxHeaderBytes: cfg.MaxHeaderBytes, MaxConns: cfg.MaxConns}
+	if h3 := cfg.HTTP3; h3 != nil {
+		serve, err := listen(HTTP3{Listen: h3.Listen, Certificate: certificate, Limits: public, Handler: handler, Log: log})
+		if err != nil {
+			raw.Close()
+			return err
+		}
+		g.Go("http3", serve)
+		// Clients learn of HTTP/3 from an answer over TCP.
+		next, offer := handler, fmt.Sprintf(`h3=":%d"; ma=86400`, h3.PublicPort())
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Alt-Svc", offer)
+			next.ServeHTTP(w, r)
+		})
+	}
 	srv := &http.Server{
-		Handler:           tracer.Middleware(gw),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: cfg.MaxHeaderBytes,
 	}
 	gateway.Configure(srv)
-	g.Serve("public", srv, &gateway.Listener{Listener: ln, MaxHeaderBytes: cfg.MaxHeaderBytes, MaxConns: cfg.MaxConns})
+	g.Serve("public", srv, public)
 	if err := g.ServeHealth(cfg.Health, &Health{Ready: pt.ready, Stats: withTraceStats(tracer, gw.Stats)}); err != nil {
 		return err
 	}
-	log.Info("stit-gateway is ready", "identity", id.String(), "backends", len(gw.Backends), "tls", cfg.TLS.Set(), "version", Version)
+	log.Info("stit-gateway is ready", "identity", id.String(), "backends", len(gw.Backends), "tls", cfg.TLS.Set(), "http3", cfg.HTTP3 != nil, "version", Version)
 	return g.Wait()
 }

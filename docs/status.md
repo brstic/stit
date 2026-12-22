@@ -170,7 +170,7 @@ given here.
 | Upload to quarantine, archive limits, approval for publication | implemented | [quarantine.go](../internal/gateway/quarantine.go); `TestUploadsGoToQuarantine`, `TestArchiveExpansionIsMeasured` |
 | Without local authorisation: private routes are refused, only the static profile remains | implemented | The `policy_expired` branch in `ServeHTTP`; `TestStaticContentAndExpiredPolicy` |
 | Limits on response size and structure | implemented | `maxResponseBytes` and the response schema; `TestResponsesAreBounded` |
-| HTTP/2 and HTTP/3 on the public side | partial | HTTP/2 over TLS: every request is written as the HTTP/1.1 head it stands for and judged by the same `CheckHead` ([http2.go](../internal/gateway/http2.go)), and requests open at the same time count against the connection limit; `TestHTTP2IsJudgedLikeHTTP1` (raw frames), `TestTheChosenProtocolIsTheOneSpoken`, `TestStreamsCountAgainstTheConnectionLimit`. WebSocket stays on HTTP/1.1. HTTP/3 does not exist |
+| HTTP/2 and HTTP/3 on the public side | implemented | HTTP/2 over TLS: every request is written as the HTTP/1.1 head it stands for and judged by the same `CheckHead` ([http2.go](../internal/gateway/http2.go)), and requests open at the same time count against the connection limit; `TestHTTP2IsJudgedLikeHTTP1` (raw frames), `TestTheChosenProtocolIsTheOneSpoken`, `TestStreamsCountAgainstTheConnectionLimit`. WebSocket stays on HTTP/1.1. HTTP/3 is served by `stit-gateway-http3` ([http3/](../http3/), a separate module on `quic-go`; contracts §6.5): the same gateway and the same rules, one limit for all protocols, no early data; `TestHTTP3IsJudgedLikeHTTP1` (raw frames), `TestConnectionsAndRequestsShareOneLimit`, `TestEarlyDataIsNotTaken`, and `TestCurl` with the HTTP/3 of curl where there is one. Run locally on loopback; no load was measured and no browser tried |
 
 ## §5 What happens after an application is taken over
 
@@ -513,8 +513,8 @@ specification proposes:
   shows the key of the grant. See [ADR 0003](adr/0003-reverse-tunnel.md) and
   [ADR 0004](adr/0004-proof-of-possession-grants.md).
 - **Public HTTP.** HTTP/1.1, and HTTP/2 where the gateway ends TLS itself. HTTP/2
-  in clear text is refused with the code `unsupported_http_version`. There is no
-  HTTP/3.
+  in clear text is refused with the code `unsupported_http_version`. HTTP/3 needs
+  another program, `stit-gateway-http3`.
 - **The "ephemeral" profile.** In the policy it is called `ephemeral`. The
   machine has no network at all, so such a workload cannot list TCP ports.
 - **Field name at release.** The specification says "expected revision"; the

@@ -507,6 +507,25 @@ policy and before any route, so also when the policy has expired. `contact` and
 warns from thirty days before. `Canonical` is added when clients use https. Not
 available with `extAuthz`, where Envoy forwards the request.
 
+### 6.5 HTTP/3 at the gateway
+
+`stit-gateway-http3` ([`http3/`](../http3/), a separate module) is `stit-gateway`
+with a QUIC listener beside the TCP one, configured in `http3`. `stit-gateway`
+contains no QUIC and refuses such a configuration.
+
+- A request over HTTP/3 is written as the HTTP/1.1 head it stands for and judged
+  by the same rules as over HTTP/1.1 and HTTP/2; the refusal codes are the same.
+  What the QUIC library finds malformed first ends the stream without an answer.
+- Connections and open requests of all protocols count against one `maxConns`.
+  Until a quarter of it is taken, a connection starts without a check that its
+  sender can be reached at the address it writes; from then on the client has to
+  answer a Retry packet first.
+- Early data (0-RTT) is not accepted: a recording of it could be sent again.
+- A request head has 10 s to arrive. WebSocket stays on HTTP/1.1.
+- Answers over TCP carry `Alt-Svc: h3=":<port>"; ma=86400`; `http3.port` is the
+  port clients are told if it is not the one listened on. An `Alt-Svc` header of
+  the application is dropped, with every protocol.
+
 ## 7. Control channel (`/agent/v1/sync`)
 
 HTTPS with mutual TLS to the control plane, separate from the data transport.

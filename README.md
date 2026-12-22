@@ -277,6 +277,7 @@ examples/       the example organisation "Workshop", before and after
 deploy/         Docker, Compose, systemd, Kubernetes
 docs/           architecture, contracts, threat model, failure matrix, status, ADRs
 extauthz/       Envoy: gRPC ext_authz and xDS (separate Go module)
+http3/          the public gateway with HTTP/3 (separate Go module)
 hsm/            signing keys in a PKCS#11 device (separate Go module)
 sqlproxy/       SQL proxy for PostgreSQL (separate Go module)
 terraform/      Terraform / OpenTofu provider (separate Go module)

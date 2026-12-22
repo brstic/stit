@@ -267,7 +267,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		x.refuse(status, code, "the request is not unambiguous HTTP/1.1")
 		return
 	}
-	if sc := http2Conn(r); sc != nil {
+	if sc := streamedConn(r); sc != nil {
 		release, ok := sc.takeStream()
 		if !ok {
 			w.Header().Set("Retry-After", "1")
@@ -768,7 +768,8 @@ func (g *Gateway) serveProxy(x *exchange) {
 	h := x.w.Header()
 	for name, values := range resp.Header {
 		lower := strings.ToLower(name)
-		if hopByHop[lower] || internalHeader(lower) {
+		// Where else this site can be reached is not the application's to say.
+		if hopByHop[lower] || internalHeader(lower) || lower == "alt-svc" {
 			continue
 		}
 		h[name] = values

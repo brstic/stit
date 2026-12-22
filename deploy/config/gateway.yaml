@@ -38,13 +38,18 @@ queue:
   # Keep the queue in stateDir, encrypted with STIT_QUEUE_KEY.
   persist: false
 
-# Public listener. With "tls" the gateway terminates TLS itself (HTTP/1.1).
+# Public listener. With "tls" the gateway terminates TLS itself (HTTP/1.1, HTTP/2).
 # Without it, it must sit behind a TLS terminating proxy that is listed in
 # trustedProxies (or listen on loopback).
 listen: 0.0.0.0:8443
 tls:
   cert: /etc/stit/tls/public.crt
   key: /etc/stit/tls/public.key
+# HTTP/3 as well, over UDP; only stit-gateway-http3 serves it. "port" is what
+# clients are told when they reach another port than the one listened on.
+# http3:
+#   listen: 0.0.0.0:8443
+#   port: 443
 # What clients used to reach the gateway: https (default) or http.
 # scheme: https
 

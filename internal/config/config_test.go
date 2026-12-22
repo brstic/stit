@@ -330,6 +330,7 @@ helloInterval: 5s
 
 const gatewayYAML = `
 securityTxt: {contact: ["mailto:security@shop.example"], expires: 2027-06-30, languages: [sr, en]}
+http3: {listen: "0.0.0.0:443"}
 trustDomain: stit.example
 tenant: workshop
 environment: production
@@ -396,7 +397,11 @@ func TestGateway(t *testing.T) {
 		},
 		"policy over http":    func(c *Gateway) { c.SecurityTxt.Policy = "http://shop.example/policy" },
 		"no last day":         func(c *Gateway) { c.SecurityTxt.Expires = "soon" },
-		"security.txt, Envoy": func(c *Gateway) { c.ExtAuthz = true },
+		"security.txt, Envoy": func(c *Gateway) { c.HTTP3, c.ExtAuthz = nil, true },
+		"HTTP/3, Envoy":       func(c *Gateway) { c.SecurityTxt, c.ExtAuthz = nil, true },
+		"HTTP/3 without TLS":  func(c *Gateway) { c.TLS = TLSFiles{} },
+		"HTTP/3, no port":     func(c *Gateway) { c.HTTP3.Listen = "0.0.0.0:0" },
+		"HTTP/3, wrong port":  func(c *Gateway) { c.HTTP3.Port = 70000 },
 	}
 	for name, edit := range bad {
 		c := load()

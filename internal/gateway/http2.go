@@ -1,8 +1,12 @@
 package gateway
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,9 +32,31 @@ func Configure(srv *http.Server) {
 	srv.ConnContext = ConnContext
 }
 
-// http2Conn returns the connection when r arrived on it over HTTP/2.
-func http2Conn(r *http.Request) *strictConn {
-	if sc, _ := r.Context().Value(connKey{}).(*strictConn); sc != nil && sc.http2 {
+// Admit takes a place for a connection that does not come from Accept, which is
+// what QUIC connections are. Requests whose context descends from the one it
+// returns are judged like those of HTTP/2 and count against the same limit.
+func (l *Listener) Admit(ctx context.Context) (admitted context.Context, release func(), ok bool) {
+	l.setup()
+	select {
+	case l.sem <- struct{}{}:
+	default:
+		return ctx, nil, false
+	}
+	var nonce [12]byte
+	rand.Read(nonce[:])
+	c := &strictConn{l: l, nonce: hex.EncodeToString(nonce[:]), streamed: true}
+	return context.WithValue(ctx, connKey{}, c), sync.OnceFunc(func() { <-l.sem }), true
+}
+
+// Busy reports whether more than a quarter of the places are taken.
+func (l *Listener) Busy() bool {
+	l.setup()
+	return len(l.sem) > cap(l.sem)/4
+}
+
+// streamedConn returns the connection when r arrived on it as a stream.
+func streamedConn(r *http.Request) *strictConn {
+	if sc, _ := r.Context().Value(connKey{}).(*strictConn); sc != nil && sc.streamed {
 		return sc
 	}
 	return nil
@@ -52,7 +78,7 @@ func (c *strictConn) takeStream() (release func(), ok bool) {
 	}
 }
 
-// checkStream holds an HTTP/2 request to the rules of CheckHead. Frames say
+// checkStream holds an HTTP/2 or HTTP/3 request to the rules of CheckHead. Frames say
 // where a request ends, so nothing can ride behind it, but its path, host and
 // headers can be read in two ways just like those of HTTP/1.1. The request is
 // written as the HTTP/1.1 head it stands for and judged by the same code.

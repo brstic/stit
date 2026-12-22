@@ -24,7 +24,7 @@ with the schema owner's URL, one database of a cluster at a time; `seed`
 | `control.yaml` | `stit-control` | user API + instance API, background loops |
 | `signer.yaml` | `stit-signer` | independent cosigner; run it apart from the control plane |
 | `relay.yaml` | `stit-relay` | one file per zone |
-| `gateway.yaml` | `stit-gateway` | one file (and certificate) per instance |
+| `gateway.yaml` | `stit-gateway`, or `stit-gateway-http3` with the section `http3` | one file (and certificate) per instance |
 | `broker-orders.yaml` | `stit-broker` | domain `orders` |
 | `broker-licensing.yaml` | `stit-broker` | domain `licensing` |
 | `broker-ledger.yaml` | `stit-broker` | domain `ledger` (payment ledger) |

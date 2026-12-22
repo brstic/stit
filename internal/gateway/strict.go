@@ -348,8 +348,9 @@ type strictConn struct {
 	err    error
 	closed sync.Once
 
-	http2   bool
-	streams atomic.Int64
+	// streamed: requests are streams of HTTP/2 or HTTP/3, not bytes in a row.
+	streamed bool
+	streams  atomic.Int64
 }
 
 const rejectPrefix = "/.stit-rejected/"
@@ -417,7 +418,7 @@ func (c *strictConn) step() bool {
 		if n < len(http2Preface) {
 			return false
 		}
-		c.http2, c.state = true, stOpaque
+		c.streamed, c.state = true, stOpaque
 		return true
 	case stHead:
 		i := bytes.Index(c.raw, []byte("\r\n\r\n"))

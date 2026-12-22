@@ -443,6 +443,11 @@ device behind `stit-hsm` ([`hsm/`](../hsm/)): the services hold neither the
 PIN nor the vendor's library, and each user reaches only its own keys. A
 taken-over service can still ask for signatures by its keys while it runs.
 
+HTTP/3 is a program of its own, `stit-gateway-http3` ([`http3/`](../http3/)).
+Its QUIC implementation, `quic-go`, handles packets of anybody before any rule of
+the gateway applies, and has had faults of its own. Where HTTP/3 is not needed,
+`stit-gateway` does not contain it.
+
 ## 6. Residual risks
 
 1. **Responses over a legitimate session are a leak channel.** Acknowledged in

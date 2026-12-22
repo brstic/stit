@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1055,9 +1056,30 @@ type Gateway struct {
 	// XDS makes stit-extauthz also serve Envoy its configuration, rendered
 	// from the verified policy. stit-gateway refuses it.
 	XDS *XDS `yaml:"xds"`
+	// HTTP3 also serves HTTP/3, in stit-gateway-http3. stit-gateway, which
+	// has no QUIC in it, refuses it.
+	HTTP3 *HTTP3 `yaml:"http3"`
 	// SecurityTxt is served as /.well-known/security.txt (RFC 9116) on every
 	// host of the policy.
 	SecurityTxt *SecurityTxt `yaml:"securityTxt"`
+}
+
+// HTTP3 is the UDP side of the public listener.
+type HTTP3 struct {
+	Listen string `yaml:"listen"`
+	// Port is what clients are told, when they reach another one than the one
+	// listened on (a load balancer, a redirect to an unprivileged port).
+	Port int `yaml:"port"`
+}
+
+// PublicPort is the port clients are told, 0 if there is none.
+func (h *HTTP3) PublicPort() int {
+	if h.Port != 0 {
+		return h.Port
+	}
+	_, port, _ := net.SplitHostPort(h.Listen)
+	n, _ := strconv.Atoi(port)
+	return n
 }
 
 // SecurityTxt says whom to tell about a weakness. Every address is a URI:
@@ -1237,6 +1259,18 @@ func (c *Gateway) Validate() error {
 		}
 		if !IsLoopback(c.Listen) {
 			p.add("listen must be on loopback, next to Envoy, when xds is configured")
+		}
+	}
+	if h := c.HTTP3; h != nil {
+		checkListen(&p, "http3.listen", h.Listen)
+		if h.PublicPort() < 1 || h.PublicPort() > 65535 {
+			p.add("http3: clients need a port to be told, in http3.port or http3.listen")
+		}
+		if !c.TLS.Set() {
+			p.add("http3 needs tls: QUIC cannot do without, and a proxy in front does not pass it on")
+		}
+		if c.ExtAuthz {
+			p.add("http3 is served by the gateway itself, not with extAuthz")
 		}
 	}
 	if c.Instances < 0 || c.Instances > 100 {
