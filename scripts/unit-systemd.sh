@@ -83,14 +83,23 @@ unit
 if [ $ports = ports-not-restricted ]; then
   # The isolated profile must not start here; the compatible one may.
   if systemctl start shop-web.service 2> /dev/null; then echo "isolated, but ports are open"; exit 1; fi
-  journalctl -u shop-web --no-pager -o cat | grep "cannot restrict ports"
+  journalctl --namespace=stit-shop-web -u shop-web --no-pager -o cat | grep "cannot restrict ports"
   systemctl reset-failed shop-web.service
   sed -i '/name: shop-web}/,/^---/s/profile: isolated/profile: compatible/' "$work"/policy/*.yaml
   unit
 fi
+# Without the settings of its journal the log limit would be a wish.
+if systemctl start shop-web.service 2> /dev/null; then echo "started without a log limit"; exit 1; fi
+sleep 1; journalctl --namespace=stit-shop-web -u shop-web --no-pager -o cat | grep "has no limit"
+systemctl reset-failed shop-web.service
+journal() {
+  "$stit" policy unit --tenant workshop --env production --journal shop-web "$work/policy" > /etc/systemd/journald@stit-shop-web.conf
+  systemctl restart systemd-journald@stit-shop-web.service
+}
+journal
 systemd-analyze verify /etc/systemd/system/shop-web.service
 ok=yes; systemctl start shop-web.service || ok=no
-journalctl -u shop-web --no-pager -o cat
+journalctl --namespace=stit-shop-web -u shop-web --no-pager -o cat
 [ $ok = yes ] || exit 1
 for want in MemoryMax=536870912 MemorySwapMax=0 TasksMax=64 CPUQuotaPerSecUSec=2s; do
   systemctl show shop-web -p "${want%%=*}" | grep -qx "$want" || { echo "not in force: $want"; systemctl show shop-web -p "${want%%=*}"; exit 1; }
@@ -105,7 +114,7 @@ diff <("$stit" policy unit --tenant workshop --env production --with-apparmor sh
 systemctl daemon-reload
 since=$(date '+%F %T'); sleep 1
 ok=yes; systemctl start shop-web.service || ok=no
-journalctl -u shop-web --since "$since" --no-pager -o cat
+journalctl --namespace=stit-shop-web -u shop-web --since "$since" --no-pager -o cat
 [ $ok = yes ] || { journalctl -k --since "$since" --no-pager | grep -i apparmor | tail -20; exit 1; }
 # And alone: the same program with nothing but the account, without the
 # profile and with it. Everything it tries is allowed by file permissions.
@@ -139,6 +148,31 @@ alone -p AppArmorProfile=stit-shop-web /usr/bin/python3 -I -S /srv/shop/code/alo
 [ "$(grep ': yes' "$work/with")" = "$(printf 'write uploads: yes\nread own code: yes\nconnect: yes')" ] || exit 1
 [ "$(grep -c ': no' "$work/with")" = 5 ] || exit 1
 
+echo "== the log limit"
+cp "$work"/policy/10-workloads.yaml "$work/workloads"
+sed -i '/name: shop-web}/,/^---/s/logMiB: 100}/logMiB: 16}/' "$work"/policy/*.yaml
+journal
+cat > /srv/shop/code/chatter.py <<'PY'
+import os
+for _ in range(3000): os.write(2, os.urandom(15000).hex().encode() + b"\n")
+os.write(2, b"the last line\n")
+PY
+"$stit" policy unit --tenant workshop --env production --exec "/usr/bin/python3 /srv/shop/code/chatter.py" shop-web "$work/policy" > /etc/systemd/system/shop-log.service
+printf '[Service]\nType=oneshot\n' >> /etc/systemd/system/shop-log.service
+# The rate limit stands down for this one: the size has to hold by itself.
+sed -i 's/^LogRateLimitBurst=.*/LogRateLimitBurst=0/' /etc/systemd/system/shop-log.service
+systemctl daemon-reload
+host() { du -sm "/var/log/journal/$(cat /etc/machine-id)" | cut -f1; }
+before=$(host)
+systemctl start shop-log.service
+journalctl --namespace=stit-shop-web --sync
+own=$(du -sm "/var/log/journal/$(cat /etc/machine-id).stit-shop-web" | cut -f1)
+echo "90 MB written; its journal has $own MiB, that of the host grew by $(($(host) - before)) MiB"
+[ "$own" -ge 4 ] && [ "$own" -le 17 ] && [ $(($(host) - before)) -le 8 ] || exit 1
+journalctl --namespace=stit-shop-web -u shop-log --no-pager -o cat | grep -qx "the last line"
+cp "$work/workloads" "$work"/policy/10-workloads.yaml
+journal
+
 echo "== the disk limit"
 sed -i '/name: shop-web}/,/^---/s/logMiB: 100}/logMiB: 100, diskMiB: 20}/' "$work"/policy/*.yaml
 cat > /srv/shop/code/fill.py <<'PY'
@@ -163,7 +197,7 @@ command -v setquota > /dev/null || apt-get install -y -q quota > /dev/null
 modprobe quota_v2 2> /dev/null || apt-get install -y -q "linux-modules-extra-$(uname -r)" > /dev/null
 # The root file system has no quotas: the limit would be a wish.
 if systemctl start shop-disk.service 2> /dev/null; then echo "started without a quota"; exit 1; fi
-journalctl -u shop-disk --no-pager -o cat | grep "would not be in force"
+journalctl --namespace=stit-shop-web -u shop-disk --no-pager -o cat | grep "would not be in force"
 truncate -s 200M "$work/disk.img"
 mkfs.ext4 -q -O quota "$work/disk.img"
 mkdir "$work/disk"
@@ -175,7 +209,7 @@ umount "$work/disk"
 mount -o loop,usrquota "$work/disk.img" /srv/shop
 systemctl reset-failed shop-disk.service
 ok=yes; systemctl start shop-disk.service || ok=no
-journalctl -u shop-disk --no-pager -o cat | tail -12
+journalctl --namespace=stit-shop-web -u shop-disk --no-pager -o cat | tail -12
 [ $ok = yes ] || exit 1
 umount /srv/shop
 

@@ -132,6 +132,7 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"policy", "unit", "--tenant", "workshop", "--exec", "php-fpm", "shop-web", "."}, 2, "absolute path"},
 		{[]string{"policy", "unit", "--tenant", "workshop", "--socket", "/run/x", "shop-web", "."}, 2, "--php-fpm"},
 		{[]string{"policy", "unit", "--tenant", "workshop", "--apparmor", "--with-apparmor", "shop-web", "."}, 2, "one file at a time"},
+		{[]string{"policy", "unit", "--tenant", "workshop", "--journal", "--exec", "/bin/true", "shop-web", "."}, 2, "one file at a time"},
 		{[]string{"approve", "policy", "1"}, 2, "--hash"},
 		{[]string{"login", "--control", "http://control.example", "--token", "x"}, 2, "plain http"},
 		{[]string{"login", "--control", "https://control.example"}, 2, ""},

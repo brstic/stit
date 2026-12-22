@@ -106,6 +106,21 @@ func TestSandboxArtefacts(t *testing.T) {
 		t.Error("W^X not enforced for a runtime without JIT")
 	}
 
+	conf, err := sandbox.Journald(shop)
+	if err != nil || !strings.Contains(conf, "\nSystemMaxUse=100M\n") {
+		t.Errorf("journal settings: %v\n%s", err, conf)
+	}
+	for _, want := range []string{"LogNamespace=stit-shop-web\n", "SystemMaxUse=100M /etc/systemd/journald@stit-shop-web.conf"} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("the log limit is not in the unit: %s", want)
+		}
+	}
+	quiet := *shop
+	quiet.Spec.Sandbox.Limits.LogMiB = 0
+	if _, err := sandbox.Journald(&quiet); err == nil || strings.Contains(sandbox.SystemdUnit(&quiet, "", nil), "LogNamespace") {
+		t.Error("a journal without limits.logMiB")
+	}
+
 	if strings.Contains(unit, "setquota") {
 		t.Error("a quota without limits.diskMiB")
 	}

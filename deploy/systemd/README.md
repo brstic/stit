@@ -49,6 +49,20 @@ stit policy unit --tenant workshop --env production \
   > /etc/systemd/system/shop-web.service
 ```
 
+`limits.logMiB` gives the application a journal of its own of that size. Its
+settings are a second file; without it the unit refuses to start:
+
+```sh
+stit policy unit --tenant workshop --env production --journal shop-web policy/ \
+  > /etc/systemd/journald@stit-shop-web.conf
+systemctl restart systemd-journald@stit-shop-web.service   # after a change
+journalctl --namespace=stit-shop-web                       # to read it
+```
+
+An application that floods its journal loses its own oldest entries, not those of
+the host or of others. A collector that reads the host's journal has to be pointed
+at this one as well.
+
 `limits.diskMiB` is kept as the quota of the application's account, over all
 files it owns on the file systems of its writable directories. Those need user
 quotas (ext4: `mkfs.ext4 -O quota` or `tune2fs -O quota`, mounted with `usrquota`;
