@@ -141,17 +141,19 @@ pub fn apply(nft: &Path, script: &str, timeout: Duration) -> Result<(), String> 
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("nft_spawn_failed: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(script.as_bytes())
-            .map_err(|e| format!("nft_write_failed: {e}"))?;
-    }
+    // An nft that gives up early closes its input. What it says about that is
+    // the reason worth reporting, so the write error waits for the outcome.
+    let written = child
+        .stdin
+        .take()
+        .map_or(Ok(()), |mut stdin| stdin.write_all(script.as_bytes()));
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
                 if status.success() {
-                    return Ok(());
+                    // Rules it did not read are not in force.
+                    return written.map_err(|e| format!("nft_write_failed: {e}"));
                 }
                 let mut err = String::new();
                 if let Some(mut e) = child.stderr.take() {
@@ -200,6 +202,31 @@ pub fn store_applied(state_dir: &Path, tables: &BTreeSet<String>) -> std::io::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn nft_that_gives_up_before_reading_still_says_why() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("stit-nft-early-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // More than a pipe holds, so that the write cannot succeed.
+        let script = "#".repeat(1 << 20);
+        for (name, body, want) in [
+            (
+                "fails",
+                "exec <&-; echo 'no such device' >&2; exit 1",
+                "nft_failed: no such device",
+            ),
+            ("lies", "exec <&-; exit 0", "nft_write_failed"),
+        ] {
+            let nft = dir.join(name);
+            std::fs::write(&nft, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&nft, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let got = apply(&nft, &script, Duration::from_secs(5)).unwrap_err();
+            assert!(got.starts_with(want), "{name}: {got}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn w(name: &str, rules: Option<&str>) -> Workload {
         Workload {
