@@ -61,7 +61,8 @@ type Gateway struct {
 	TrustedProxies []netip.Prefix
 	// Scheme is what clients used to reach the gateway ("https").
 	Scheme string
-	// Events receives one record per refusal and per sensitive request.
+	// Events receives one record per refusal, per reported deviation and per
+	// sensitive request.
 	Events func(audit.Event)
 	Clock  func() time.Time
 	// BodyTimeout bounds reading a request body; BackendTimeout bounds the
@@ -139,6 +140,22 @@ func (x *exchange) event(typ, reason string, detail map[string]any) {
 		e.Detail["route"] = x.route.ID
 	}
 	x.g.Events(e)
+}
+
+// deviates records a body outside the route's contract and reports whether
+// the route only wants to know about it.
+func (x *exchange) deviates(code string, err error) bool {
+	if x.route.Contract != "report" {
+		return false
+	}
+	x.g.count("reported:" + code)
+	// The text can quote member names, which the sender chooses.
+	what := err.Error()
+	if len(what) > 200 {
+		what = strings.ToValidUTF8(what[:200], "") + "..."
+	}
+	x.event("gateway.reported", code, map[string]any{"deviation": what})
+	return true
 }
 
 // refuse answers with an error and records why.
@@ -525,7 +542,7 @@ func (x *exchange) prepareBody() ([]byte, bool) {
 		if err == nil {
 			err = rt.Request.Validate(v)
 		}
-		if err != nil {
+		if err != nil && !x.deviates("schema_violation", err) {
 			x.refuse(http.StatusUnprocessableEntity, "schema_violation", err.Error())
 			return nil, false
 		}
@@ -729,6 +746,9 @@ func (g *Gateway) serveProxy(x *exchange) {
 			var v any
 			if v, err = strictjson.Generic(data); err == nil {
 				err = x.route.Response.Validate(v)
+			}
+			if err != nil && x.deviates("response_contract_violation", err) {
+				err = nil
 			}
 		}
 		if err != nil {

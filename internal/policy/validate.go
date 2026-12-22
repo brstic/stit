@@ -715,6 +715,18 @@ func (c *compiler) route(ref string, r *RoutePolicy, keys map[string]string) {
 				c.err("invalid_schema", rref, "response schema: %v", err)
 			}
 		}
+		switch rt.Contract {
+		case "", "enforce":
+		case "report":
+			if rt.Request == nil && rt.Response == nil {
+				c.err("missing_field", rref, "contract: report needs a request or response schema to report against")
+			}
+			if rt.Sensitive {
+				c.err("contract_not_enforced", rref, "a sensitive route must enforce its contract")
+			}
+		default:
+			c.err("invalid_value", rref, "contract must be enforce or report (got %q)", rt.Contract)
+		}
 		if body && rt.Request == nil && rt.Upload == nil && rt.Webhook == nil {
 			c.warn("route_without_schema", rref, "accepts a body without a positive schema; run it in simulation and add one")
 		}

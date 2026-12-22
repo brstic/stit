@@ -290,11 +290,16 @@ type Route struct {
 	ContentTypes []string       `yaml:"contentTypes,omitempty" json:"contentTypes,omitempty"`
 	Request      *schema.Schema `yaml:"request,omitempty" json:"request,omitempty"`
 	Response     *schema.Schema `yaml:"response,omitempty" json:"response,omitempty"`
-	Static       bool           `yaml:"static,omitempty" json:"static,omitempty"`
-	Sensitive    bool           `yaml:"sensitive,omitempty" json:"sensitive,omitempty"`
-	Webhook      *Webhook       `yaml:"webhook,omitempty" json:"webhook,omitempty"`
-	WebSocket    *WebSocket     `yaml:"websocket,omitempty" json:"websocket,omitempty"`
-	Upload       *Upload        `yaml:"upload,omitempty" json:"upload,omitempty"`
+	// Contract says what happens to a body that does not match Request or
+	// Response: "enforce" (the default) refuses it, "report" records it and
+	// lets it through, for finding out what a legacy application really
+	// sends. Nothing else is relaxed.
+	Contract  string     `yaml:"contract,omitempty" json:"contract,omitempty"`
+	Static    bool       `yaml:"static,omitempty" json:"static,omitempty"`
+	Sensitive bool       `yaml:"sensitive,omitempty" json:"sensitive,omitempty"`
+	Webhook   *Webhook   `yaml:"webhook,omitempty" json:"webhook,omitempty"`
+	WebSocket *WebSocket `yaml:"websocket,omitempty" json:"websocket,omitempty"`
+	Upload    *Upload    `yaml:"upload,omitempty" json:"upload,omitempty"`
 }
 
 // Webhook verifies a signature over the raw request bytes before any

@@ -666,7 +666,7 @@ grant id (`jti`), never the token.
 `eventsLostBefore`, the number of routine events dropped (without consuming a
 `seq`) because the local queue was full. Go enforcement points use the same
 envelope with their own types and details: `broker.operation`,
-`broker.refused`, `gateway.request`, `gateway.refused`, `egress.connect`,
+`broker.refused`, `gateway.request`, `gateway.refused`, `gateway.reported`, `egress.connect`,
 `egress.request`, `egress.deny`.
 
 The control plane stores every event in the audit chain with the instance as

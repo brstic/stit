@@ -698,6 +698,57 @@ func TestStaticContentAndExpiredPolicy(t *testing.T) {
 	}
 }
 
+func TestContractCanOnlyReport(t *testing.T) {
+	l := newLab(t, func(src string) string {
+		src = strings.Replace(src, "- {id: product, ", "- {id: product, contract: report, ", 1)
+		return strings.Replace(src, "    - id: cart-add\n", "    - id: cart-add\n      contract: report\n", 1)
+	})
+	reported := func(code string) int64 { return l.gw.Stats()["reported:"+code] }
+	odd := `{"sku":"A-1","qty":11,"` + strings.Repeat("n", 400) + `":1}`
+	if r := l.one(post("/cart/items", odd, asCustomer, jsonType)); r.Status != 200 || l.app.last().Body != odd || reported("schema_violation") != 1 {
+		t.Fatalf("a deviating request: %d %s, %v", r.Status, r.Body, l.gw.Stats())
+	}
+	if r := l.one(get("/products/LEAK")); r.Status != 200 || r.Body != `{"sku":"LEAK","price":1,"internalCost":7}` || reported("response_contract_violation") != 1 {
+		t.Fatalf("a deviating answer: %d %s, %v", r.Status, r.Body, l.gw.Stats())
+	}
+	n := 0
+	l.mu.Lock()
+	for _, e := range l.events {
+		if e.Type != "gateway.reported" {
+			continue
+		}
+		n++
+		if s, _ := e.Detail["deviation"].(string); s == "" || len(s) > 210 || e.Detail["route"] == nil {
+			t.Errorf("event: %+v", e)
+		}
+	}
+	l.mu.Unlock()
+	if n != 2 {
+		t.Fatalf("%d deviations recorded: %v", n, l.reasons())
+	}
+	// Bodies that conform are not reported.
+	if r := l.one(post("/cart/items", `{"sku":"A-1","qty":1}`, asCustomer, jsonType)); r.Status != 200 || reported("schema_violation") != 1 {
+		t.Fatalf("a conforming request: %d, %v", r.Status, l.gw.Stats())
+	}
+	// Everything else holds as before.
+	before := l.app.count()
+	for _, c := range []struct{ req, code string }{
+		{post("/cart/items", `{"sku":"A-1","qty":1,"qty":2}`, asCustomer, jsonType), "duplicate_json_key"},
+		{post("/cart/items", `{"sku":"A-1"`, asCustomer, jsonType), "malformed_json"},
+		{get("/products/A-1?big=1"), "response_too_large"},
+	} {
+		if r := l.one(c.req); r.Status < 400 || (c.code != "response_too_large" && r.Code != c.code) {
+			t.Errorf("%s: %d %s", c.code, r.Status, r.Code)
+		}
+	}
+	if l.app.count() != before+1 {
+		t.Error("an ambiguous body reached the application")
+	}
+	if r := l.one(post("/cart/items", odd, jsonType)); r.Status != 401 && r.Status != 403 {
+		t.Errorf("without signing in: %d", r.Status)
+	}
+}
+
 func TestResponsesAreBounded(t *testing.T) {
 	l := newLab(t, nil)
 	if r := l.one(get("/products/A-1")); r.Status != 200 || r.Body != `{"sku":"A-1","price":1200}` {

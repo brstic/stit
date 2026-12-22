@@ -163,7 +163,7 @@ given here.
 | Refusal of duplicate JSON keys | implemented | [internal/strictjson](../internal/strictjson/); `TestValidate` |
 | The backend processes the same resource the decision was made for | implemented | The gateway writes a new request for the backend; `TestBackendSeesExactlyWhatWasDecided`, `TestPipelinedRequestsAreEachChecked` |
 | Positive schema for new APIs | implemented | [internal/schema](../internal/schema/); `TestValidate`, `TestCompileRejectsUnbounded` |
-| Legacy applications: simulation first and reporting of deviations | partial | Simulation compares the candidate with recorded decisions ([internal/simulate](../internal/simulate/)). A "report only" mode on the gateway does not exist |
+| Legacy applications: simulation first and reporting of deviations | implemented | Simulation compares the candidate with recorded decisions ([internal/simulate](../internal/simulate/)). `contract: report` on a route records bodies outside the schema (`gateway.reported`) and lets them through; ambiguity, sign-in and size limits stay enforced, and a sensitive route cannot use it; `TestContractCanOnlyReport` |
 | Webhook verified over the original bytes | implemented | `verifyWebhook`; `TestWebhookIsVerifiedOverReceivedBytes` |
 | WebSocket: duration, number and size of messages | implemented | [websocket.go](../internal/gateway/websocket.go); `TestWebSocketIsBoundedAfterUpgrade` |
 | Static content without running the application | implemented | `serveStatic`; `TestStaticContentAndExpiredPolicy` |

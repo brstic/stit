@@ -231,15 +231,18 @@ spec:
 		t.Fatalf("valid route rejected: %v", issues)
 	}
 	for name, c := range map[string]struct{ body, code string }{
-		"dot segments":        {"    - {id: a, methods: [GET], path: /a/../b, auth: anonymous}\n", "invalid_value"},
-		"encoded path":        {"    - {id: a, methods: [GET], path: /a%2fb, auth: anonymous}\n", "invalid_value"},
-		"double slash":        {"    - {id: a, methods: [GET], path: //a, auth: anonymous}\n", "invalid_value"},
-		"unknown method":      {"    - {id: a, methods: [TRACE], path: /a, auth: anonymous}\n", "invalid_value"},
-		"anonymous sensitive": {"    - {id: a, methods: [GET], path: /a, auth: anonymous, sensitive: true}\n", "forbidden_anonymous_sensitive"},
-		"duplicate route":     {"    - {id: a, methods: [GET], path: /a, auth: anonymous}\n    - {id: b, methods: [GET], path: /a, auth: authenticated}\n", "conflict"},
-		"unbounded schema":    {"    - {id: a, methods: [POST], path: /a, auth: authenticated, request: {type: string}}\n", "invalid_schema"},
-		"template in exact":   {"    - {id: a, methods: [GET], path: \"/a/{id}\", auth: anonymous}\n", "invalid_value"},
-		"websocket no limits": {"    - {id: a, methods: [GET], path: /ws, auth: authenticated, websocket: {maxSeconds: 0, maxMessages: 0, maxMessageBytes: 0}}\n", "missing_limits"},
+		"dot segments":                 {"    - {id: a, methods: [GET], path: /a/../b, auth: anonymous}\n", "invalid_value"},
+		"encoded path":                 {"    - {id: a, methods: [GET], path: /a%2fb, auth: anonymous}\n", "invalid_value"},
+		"double slash":                 {"    - {id: a, methods: [GET], path: //a, auth: anonymous}\n", "invalid_value"},
+		"unknown method":               {"    - {id: a, methods: [TRACE], path: /a, auth: anonymous}\n", "invalid_value"},
+		"unknown contract mode":        {"    - {id: a, methods: [GET], path: /a, auth: anonymous, contract: log, response: {type: object, properties: {}}}\n", "invalid_value"},
+		"reporting against nothing":    {"    - {id: a, methods: [GET], path: /a, auth: anonymous, contract: report}\n", "missing_field"},
+		"reporting on a sensitive one": {"    - {id: a, methods: [GET], path: /a, auth: authenticated, sensitive: true, contract: report, response: {type: object, properties: {}}}\n", "contract_not_enforced"},
+		"anonymous sensitive":          {"    - {id: a, methods: [GET], path: /a, auth: anonymous, sensitive: true}\n", "forbidden_anonymous_sensitive"},
+		"duplicate route":              {"    - {id: a, methods: [GET], path: /a, auth: anonymous}\n    - {id: b, methods: [GET], path: /a, auth: authenticated}\n", "conflict"},
+		"unbounded schema":             {"    - {id: a, methods: [POST], path: /a, auth: authenticated, request: {type: string}}\n", "invalid_schema"},
+		"template in exact":            {"    - {id: a, methods: [GET], path: \"/a/{id}\", auth: anonymous}\n", "invalid_value"},
+		"websocket no limits":          {"    - {id: a, methods: [GET], path: /ws, auth: authenticated, websocket: {maxSeconds: 0, maxMessages: 0, maxMessageBytes: 0}}\n", "missing_limits"},
 	} {
 		if codes(compileSrc(t, route(c.body)), SeverityError)[c.code] == 0 {
 			t.Errorf("%s: want %s, got %v", name, c.code, compileSrc(t, route(c.body)))
