@@ -330,6 +330,12 @@ impl Node {
         self.lock().revision
     }
 
+    /// The active bundle as it was signed, for handing on to a process that
+    /// verifies it itself.
+    pub fn bundle_envelope(&self) -> std::io::Result<Option<Envelope>> {
+        self.dir.load()
+    }
+
     pub fn bundle_hash(&self) -> String {
         self.lock().hash.clone()
     }

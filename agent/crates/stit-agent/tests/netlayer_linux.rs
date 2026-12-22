@@ -150,3 +150,109 @@ fn a_workload_reaches_what_its_chain_lists_and_nothing_else() {
         .unwrap();
     assert!(!String::from_utf8_lossy(&tables.stdout).contains("stit_lab_web"));
 }
+
+/// The same through the shipped helper: a process without any privilege
+/// hands over the signed bundle and the kernel's table changes; the same
+/// bundle from another account changes nothing.
+#[test]
+fn the_helper_applies_for_the_agents_account_only() {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use stit_runtime::testkit::{Signers, TempDir, ENVIRONMENT, SITE, TENANT};
+    let (Some(nft), true) = (nft(), root()) else {
+        eprintln!("SKIP: needs root and nft");
+        return;
+    };
+    let dir = TempDir::new("nethelper-root");
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let signers = Signers::new();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let chain = "table inet stit_lab_helper {\n  chain output {\n    type filter hook output priority filter; policy accept;\n  }\n}\n";
+    let content = serde_json::json!({"services": [], "workloads": [
+        {"name": "lab-helper", "site": SITE, "imageDigest": "", "profile": "isolated", "nftables": chain}]});
+    let bundle = signers.bundle(1, &content.to_string(), 0, now - 60, now + 600);
+    let (bundle_path, socket) = (dir.path().join("bundle"), dir.path().join("s"));
+    std::fs::write(&bundle_path, bundle.to_json()).unwrap();
+    std::fs::set_permissions(&bundle_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let config = dir.path().join("nethelper.json");
+    std::fs::write(
+        &config,
+        serde_json::json!({
+            "tenant": TENANT, "environment": ENVIRONMENT, "site": SITE, "targets": [format!("site:{SITE}")],
+            "bundleSigners": signers.trust_json()["bundleSigners"], "socket": socket, "allowUid": UID,
+            "stateDir": dir.path().join("state"), "nft": nft})
+        .to_string(),
+    )
+    .unwrap();
+    // For scripts/nethelper-systemd.sh, which has no way to sign.
+    if let Ok(out) = std::env::var("STIT_HELPER_FIXTURE") {
+        let out = Path::new(&out);
+        std::fs::create_dir_all(out).unwrap();
+        std::fs::copy(&bundle_path, out.join("bundle")).unwrap();
+        let mut cfg: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        cfg["socket"] = "/run/stit-nethelper/socket".into();
+        cfg["allowUid"] = 0.into();
+        cfg["stateDir"] = "/var/lib/stit/nethelper".into();
+        std::fs::write(out.join("nethelper.json"), cfg.to_string()).unwrap();
+    }
+    let mut helper = Command::new(env!("CARGO_BIN_EXE_stit-nethelper"))
+        .arg("--config")
+        .arg(&config)
+        .spawn()
+        .unwrap();
+    for _ in 0..100 {
+        if std::fs::symlink_metadata(&socket).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    // Python as the account in question: the kernel must see its uid.
+    let ask = |uid: u32| {
+        let mut p = Command::new("python3")
+            .args(["-c", "import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(open(sys.argv[2],'rb').read()); s.shutdown(1); print(s.recv(65536).decode())"])
+            .arg(&socket)
+            .arg(&bundle_path)
+            .uid(uid)
+            .gid(uid)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (mut out, mut err) = (String::new(), String::new());
+        p.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+        p.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+        p.wait().unwrap();
+        out + &err
+    };
+    let tables = || {
+        let o = Command::new(&nft)
+            .args(["list", "tables"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let stranger = ask(UID + 1);
+    let after_stranger = tables();
+    // Root gets past the mode of the socket, and is refused by the helper.
+    let as_root = ask(0);
+    let after_root = tables();
+    let agent = ask(UID);
+    let after_agent = tables();
+    let _ = helper.kill();
+    let _ = helper.wait();
+    let _ = Command::new(&nft)
+        .args(["delete", "table", "inet", "stit_lab_helper"])
+        .output();
+    let _ = std::io::stderr().flush();
+
+    assert!(stranger.contains("PermissionError"), "{stranger}");
+    assert!(as_root.contains("caller_not_allowed"), "{as_root}");
+    assert!(!after_stranger.contains("stit_lab_helper") && !after_root.contains("stit_lab_helper"));
+    assert!(agent.contains("\"ok\":true"), "{agent}");
+    assert!(after_agent.contains("stit_lab_helper"), "{after_agent}");
+}

@@ -4,9 +4,9 @@ Units for every STIT process, hardened with systemd's sandboxing. They were
 written for systemd 247 or newer (Debian 11+, Ubuntu 22.04+, RHEL 9+).
 
 > In CI ([unit-systemd.sh](../../scripts/unit-systemd.sh)) `systemd-analyze
-> verify` accepts every unit on Ubuntu 24.04 and 26.04, and the updater's unit
-> runs. The others were **not** started as they are here: try them on a test
-> host before relying on them.
+> verify` accepts every unit on Ubuntu 24.04 and 26.04, and the units of the
+> updater and of the network helper run. The others were **not** started as
+> they are here: try them on a test host before relying on them.
 
 | Unit | Process | User | State |
 |---|---|---|---|
@@ -18,6 +18,7 @@ written for systemd 247 or newer (Debian 11+, Ubuntu 22.04+, RHEL 9+).
 | `stit-license-signer.service` | `stit-license-signer` | `stit-license-signer` | none (journal is in PostgreSQL) |
 | `stit-connector.service` | `stit-connector` (Rust) | `stit-connector` | `/var/lib/stit/connector` |
 | `stit-agent.service` | `stit-agent run` (Rust) | `root`, four capabilities | `/var/lib/stit/agent` |
+| `stit-nethelper.service` | `stit-nethelper` (Rust) | `stit-nethelper`, `CAP_NET_ADMIN` and `CAP_CHOWN` | `/var/lib/stit/nethelper` |
 
 Which of them share a host is a security decision, not a convenience:
 
@@ -27,6 +28,15 @@ Which of them share a host is a security decision, not a convenience:
 - `stit-connector` and `stit-agent` run at the protected site.
 - `stit-relay` and `stit-gateway` face the internet; keep them off the hosts
   that hold signing keys.
+
+The agent's unit has no `CAP_NET_ADMIN`, so the network layer
+(`"network": {"apply": true}`) needs `stit-nethelper` beside it. The helper
+hears the account in `allowUid` and applies only a bundle whose signatures it
+has verified, never an older one. While the agent runs as `root` with
+`CAP_SYS_PTRACE` (for the inventory and the probes), this keeps mistakes and
+unsigned input away from the packet filter, not somebody who has taken the
+agent over. It does that too where the agent runs under an account of its own
+without those capabilities, with `allowUid` set to it.
 
 ## Units for your own applications
 
@@ -54,7 +64,7 @@ All paths below match the examples in `../config/`.
 # 1. Binaries
 install -m 0755 stit stit-control stit-signer stit-relay stit-gateway \
         stit-broker stit-license-signer /usr/local/bin/        # Go
-install -m 0755 stit-connector stit-agent stit-sandbox /usr/local/bin/   # Rust
+install -m 0755 stit-connector stit-agent stit-nethelper stit-sandbox /usr/local/bin/   # Rust
 
 # 2. Users (keep only the lines for this host in the file first)
 install -m 0644 stit.sysusers.conf /usr/lib/sysusers.d/stit.conf

@@ -615,16 +615,25 @@ in `testdata/vectors/nftables-shop-web.nft`). The chain:
   registered destinations of the workload's service rules;
 - rejects every other new connection (`admin-prohibited`), loopback included.
 
-A host agent with `"network": {"apply": true}` (Linux, `CAP_NET_ADMIN`)
-applies the chains of its site whenever the active bundle changes, in one
+A host agent with `"network": {"apply": true}` (Linux) applies the chains of its site whenever the active bundle changes, in one
 `nft -f` transaction: `table inet stit_<workload>` is replaced, and tables of
 workloads that left the bundle are deleted (their names are kept in
 `<stateDir>/nftables.applied.json` across restarts). A chain is applied only
 if its text defines exactly the workload's own table. Events:
 `network.applied` (`detail.tables`, `detail.revision`) and `network.refused`
 with reason `chain_not_owned`, `nft_failed`, `nft_timeout` or
-`nft_spawn_failed`. Host rules of an EgressPolicy (names, not addresses) are
+`nft_spawn_failed`, and with a helper also its reasons below. Host rules of an EgressPolicy (names, not addresses) are
 not in the chain; the egress proxy enforces them.
+
+With `"helper": "<socket>"` in `network` the agent does none of this itself
+and needs no `CAP_NET_ADMIN`: it hands the signed bundle to `stit-nethelper`.
+One connection carries one request: the DSSE bundle, end of stream, then the
+answer `{"ok", "reason", "revision", "tables", "refused"}`. The helper refuses
+with `caller_not_allowed` (the account the kernel reports is not `allowUid`),
+with the reasons of §4.1 when the bundle does not verify against its own
+`bundleSigners`, is older than the newest it has seen or has expired, and with
+the `nft_*` reasons. The agent reports `helper_unreachable` once per bundle and
+keeps asking.
 
 ### 7.4 Offline packages
 

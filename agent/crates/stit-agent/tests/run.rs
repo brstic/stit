@@ -387,3 +387,53 @@ async fn a_launcher_that_cannot_be_trusted_never_yields_a_pass() {
     );
     agent.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_network_layer_goes_through_the_helper() {
+    use std::os::unix::fs::MetadataExt;
+    use stit_agent::nethelper::{self, Helper};
+    let w = World::new().await;
+    let nft = w.bin.path().join("nft");
+    let out = w.bin.path().join("applied");
+    std::fs::write(&nft, format!("#!/bin/sh\ncat >> {}\n", out.display())).unwrap();
+    std::fs::set_permissions(&nft, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut web = workload("shop-web", SITE);
+    web["nftables"] = "table inet stit_shop_web {\n}\n".into();
+    let mut odd = workload("billing", SITE);
+    odd["nftables"] = "table inet filter {\n}\n".into();
+    w.offer(3, json!([web, odd]));
+
+    let socket = PathBuf::from(format!("/tmp/stit-{}-agent", std::process::id()));
+    let mut cfg = w.config(3600, &w.script());
+    cfg.network = serde_json::from_value(json!({"apply": true, "helper": socket})).unwrap();
+    let agent = Agent::start(cfg, w.clock.clone()).await.unwrap();
+    let events = |kind: &str, reason: &str| {
+        w.control
+            .with(|s| s.events_of(kind))
+            .into_iter()
+            .filter(|e| e["reason"] == reason)
+            .count()
+    };
+    // The helper is not there yet: reported once, asked again.
+    eventually("the missing helper", || {
+        events("network.refused", "helper_unreachable") == 1
+    })
+    .await;
+
+    let helper: nethelper::Config = serde_json::from_value(json!({
+        "tenant": "workshop", "environment": "production", "site": SITE, "targets": [format!("site:{SITE}")],
+        "bundleSigners": w.signers.trust_json()["bundleSigners"], "socket": socket,
+        "allowUid": std::fs::metadata(&nft).unwrap().uid(), "stateDir": w.bin.path().join("helper"), "nft": nft,
+    }))
+    .unwrap();
+    let listener = nethelper::listen(&helper).unwrap();
+    let helper = Helper::open(helper, w.clock.clone()).unwrap();
+    tokio::spawn(nethelper::serve(listener, helper, |_, _| {}));
+    eventually("the applied layer", || events("network.applied", "ok") == 1).await;
+    assert_eq!(events("network.refused", "chain_not_owned"), 1);
+    assert_eq!(events("network.refused", "helper_unreachable"), 1);
+    let applied = std::fs::read_to_string(&out).unwrap();
+    assert!(applied.contains("stit_shop_web") && !applied.contains("filter"));
+    agent.shutdown().await;
+    let _ = std::fs::remove_file(&socket);
+}

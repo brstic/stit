@@ -1,0 +1,10 @@
+{
+  "tenant": "workshop",
+  "environment": "production",
+  "site": "belgrade-dc",
+  "targets": ["site:belgrade-dc"],
+  "bundleSigners": {"threshold": 2, "keys": {"REPLACE-bundle-key-id": "REPLACE-base64url", "REPLACE-cosign-key-id": "REPLACE-base64url"}},
+  "socket": "/run/stit-nethelper/socket",
+  "allowUid": 0,
+  "stateDir": "/var/lib/stit/nethelper"
+}

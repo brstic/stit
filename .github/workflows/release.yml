@@ -39,7 +39,7 @@ jobs:
           (cd hsm && CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o ../dist/stit-hsm ./cmd/stit-hsm)
           (cd terraform && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/terraform-provider-stit .)
           (cd agent && cargo build --release --locked -p stit-connector -p stit-agent -p stit-sandbox)
-          cp agent/target/release/stit-connector agent/target/release/stit-agent agent/target/release/stit-sandbox dist/
+          cp agent/target/release/stit-connector agent/target/release/stit-agent agent/target/release/stit-nethelper agent/target/release/stit-sandbox dist/
           # The guest's init for the ephemeral profile: linked statically.
           sudo apt-get update -q && sudo apt-get install -y -q musl-tools
           rustup target add x86_64-unknown-linux-musl

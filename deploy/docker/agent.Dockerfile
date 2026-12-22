@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 #
-# The Rust binaries of STIT: stit-connector, stit-agent, stit-sandbox.
+# The Rust binaries of STIT: stit-connector, stit-agent (with
+# stit-nethelper), stit-sandbox.
 # Build from the repository root:
 #
 #   docker build -f deploy/docker/agent.Dockerfile -t stit/agent:dev .
@@ -24,7 +25,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/agent/target \
     cargo build --release --locked -p stit-connector -p stit-agent -p stit-sandbox \
  && install -d /out \
- && install -m 0755 target/release/stit-connector target/release/stit-agent target/release/stit-sandbox /out/
+ && install -m 0755 target/release/stit-connector target/release/stit-agent target/release/stit-nethelper target/release/stit-sandbox /out/
 
 # Same Debian release as the build stage: the binaries link the C library
 # dynamically.

@@ -104,7 +104,8 @@ fn key(what: &str, kid: &str, b64: &str) -> Result<PublicKey, ConfigError> {
     })
 }
 
-fn signer_set(what: &str, s: &SignerSetConfig) -> Result<TrustRoot, ConfigError> {
+/// Decodes a signer set and checks that its threshold can be met.
+pub fn signer_set(what: &str, s: &SignerSetConfig) -> Result<TrustRoot, ConfigError> {
     let mut keys = HashMap::new();
     for (kid, b64) in &s.keys {
         keys.insert(kid.clone(), key(what, kid, b64)?);

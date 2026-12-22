@@ -33,6 +33,7 @@ use stit_runtime::shutdown::{self, Shutdown, Trigger};
 use stit_runtime::sync::{self, SyncOptions};
 use stit_runtime::{error, info, log, tls, warn};
 
+use crate::nethelper::{self, Answer};
 use crate::netlayer;
 
 use crate::evidence::{self, Collected, Evidence, EvidenceMeta, ProbeRun};
@@ -92,7 +93,7 @@ pub struct Config {
     #[serde(rename = "inventoryRoot", default = "default_root")]
     pub inventory_root: PathBuf,
     /// The independent network layer: apply the nftables chains of the
-    /// bundle (Linux, needs CAP_NET_ADMIN). Off by default.
+    /// bundle (Linux). Off by default.
     #[serde(default)]
     pub network: NetworkConfig,
     #[serde(default)]
@@ -108,6 +109,10 @@ pub struct NetworkConfig {
     /// Path of `nft` (default: `nft` from `PATH`).
     #[serde(default)]
     pub nft: Option<PathBuf>,
+    /// Socket of `stit-nethelper`. With it the agent only hands the signed
+    /// bundle over; without it the agent runs `nft` and needs CAP_NET_ADMIN.
+    #[serde(default)]
+    pub helper: Option<PathBuf>,
 }
 
 /// Operational knobs; every member has a default.
@@ -344,10 +349,56 @@ async fn inventory_loop(node: Arc<Node>, root: PathBuf, every: Duration, mut shu
     }
 }
 
+/// One attempt to put the active bundle's chains in place.
+async fn apply_network(node: &Node, cfg: &NetworkConfig, state_dir: &Path) -> Answer {
+    let failed = |reason: String| Answer {
+        reason,
+        ..Answer::default()
+    };
+    if let Some(socket) = &cfg.helper {
+        return match node.bundle_envelope() {
+            Ok(Some(e)) => nethelper::request(socket, &e).await,
+            Ok(None) => failed("bundle_unreadable: no active bundle on disk".into()),
+            Err(e) => failed(format!("bundle_unreadable: {e}")),
+        };
+    }
+    let active = match node.policy() {
+        Ok(a) => a,
+        Err(reason) => return failed(reason.into()),
+    };
+    let site = &node.config().site;
+    let (chains, refused) =
+        netlayer::chains(active.content.workloads.iter().filter(|w| &w.site == site));
+    let script = netlayer::script(&chains, &netlayer::load_applied(state_dir));
+    let nft = cfg.nft.clone().unwrap_or_else(|| PathBuf::from("nft"));
+    let res = tokio::task::spawn_blocking(move || {
+        netlayer::apply(&nft, &script, Duration::from_secs(10))
+    })
+    .await
+    .unwrap_or_else(|_| Err("nft_task_failed".into()));
+    let mut answer = Answer {
+        refused,
+        revision: active.manifest.revision,
+        ..Answer::default()
+    };
+    match res {
+        Ok(()) => {
+            let tables: BTreeSet<String> = chains.into_iter().map(|c| c.table).collect();
+            if let Err(e) = netlayer::store_applied(state_dir, &tables) {
+                warn!("applied nftables state not stored", error = e.to_string());
+            }
+            answer.ok = true;
+            answer.tables = tables.len();
+        }
+        Err(reason) => answer.reason = reason,
+    }
+    answer
+}
+
 /// Applies the nftables chains of this site's workloads whenever the active
 /// bundle changes. Each outcome is an event: `network.applied` with the
 /// number of tables, or `network.refused` with the reason (a chain that is
-/// not the workload's own table, or nft failing).
+/// not the workload's own table, nft failing, or the helper refusing).
 async fn network_loop(
     node: Arc<Node>,
     cfg: NetworkConfig,
@@ -357,77 +408,23 @@ async fn network_loop(
     if !cfg.apply {
         return;
     }
-    let nft = cfg.nft.unwrap_or_else(|| PathBuf::from("nft"));
     let mut changed = node.subscribe();
-    let mut applied_hash: Option<String> = None;
+    // The bundle that was dealt with, and whether its outcome was reported.
+    let mut done: Option<String> = None;
+    let mut reported: Option<String> = None;
     loop {
         let hash = node.bundle_hash();
-        if applied_hash.as_deref() != Some(hash.as_str()) {
-            if let Ok(active) = node.policy() {
-                let site = node.config().site.clone();
-                let (chains, refused) =
-                    netlayer::chains(active.content.workloads.iter().filter(|w| w.site == site));
-                for name in &refused {
-                    node.emit(Event {
-                        kind: "network.refused".into(),
-                        reason: "chain_not_owned".into(),
-                        detail: [("workload".to_owned(), serde_json::Value::from(name.clone()))]
-                            .into(),
-                        ..Default::default()
-                    });
-                }
-                let previous = netlayer::load_applied(&state_dir);
-                let script = netlayer::script(&chains, &previous);
-                let nft2 = nft.clone();
-                let res = tokio::task::spawn_blocking(move || {
-                    netlayer::apply(&nft2, &script, Duration::from_secs(10))
-                })
-                .await
-                .unwrap_or_else(|_| Err("nft_task_failed".into()));
-                match res {
-                    Ok(()) => {
-                        let tables: BTreeSet<String> =
-                            chains.iter().map(|c| c.table.clone()).collect();
-                        if let Err(e) = netlayer::store_applied(&state_dir, &tables) {
-                            warn!("applied nftables state not stored", error = e.to_string());
-                        }
-                        info!(
-                            "network layer applied",
-                            tables = tables.len(),
-                            revision = active.manifest.revision
-                        );
-                        node.emit(Event {
-                            kind: "network.applied".into(),
-                            reason: "ok".into(),
-                            detail: [
-                                ("tables".to_owned(), serde_json::Value::from(tables.len())),
-                                (
-                                    "revision".to_owned(),
-                                    serde_json::Value::from(active.manifest.revision),
-                                ),
-                            ]
-                            .into(),
-                            ..Default::default()
-                        });
-                    }
-                    Err(reason) => {
-                        warn!("network layer not applied", reason = reason);
-                        let code = reason.split(':').next().unwrap_or("nft_failed").to_owned();
-                        node.emit(Event {
-                            kind: "network.refused".into(),
-                            reason: code,
-                            detail: [(
-                                "detail".to_owned(),
-                                serde_json::Value::from(
-                                    reason.chars().take(300).collect::<String>(),
-                                ),
-                            )]
-                            .into(),
-                            ..Default::default()
-                        });
-                    }
-                }
-                applied_hash = Some(hash);
+        let mut again = false;
+        if done.as_deref() != Some(hash.as_str()) && node.policy().is_ok() {
+            let answer = apply_network(&node, &cfg, &state_dir).await;
+            // A helper that is not up yet is asked again; it is reported once.
+            again = answer.reason.starts_with(nethelper::UNREACHABLE);
+            if !again || reported.as_deref() != Some(hash.as_str()) {
+                report_network(&node, &answer);
+                reported = Some(hash.clone());
+            }
+            if !again {
+                done = Some(hash);
             }
         }
         tokio::select! {
@@ -436,9 +433,53 @@ async fn network_loop(
                     return;
                 }
             }
+            () = tokio::time::sleep(HELPER_RETRY), if again => {}
             () = shutdown.wait() => return,
         }
     }
+}
+
+/// Pause before an unreachable helper is asked again.
+const HELPER_RETRY: Duration = Duration::from_secs(2);
+
+fn report_network(node: &Node, answer: &Answer) {
+    let event = |kind: &str, reason: &str, detail: Vec<(&str, serde_json::Value)>| Event {
+        kind: kind.into(),
+        reason: reason.into(),
+        detail: detail.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+        ..Default::default()
+    };
+    for name in &answer.refused {
+        node.emit(event(
+            "network.refused",
+            "chain_not_owned",
+            vec![("workload", name.clone().into())],
+        ));
+    }
+    if answer.ok {
+        info!(
+            "network layer applied",
+            tables = answer.tables,
+            revision = answer.revision
+        );
+        node.emit(event(
+            "network.applied",
+            "ok",
+            vec![
+                ("tables", answer.tables.into()),
+                ("revision", answer.revision.into()),
+            ],
+        ));
+        return;
+    }
+    warn!("network layer not applied", reason = answer.reason);
+    let code = answer.reason.split(':').next().unwrap_or("nft_failed");
+    let text: String = answer.reason.chars().take(300).collect();
+    node.emit(event(
+        "network.refused",
+        code,
+        vec![("detail", text.into())],
+    ));
 }
 
 /// Probes every workload when the active bundle changes and every `every`.

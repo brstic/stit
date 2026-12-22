@@ -5,6 +5,8 @@
 //!   evidence record reported through sync (contracts §7.2).
 //! * [`netlayer`] — applies the nftables output chains of the bundle
 //!   (the independent network layer, contracts §7.3).
+//! * [`nethelper`] — the separate privileged process that does so for an
+//!   agent without `CAP_NET_ADMIN`.
 //! * [`run`] — the long-running control sync loop (`stit-agent run`).
 //!
 //! The agent never opens a connection to another host for discovery: every
@@ -13,6 +15,7 @@
 
 pub mod evidence;
 pub mod inventory;
+pub mod nethelper;
 pub mod netlayer;
 pub mod run;
 

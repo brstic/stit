@@ -1,0 +1,61 @@
+# The privileged half of the host agent's network layer (Rust): the only STIT
+# process with CAP_NET_ADMIN. It listens on a UNIX socket, hears one account,
+# and applies the nftables chains of a policy bundle whose signatures it has
+# verified itself.
+#
+#   /etc/stit/nethelper.json    configuration (root:stit-nethelper 0640)
+#   /run/stit-nethelper/socket  given to the account in "allowUid"
+#   /var/lib/stit/nethelper     newest revision seen, tables applied last
+#
+# The agent uses it with "network": {"apply": true, "helper":
+# "/run/stit-nethelper/socket"} in agent.json. Needs `nft`.
+[Unit]
+Description=STIT network helper
+Before=stit-agent.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=stit-nethelper
+Group=stit-nethelper
+ExecStart=/usr/local/bin/stit-nethelper --config /etc/stit/nethelper.json
+Restart=always
+RestartSec=2s
+
+ConfigurationDirectory=stit
+RuntimeDirectory=stit-nethelper
+RuntimeDirectoryMode=0755
+StateDirectory=stit/nethelper
+StateDirectoryMode=0700
+UMask=0077
+
+# CAP_CHOWN gives the socket to the agent's account.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_CHOWN
+AmbientCapabilities=CAP_NET_ADMIN CAP_CHOWN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+# Netlink is how nft talks to the kernel. No IP sockets: it calls nobody.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @chown
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
