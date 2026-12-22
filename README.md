@@ -309,6 +309,7 @@ account is in [docs/status.md](docs/status.md); the most important:
 | [docs/updates.md](docs/updates.md) | how hosts get new versions, and why not old ones |
 | [docs/recovery.md](docs/recovery.md) | what to do when the database is lost, and what the drill measured |
 | [docs/failure-matrix.md](docs/failure-matrix.md) | what every enforcement point does when something disappears |
+| [docs/measurements.md](docs/measurements.md) | p50 and p95 of the ordinary flows, and what the numbers stand for |
 | [docs/status.md](docs/status.md) | implementation status against the specification |
 | [docs/adr](docs/adr) | architecture decisions and rejected alternatives |
 | [deploy/README.md](deploy/README.md) | deployment |

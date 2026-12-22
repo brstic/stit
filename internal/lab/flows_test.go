@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,11 +30,9 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/brstic/stit/internal/broker"
-	"github.com/brstic/stit/internal/control"
 	"github.com/brstic/stit/internal/gateway"
 	"github.com/brstic/stit/internal/identity"
 	"github.com/brstic/stit/internal/store"
-	"github.com/brstic/stit/internal/tunnel"
 )
 
 // row is one measured step of a normal flow.
@@ -45,6 +44,8 @@ type row struct {
 	P95ms    float64 `json:"p95_ms"`
 	MaxMs    float64 `json:"max_ms"`
 	Limits   string  `json:"limits"`
+
+	took []time.Duration
 }
 
 type report struct {
@@ -54,13 +55,22 @@ type report struct {
 
 func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
 
+// add records how long a step took. The same step of another run of the
+// scenarios adds to the same row.
 func (r *report) add(scenario, step, limits string, d []time.Duration) {
 	if len(d) == 0 {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.rows = append(r.rows, row{Scenario: scenario, Step: step, N: len(d), P50ms: ms(percentile(d, 0.5)), P95ms: ms(percentile(d, 0.95)), MaxMs: ms(percentile(d, 1)), Limits: limits})
+	i := slices.IndexFunc(r.rows, func(x row) bool { return x.Scenario == scenario && x.Step == step })
+	if i < 0 {
+		i = len(r.rows)
+		r.rows = append(r.rows, row{Scenario: scenario, Step: step, Limits: limits})
+	}
+	x := &r.rows[i]
+	x.took = append(x.took, d...)
+	x.N, x.P50ms, x.P95ms, x.MaxMs = len(x.took), ms(percentile(x.took, 0.5)), ms(percentile(x.took, 0.95)), ms(percentile(x.took, 1))
 }
 
 // timed runs fn n times and returns how long each run took.
@@ -241,13 +251,44 @@ func shop() http.Handler {
 // T16: the ordinary work of the organisation passes through the protection
 // and its duration is measured: the web shop, a WebSocket, SSH, the
 // database, billing and a scheduled job. The limits in force are listed next
-// to the numbers. The numbers describe this machine and a debug build; they
-// are a record of the run, not a promise.
+// to the numbers. The numbers describe the machine and the build of the run;
+// they are a record of it, not a promise.
+//
+// The policy allows only a few sessions an hour, too few for a 95th
+// percentile. STIT_T16_RUNS=n repeats everything n times, each time with a new
+// organisation and the same limits, and reports the samples of all runs.
 func TestT16NormalFlows(t *testing.T) {
 	if _, err := Bin("stit-connector"); err != nil {
 		t.Skip(err)
 	}
+	runs := 1
+	if v := os.Getenv("STIT_T16_RUNS"); v != "" {
+		var err error
+		if runs, err = strconv.Atoi(v); err != nil || runs < 1 {
+			t.Fatalf("STIT_T16_RUNS=%q is not a number of runs", v)
+		}
+	}
 	rep := &report{}
+	for i := range runs {
+		if !t.Run("run "+strconv.Itoa(i+1), func(t *testing.T) { normalFlows(t, rep) }) {
+			return
+		}
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "\n%-14s %-86s %5s %9s %9s %9s  %s\n", "scenario", "step", "n", "p50 ms", "p95 ms", "max ms", "limits in force")
+	for _, r := range rep.rows {
+		fmt.Fprintf(&out, "%-14s %-86s %5d %9.2f %9.2f %9.2f  %s\n", r.Scenario, r.Step, r.N, r.P50ms, r.P95ms, r.MaxMs, r.Limits)
+	}
+	t.Log(out.String())
+	if dir := os.Getenv("STIT_REPORT_DIR"); dir != "" {
+		raw, _ := json.MarshalIndent(map[string]any{"test": "T16", "at": time.Now().UTC().Format(time.RFC3339), "runs": runs, "rows": rep.rows}, "", "  ")
+		if err := os.WriteFile(filepath.Join(dir, "t16.json"), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func normalFlows(t *testing.T, rep *report) {
 	_, clientKey, _ := ed25519.GenerateKey(rand.Reader)
 	clientSigner, _ := ssh.NewSignerFromKey(clientKey)
 	sshAddr, hostKey := sshServer(t, clientSigner.PublicKey())
@@ -657,22 +698,4 @@ func TestT16NormalFlows(t *testing.T) {
 			t.Fatalf("%d signed, %d recorded for %d purchases", signed, recorded, n)
 		}
 	})
-
-	if t.Failed() {
-		return
-	}
-	var out strings.Builder
-	fmt.Fprintf(&out, "\n%-14s %-86s %5s %9s %9s %9s  %s\n", "scenario", "step", "n", "p50 ms", "p95 ms", "max ms", "limits in force")
-	for _, r := range rep.rows {
-		fmt.Fprintf(&out, "%-14s %-86s %5d %9.2f %9.2f %9.2f  %s\n", r.Scenario, r.Step, r.N, r.P50ms, r.P95ms, r.MaxMs, r.Limits)
-	}
-	t.Log(out.String())
-	if dir := os.Getenv("STIT_REPORT_DIR"); dir != "" {
-		raw, _ := json.MarshalIndent(map[string]any{"test": "T16", "at": time.Now().UTC().Format(time.RFC3339), "rows": rep.rows}, "", "  ")
-		if err := os.WriteFile(filepath.Join(dir, "t16.json"), raw, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = control.ProofHeader
-	_ = tunnel.Refused{}
 }
