@@ -2037,6 +2037,65 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '500': {$ref: '#/components/responses/Internal'}
 
+  /v1/network-inventory:
+    put:
+      tags: [admin]
+      operationId: putNetworkInventory
+      summary: Report what stands open around the hosts of a site
+      description: |
+        Role `operator`. Security groups, load balancers, VPN and published
+        ports, as `stit inventory network` takes them from the exports of the
+        provider's own tool. A report replaces the previous one of the same
+        `site` and `source`; one without openings withdraws it. It is compared
+        with the released policy whenever findings are read (kind
+        `network-opening`) and does not expire. Writes audit action
+        `inventory.network`.
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/NetworkReport'}}}
+      responses:
+        '200':
+          description: The stored report and what it means for the private services.
+          headers:
+            Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}
+            Stit-Idempotent-Replay: {$ref: '#/components/headers/StitIdempotentReplay'}
+          content: {application/json: {schema: {$ref: '#/components/schemas/NetworkInventory'}}}
+        '400':
+          description: Shared 400 codes; `report_invalid`; `unknown_site` when the released policy names no such site.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+    get:
+      tags: [admin]
+      operationId: listNetworkInventory
+      summary: The network reports of an environment
+      description: "Roles: any of `service-owner`, `security-reviewer`, `operator`, `auditor`."
+      parameters:
+        - $ref: '#/components/parameters/Environment'
+      responses:
+        '200':
+          description: The last report of every site and source.
+          headers: {Stit-Request-Id: {$ref: '#/components/headers/StitRequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, reports]
+                properties:
+                  environment: {type: string}
+                  reports:
+                    type: array
+                    items: {$ref: '#/components/schemas/NetworkInventory'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
   /v1/evidence:
     post:
       tags: [admin]
@@ -3784,6 +3843,45 @@ components:
         confirmed: {type: boolean, description: "False for a possible link that depends on unknown application logic."}
         condition: {type: string}
         severity: {type: string}
+    NetworkReport:
+      type: object
+      required: [site, source, openings]
+      properties:
+        site: {type: string, maxLength: 100}
+        source: {type: string, maxLength: 100, description: "The account, region or host it was taken from; without a slash."}
+        openings:
+          type: array
+          maxItems: 2000
+          items:
+            type: object
+            required: [kind, name]
+            properties:
+              kind: {type: string, enum: [security-group, published-port, load-balancer, vpn]}
+              name: {type: string}
+              addresses: {type: array, items: {type: string}, description: "Every address of the machine behind it."}
+              protocol: {type: string, enum: [tcp, udp, any], description: "Required except for `vpn`."}
+              fromPort: {type: integer}
+              toPort: {type: integer}
+              sources: {type: array, items: {type: string}, description: "Networks, or names whose addresses are not known. For `vpn` the networks at its other end."}
+              internet: {type: boolean}
+        notes: {type: array, items: {type: string}, description: What the export leaves open.}
+    NetworkInventory:
+      type: object
+      required: [report, by, at, concerns]
+      properties:
+        report: {$ref: '#/components/schemas/NetworkReport'}
+        by: {type: string}
+        at: {type: string, format: date-time}
+        concerns:
+          type: array
+          description: Openings that lead to a private service without the connector.
+          items:
+            type: object
+            required: [service, severity, detail]
+            properties:
+              service: {type: string}
+              severity: {type: string, enum: [medium, high]}
+              detail: {type: string}
     Dependency:
       type: object
       required: [workload, address, port, state, firstSeen, lastSeen, expiresAt, sources]
@@ -3819,7 +3917,7 @@ components:
       required: [id, kind, subject, detail, severity, seenAt]
       properties:
         id: {type: string}
-        kind: {type: string, description: "`direct-listener`, `unapproved-dependency` or `unverified-segment`."}
+        kind: {type: string, description: "`direct-listener`, `network-opening`, `unapproved-dependency` or `unverified-segment`."}
         subject: {type: string, description: "Service or workload name."}
         detail: {type: string}
         severity: {type: string}

@@ -1,0 +1,6 @@
+{"NetworkInterfaces": [
+  {"NetworkInterfaceId": "eni-db", "Groups": [{"GroupId": "sg-db", "GroupName": "db"}], "PrivateIpAddress": "10.0.4.12", "PrivateIpAddresses": [{"Primary": true, "PrivateIpAddress": "10.0.4.12"}], "Ipv6Addresses": []},
+  {"NetworkInterfaceId": "eni-admin", "Groups": [{"GroupId": "sg-admin"}], "PrivateIpAddresses": [{"PrivateIpAddress": "10.0.4.20", "Association": {"PublicIp": "198.51.100.7"}}], "Ipv6Addresses": []},
+  {"NetworkInterfaceId": "eni-broker", "Groups": [{"GroupId": "sg-broker"}, {"GroupId": "sg-lost"}], "PrivateIpAddresses": [{"PrivateIpAddress": "10.0.5.10"}]},
+  {"NetworkInterfaceId": "eni-license", "Groups": [{"GroupId": "sg-license"}], "PrivateIpAddresses": [{"PrivateIpAddress": "10.0.5.11"}]}
+]}

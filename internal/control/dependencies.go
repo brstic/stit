@@ -243,6 +243,11 @@ func (s *Server) findings(tx store.Tx, env string, res *compile.Result) ([]expos
 	if err != nil || res == nil {
 		return out, err
 	}
+	opened, err := s.networkFindings(tx, env, res)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, opened...)
 	deps, err := s.dependencies(tx, env, res)
 	if err != nil {
 		return nil, err

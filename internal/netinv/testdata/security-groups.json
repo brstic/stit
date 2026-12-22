@@ -1,0 +1,14 @@
+{"SecurityGroups": [
+  {"GroupId": "sg-db", "GroupName": "db", "Description": "x", "VpcId": "vpc-1", "OwnerId": "111122223333",
+   "IpPermissions": [
+     {"IpProtocol": "tcp", "FromPort": 5432, "ToPort": 5432, "IpRanges": [{"CidrIp": "10.0.0.0/8", "Description": "office"}, {"CidrIp": "10.0.4.30/32"}], "Ipv6Ranges": [], "PrefixListIds": [], "UserIdGroupPairs": []},
+     {"IpProtocol": "icmp", "FromPort": -1, "ToPort": -1, "IpRanges": [{"CidrIp": "0.0.0.0/0"}], "Ipv6Ranges": [], "PrefixListIds": [], "UserIdGroupPairs": []}],
+   "IpPermissionsEgress": [{"IpProtocol": "-1", "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]},
+  {"GroupId": "sg-admin", "GroupName": "admin",
+   "IpPermissions": [{"IpProtocol": "-1", "IpRanges": [{"CidrIp": "0.0.0.0/0"}], "Ipv6Ranges": [{"CidrIpv6": "::/0"}], "PrefixListIds": [], "UserIdGroupPairs": []}]},
+  {"GroupId": "sg-broker", "GroupName": "broker",
+   "IpPermissions": [{"IpProtocol": "tcp", "FromPort": 8000, "ToPort": 9000, "IpRanges": [], "Ipv6Ranges": [], "PrefixListIds": [{"PrefixListId": "pl-1"}], "UserIdGroupPairs": [{"GroupId": "sg-lb", "UserId": "111122223333"}, {"GroupId": "sg-connector"}]}]},
+  {"GroupId": "sg-license", "GroupName": "license",
+   "IpPermissions": [{"IpProtocol": "tcp", "FromPort": 9443, "ToPort": 9443, "IpRanges": [{"CidrIp": "10.0.4.30/32"}], "Ipv6Ranges": [], "PrefixListIds": [], "UserIdGroupPairs": [{"GroupId": "sg-connector"}]},
+                     {"IpProtocol": "udp", "FromPort": 0, "ToPort": 65535, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]}
+]}

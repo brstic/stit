@@ -1,0 +1,4 @@
+{"VpnConnections": [
+  {"VpnConnectionId": "vpn-branch", "State": "available", "CustomerGatewayConfiguration": "<pre_shared_key>THE-SECRET-OF-THE-VPN</pre_shared_key>", "Routes": [{"DestinationCidrBlock": "10.20.0.0/16", "State": "available"}], "Options": {"TunnelOptions": [{"PreSharedKey": "THE-SECRET-OF-THE-VPN"}]}},
+  {"VpnConnectionId": "vpn-old", "State": "deleted"}
+]}

@@ -61,7 +61,7 @@ type Evidence struct {
 // Finding is something discovered that contradicts or is missing from policy.
 type Finding struct {
 	ID       string    `json:"id"`
-	Kind     string    `json:"kind"` // direct-listener, unapproved-dependency, unverified-segment
+	Kind     string    `json:"kind"` // direct-listener, network-opening, unapproved-dependency, unverified-segment
 	Subject  string    `json:"subject"`
 	Detail   string    `json:"detail"`
 	Severity string    `json:"severity"`
@@ -470,6 +470,13 @@ func unknowns(in Input, r *Report, service, workload string) {
 				Hops:      []Hop{{From: "network", To: "service:" + service, Via: "listener", Detail: f.Detail}},
 				Bound:     Bound{Unbounded: true, Summary: "direct network path around the connector"},
 				GrantedBy: []string{"Finding/" + f.ID}, Confirmed: false, Condition: "depends on the segment's firewall rules, which STIT cannot see", Severity: "high",
+			})
+		case "network-opening":
+			r.Paths = append(r.Paths, Path{
+				Target: "service:" + service, Kind: "service", Access: []string{"connect"}, Scope: "all",
+				Hops:      []Hop{{From: "network", To: "service:" + service, Via: "listener", Detail: f.Detail}},
+				Bound:     Bound{Unbounded: true, Summary: "direct network path around the connector"},
+				GrantedBy: []string{"Finding/" + f.ID}, Confirmed: false, Condition: "depends on routes, network ACLs and the host's own firewall, which the export does not contain", Severity: f.Severity,
 			})
 		default:
 			r.Unknown = append(r.Unknown, Unknown{What: f.Detail, Why: f.Kind, Resolve: "verify and record it"})

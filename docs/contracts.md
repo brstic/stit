@@ -803,6 +803,40 @@ missed.
 The agent only reads (`/proc`, `/sys`); discovery never opens connections to
 other hosts.
 
+### 9.1 What a host does not see
+
+Security groups, load balancers, VPN and ports published by a container runtime
+come from the exports of the provider's own tool:
+
+```
+stit inventory network --site belgrade-dc --source aws-main \
+  groups.json interfaces.json balancers.json vpn.json
+stit inventory network --site belgrade-dc --source db-1 --address 10.0.4.12 containers.json
+```
+
+| File | Made by |
+|---|---|
+| security groups | `aws ec2 describe-security-groups` (with the next one) |
+| network interfaces | `aws ec2 describe-network-interfaces` |
+| load balancers | `aws elbv2 describe-load-balancers` |
+| VPN | `aws ec2 describe-vpn-connections` |
+| published ports | `docker inspect $(docker ps -q)`; `--address` is the host's |
+| any other source | `{"openings": [...]}` in the form of `PUT /v1/network-inventory` |
+
+STIT gets no access to the account. Only the openings leave the computer; the
+exports also contain passwords and pre-shared keys, which are not read. `--dry-run`
+shows what would be sent. A report replaces the previous one of the same site and
+source and does not expire.
+
+A private service is a `network-opening` finding when an opening leads to its
+address and port from a network of more than one address (`medium`), or from the
+internet (`high`): a machine with a public address, or an internet-facing load
+balancer whose security group is let in. An opening for one address or for a named
+group is taken for the connector's and is not a finding. Not seen: routes, network
+ACLs, the targets of a balancer without a security group and the members of a
+prefix list; the last two are noted. A destination that is a loopback address is
+not compared.
+
 ## 10. Control API: recovery, delegation, revocation, rollout, anomalies
 
 The full route list with request and response shapes is in

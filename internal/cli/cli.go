@@ -118,6 +118,9 @@ func commands() []command {
 			{name: "dependencies", summary: "list where the workloads were seen connecting to, and what the policy says of it", run: instancesDependencies},
 			{name: "offline-package", summary: "write a signed offline package for an instance without a control link", run: instancesOfflinePackage},
 		}},
+		{name: "inventory", summary: "what stands open around the hosts", sub: []command{
+			{name: "network", summary: "report security groups, load balancers, VPN and published ports", run: inventoryNetwork},
+		}},
 		{name: "availability", summary: "whether people get through to a service", sub: []command{
 			{name: "watch", summary: "open a flow at intervals and record what happens", run: availabilityWatch},
 			{name: "report", summary: "hold the record against a target", run: availabilityReport},

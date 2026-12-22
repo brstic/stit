@@ -1,0 +1,5 @@
+{"LoadBalancers": [
+  {"LoadBalancerArn": "arn:x", "LoadBalancerName": "shop", "DNSName": "shop.example", "Scheme": "internet-facing", "Type": "application", "SecurityGroups": ["sg-lb"]},
+  {"LoadBalancerArn": "arn:y", "LoadBalancerName": "inside", "Scheme": "internal", "Type": "application", "SecurityGroups": ["sg-connector"]},
+  {"LoadBalancerArn": "arn:z", "LoadBalancerName": "raw", "Scheme": "internet-facing", "Type": "network"}
+]}

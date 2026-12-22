@@ -144,6 +144,7 @@ export const claimLabel = (s: string) => lookup(claims, s)
 
 const findingKinds: Record<string, string> = {
   'direct-listener': 'Direct listener',
+  'network-opening': 'Open network path',
   'unapproved-dependency': 'Unapproved dependency',
   'unverified-segment': 'Unverified segment',
 }
