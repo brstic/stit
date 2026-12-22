@@ -651,6 +651,15 @@ type engineCache struct {
 	m  map[string]*compile.Result
 }
 
+// released returns the policy a rollout names if it was compiled before. The
+// hash decides, not the number: after a restore a number can come again with
+// another content.
+func (c *engineCache) released(tenant, env string, ref *PolicyRef) *compile.Result {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.m[tenant+"/"+env+"/"+ref.Hash]
+}
+
 func (c *engineCache) get(tenant, env string, rev *store.Revision) (*compile.Result, error) {
 	key := tenant + "/" + env + "/" + rev.Hash
 	c.mu.Lock()

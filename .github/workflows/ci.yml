@@ -602,7 +602,7 @@ jobs:
           ulimit -n "$(ulimit -Hn)"
           ulimit -n
           mkdir -p report
-          STIT_LOAD=1 STIT_LOAD_SECONDS=60 STIT_LOAD_FLOWS=20000 STIT_LOAD_RPS=1000 STIT_LOAD_SESSIONS=50 STIT_LOAD_RULES=5000 \
+          STIT_LOAD=1 STIT_LOAD_SECONDS=60 STIT_LOAD_WARMUP=180 STIT_LOAD_FLOWS=20000 STIT_LOAD_RPS=1000 STIT_LOAD_SESSIONS=50 STIT_LOAD_RULES=5000 \
           STIT_REPORT_DIR=$PWD/report go test -count=1 -timeout 20m -run TestReferenceLoad -v ./internal/lab/ | tee report/load.log
           {
             echo '```'

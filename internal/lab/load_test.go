@@ -42,7 +42,8 @@ import (
 //
 // STIT_LOAD_SECONDS (default 60), STIT_LOAD_RPS (10000), STIT_LOAD_FLOWS
 // (20000), STIT_LOAD_SESSIONS (200 per second), STIT_LOAD_RULES (5000) set
-// the scale; STIT_REPORT_DIR receives load.json. Everything runs on one
+// the scale. With STIT_LOAD_WARMUP, a number of seconds, the flows are opened
+// before the measurement starts and held through it. STIT_REPORT_DIR receives load.json. Everything runs on one
 // machine, so load generators and components compete for the same cores:
 // the numbers are a lower bound for a real deployment, not a capacity claim.
 
@@ -173,6 +174,7 @@ func TestReferenceLoad(t *testing.T) {
 		t.Skip("set STIT_LOAD=1 to run the reference load (chapter 10.2)")
 	}
 	seconds := envInt("STIT_LOAD_SECONDS", 60)
+	warmup := envInt("STIT_LOAD_WARMUP", 0)
 	targetRPS := envInt("STIT_LOAD_RPS", 10000)
 	targetFlows := envInt("STIT_LOAD_FLOWS", 20000)
 	targetSessions := envInt("STIT_LOAD_SESSIONS", 200)
@@ -278,12 +280,6 @@ func TestReferenceLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cpu0, _, _ := selfUsage()
-	ccpu0, _ := procUsage(conn.Cmd.Process.Pid)
-	deadline := time.Now().Add(time.Duration(seconds) * time.Second)
-	var wg sync.WaitGroup
-
-	// HTTP: closed loop, enough workers for the target on this machine.
 	reasons := map[string]int{}
 	var reasonsMu sync.Mutex
 	note := func(kind string, err error) {
@@ -293,6 +289,74 @@ func TestReferenceLoad(t *testing.T) {
 		reasons[kind+": "+msg]++
 		reasonsMu.Unlock()
 	}
+	// Flows: opened as fast as they are accepted, then held open; each
+	// carries one exchange when opened and one more at the end.
+	pool := l.Pool()
+	var flowsUp, flowErr atomic.Int64
+	flowLat := &latencies{}
+	var held []*tunnel.Conn
+	var heldMu sync.Mutex
+	flowWorkers := 64
+	openFlows := func(until time.Time) {
+		var fwg sync.WaitGroup
+		for w := 0; w < flowWorkers; w++ {
+			fwg.Add(1)
+			go func(w int) {
+				defer fwg.Done()
+				var s *Session
+				used := perSession
+				for time.Now().Before(until) {
+					if flowsUp.Load()+flowErr.Load() >= int64(targetFlows) {
+						return
+					}
+					if used >= perSession {
+						var err error
+						if s, err = l.Open("oto", "orders-broker", "incident"); err != nil {
+							flowErr.Add(1)
+							time.Sleep(50 * time.Millisecond)
+							continue
+						}
+						used = 0
+					}
+					used++
+					t0 := time.Now()
+					c, _, err := pool.Dial(context.Background(), "orders-broker", s.Grant, s.Audience, s.Key)
+					if err == nil {
+						err = echo(c, "hello")
+					}
+					if err != nil {
+						flowErr.Add(1)
+						note("flow", err)
+						if c != nil {
+							c.Close()
+						}
+						continue
+					}
+					flowLat.add(time.Since(t0))
+					flowsUp.Add(1)
+					heldMu.Lock()
+					held = append(held, c)
+					heldMu.Unlock()
+				}
+			}(w)
+		}
+		fwg.Wait()
+	}
+	// With a warm-up the flows are there before the clock starts, as in the
+	// specification's order; without, all of it begins at once.
+	var warmed time.Duration
+	if warmup > 0 {
+		begin := time.Now()
+		openFlows(begin.Add(time.Duration(warmup) * time.Second))
+		warmed = time.Since(begin)
+	}
+
+	cpu0, _, _ := selfUsage()
+	ccpu0, _ := procUsage(conn.Cmd.Process.Pid)
+	deadline := time.Now().Add(time.Duration(seconds) * time.Second)
+	var wg sync.WaitGroup
+
+	// HTTP: closed loop, enough workers for the target on this machine.
 	var httpOK, httpErr atomic.Int64
 	httpLat := &latencies{}
 	workers := 256
@@ -359,58 +423,13 @@ func TestReferenceLoad(t *testing.T) {
 		}()
 	}
 
-	// Flows: opened as fast as they are accepted, then held open; each
-	// carries one exchange when opened and one more at the end.
-	pool := l.Pool()
-	var flowsUp, flowErr atomic.Int64
-	flowLat := &latencies{}
-	var held []*tunnel.Conn
-	var heldMu sync.Mutex
-	flowWorkers := 64
-	var fwg sync.WaitGroup
-	for w := 0; w < flowWorkers; w++ {
-		fwg.Add(1)
-		go func(w int) {
-			defer fwg.Done()
-			var s *Session
-			used := perSession
-			for time.Now().Before(deadline) {
-				if flowsUp.Load()+flowErr.Load() >= int64(targetFlows) {
-					return
-				}
-				if used >= perSession {
-					var err error
-					if s, err = l.Open("oto", "orders-broker", "incident"); err != nil {
-						flowErr.Add(1)
-						time.Sleep(50 * time.Millisecond)
-						continue
-					}
-					used = 0
-				}
-				used++
-				t0 := time.Now()
-				c, _, err := pool.Dial(context.Background(), "orders-broker", s.Grant, s.Audience, s.Key)
-				if err == nil {
-					err = echo(c, "hello")
-				}
-				if err != nil {
-					flowErr.Add(1)
-					note("flow", err)
-					if c != nil {
-						c.Close()
-					}
-					continue
-				}
-				flowLat.add(time.Since(t0))
-				flowsUp.Add(1)
-				heldMu.Lock()
-				held = append(held, c)
-				heldMu.Unlock()
-			}
-		}(w)
+	if warmup == 0 {
+		openFlows(deadline)
 	}
-	fwg.Wait()
-	flowsOpened := time.Now()
+	opened := warmed
+	if warmup == 0 {
+		opened = time.Since(deadline.Add(-time.Duration(seconds) * time.Second))
+	}
 	peakFlows := flowsUp.Load()
 	_, _, fdsPeak := selfUsage()
 	wg.Wait()
@@ -456,7 +475,7 @@ func TestReferenceLoad(t *testing.T) {
 		{"new sessions (decision, grant, database record)", fmt.Sprintf("%d/s", targetSessions), fmt.Sprintf("%.0f/s", float64(sessOK.Load())/elapsed.Seconds()), ms(sessLat.pct(.5)), ms(sessLat.pct(.95)), ms(sessLat.pct(.99)), sessErr.Load()},
 	}
 	resources := map[string]any{
-		"seconds": seconds, "rules": rules, "releaseWithRulesSeconds": release.Seconds(), "flowsOpenedAfterSeconds": flowsOpened.Sub(deadline.Add(-elapsed)).Seconds(),
+		"seconds": seconds, "rules": rules, "releaseWithRulesSeconds": release.Seconds(), "flowsOpenedAfterSeconds": opened.Seconds(), "warmupSeconds": warmed.Seconds(),
 		"goProcessCPUSeconds": (cpu1 - cpu0).Seconds(), "goProcessMaxRSSMiB": maxRSS >> 20, "goProcessFDsAtPeak": fdsPeak,
 		"connectorCPUSeconds": (ccpu1 - ccpu0).Seconds(), "connectorRSSMiB": crss >> 20,
 		"cpuMillisPer1000Operations": ((cpu1 - cpu0) + (ccpu1 - ccpu0)).Seconds() * 1e6 / float64(max(ops, 1)),

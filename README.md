@@ -166,30 +166,27 @@ reported, and a failure after the repeat fails the test.
 **Reference load (specification §10.2)**
 
 All four loads at the same time, on the real components (gateway, control plane on
-PostgreSQL, two relays, the release-built Rust connector), for 60 s —
+PostgreSQL, two relays, the release-built Rust connector), for 60 s, with the flows
+opened in a warm-up and held through it —
 [`TestReferenceLoad`](internal/lab/load_test.go):
 
 | Load | Target | Reached | p50 | p95 | p99 | Errors |
 |---|---:|---:|---:|---:|---:|---:|
-| HTTP through the gateway (TLS 1.3, route with a response schema) | 10,000/s | 10,005/s | 2.2 ms | 4.2 ms | 8.2 ms | 1 of ≈ 600,000 |
-| concurrent private flows (relay + connector) | 20,000 | 6,063 opened, all alive at the end ¹ | 94 ms | 131 ms | 147 ms | 0 |
-| new sessions (decision, grant, database record) | 200/s | 201/s | 48 ms | 76 ms | 120 ms | 0 |
+| HTTP through the gateway (TLS 1.3, route with a response schema) | 10,000/s | 10,004/s | 0.2 ms | 2.7 ms | 24 ms | 0 of ≈ 600,000 |
+| concurrent private flows (relay + connector) | 20,000 | 20,063 opened, all alive at the end | 26 ms | 54 ms | 104 ms | 0 |
+| new sessions (decision, grant, database record) | 200/s | 201/s | 19 ms | 238 ms | 654 ms | 0 |
 | policy size | 5,000 rules | released in 0.44 s | | | | |
 
-Resources: the test process (control plane, relays, gateway, application stand-in
-*and every load generator*) used 2.4 cores of 10 and at most 1.4 GiB; the connector
-used 0.2 cores and 71 MiB.
+The last of three runs in a row, which reached the same numbers, in a Linux virtual
+machine with 9 cores and 7 GiB on an Apple M5. Resources: the test process (control
+plane, relays, gateway, application stand-in *and every load generator*) used 2.6 cores
+and about 4 GiB; the connector about 370 MiB. Everything shares one machine, so
+this is what these components carry together there, not a capacity figure for a
+deployment.
 
 A million decisions take 0.4 to 1.9 processor seconds, depending on the kind, and
 17 to 19 when a service has 5,000 access rules and none fits (Apple M5, the decision
 alone; `go test -run '^$' -bench DecisionCost ./internal/decision`).
-
-¹ macOS loopback offers about 16,000 ephemeral ports and a flow takes two. The flow
-dimension at full size runs in the CI job *Reference load* on a 4-core Linux runner, with
-HTTP at 1,000/s and sessions at 50/s next to it: 19,871 flows opened within the 60 s
-window and all 19,871 alive at the end, connector at 367 MiB and 0.5 cores, each relay
-connection attached once. Sessions reached only 21/s there (p50 1.1 s): the control
-plane shares four cores with the relays, the gateway and every load generator.
 
 **Two hours under load** (CI workflow *soak*, 4-core Linux runner): 500 HTTP requests/s
 (3.6 million in total), 5,063 private flows held open for the whole two hours, 20 new
@@ -201,7 +198,8 @@ The reference load found defects that the functional tests did not, all fixed:
 - the gateway's default backend pool kept two idle connections and exhausted local ports under load;
 - the connector wrote its event counter with an fsync while holding its main lock, serialising every new flow (64 concurrent flow setups: 550 ms → 115 ms mean);
 - the relay dropped a connector — with all its flows — when a health check queued behind flows at the stream limit (`TestRelayKeepsABusyConnector`);
-- the connector's HTTP/2 server used library defaults meant for one client with a few requests (1,024 locally reset streams per connection lifetime, 20 streams reset before acceptance, ≈ 25 KB of small-frame overhead) and closed the relay connection with `ENHANCE_YOUR_CALM` under thousands of flows, cutting all of them.
+- the connector's HTTP/2 server used library defaults meant for one client with a few requests (1,024 locally reset streams per connection lifetime, 20 streams reset before acceptance, ≈ 25 KB of small-frame overhead) and closed the relay connection with `ENHANCE_YOUR_CALM` under thousands of flows, cutting all of them;
+- the control plane read the whole policy, a megabyte with 5,000 rules, from the database for every decision: under the full load it reached 45 sessions/s instead of 200 and everything together took more than twice the processor time (`TestDecisionsDoNotReadThePolicyAgain`).
 
 ## Console
 

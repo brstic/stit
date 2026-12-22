@@ -43,7 +43,10 @@ func (s *Server) emptyEngine(tenant, env string) *decision.Engine {
 	return &decision.Engine{Set: set, Ledger: s.ledger(), Clock: s.now}
 }
 
-// stable loads the released policy of an environment.
+// stable loads the released policy of an environment. Every decision asks for
+// it, so the source, which can be a megabyte, is read from the database only
+// when it was not compiled yet; the revision returned names the policy and
+// carries neither source nor author.
 func (s *Server) stable(tx store.Tx, tenant, env string) (*decision.Engine, *compile.Result, *store.Revision, error) {
 	ro, _, err := loadRollout(tx, env)
 	if err != nil {
@@ -52,12 +55,20 @@ func (s *Server) stable(tx store.Tx, tenant, env string) (*decision.Engine, *com
 	if ro.Stable == nil {
 		return nil, nil, nil, nil
 	}
-	rev, err := tx.GetRevisionNumber(env, ro.Stable.Number)
-	if err != nil {
-		return nil, nil, nil, err
+	named := &store.Revision{Tenant: tenant, Environment: env, Number: ro.Stable.Number, Hash: ro.Stable.Hash}
+	if s.engines.released(tenant, env, ro.Stable) == nil {
+		rev, err := tx.GetRevisionNumber(env, ro.Stable.Number)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if rev.Hash != ro.Stable.Hash {
+			return nil, nil, nil, fmt.Errorf("revision %d of %s/%s is not the one that was released", rev.Number, tenant, env)
+		}
+		named.Source = rev.Source
 	}
-	e, res, err := s.engineFor(tenant, env, rev)
-	return e, res, rev, err
+	e, res, err := s.engineFor(tenant, env, named)
+	named.Source = ""
+	return e, res, named, err
 }
 
 // ---- simulation ------------------------------------------------------------
