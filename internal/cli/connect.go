@@ -71,6 +71,28 @@ type forwarder struct {
 	ended chan string
 }
 
+// newForwarder makes the forwarder of a session the control plane has just
+// answered with. Without relays it uses the ones named in the answer.
+func newForwarder(e *Env, s *session, service string, key ed25519.PrivateKey, pool *x509.CertPool, answer map[string]any, relays []string) *forwarder {
+	if len(relays) == 0 {
+		relays = strs(answer, "relays")
+	}
+	return &forwarder{e: e, service: service, grant: str(answer, "grant"), audience: str(answer, "audience"), key: key, pool: pool, td: s.profile.TrustDomain,
+		relays: relays, conns: map[net.Conn]struct{}{}, ended: make(chan string, 1)}
+}
+
+// relayPool is the deployment CA, the only one a relay is believed under.
+func (s *session) relayPool() (*x509.CertPool, error) {
+	if s.profile.CA == "" || s.profile.TrustDomain == "" {
+		return nil, errors.New("the deployment CA is not known, so relays cannot be authenticated; run `stit login --trust trust.json` (or --ca)")
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM([]byte(s.profile.CA)) {
+		return nil, errors.New("the remembered CA certificate is not valid PEM")
+	}
+	return pool, nil
+}
+
 func (f *forwarder) track(c net.Conn, add bool) {
 	f.mu.Lock()
 	if add {
@@ -185,12 +207,9 @@ func connect(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if s.profile.CA == "" || s.profile.TrustDomain == "" {
-		return errors.New("the deployment CA is not known, so relays cannot be authenticated; run `stit login --trust trust.json` (or --ca)")
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM([]byte(s.profile.CA)) {
-		return errors.New("the remembered CA certificate is not valid PEM")
+	pool, err := s.relayPool()
+	if err != nil {
+		return err
 	}
 	key, err := s.deviceKey()
 	if err != nil {
@@ -214,11 +233,7 @@ func connect(e *Env, args []string) error {
 	}
 	sess := obj(out, "session")
 	id := str(sess, "id")
-	f := &forwarder{e: e, service: service, grant: str(out, "grant"), audience: str(out, "audience"), key: key, pool: pool, td: s.profile.TrustDomain,
-		relays: relays, conns: map[net.Conn]struct{}{}, ended: make(chan string, 1)}
-	if len(f.relays) == 0 {
-		f.relays = strs(out, "relays")
-	}
+	f := newForwarder(e, s, service, key, pool, out, relays)
 	if len(f.relays) == 0 {
 		return errors.New("the control plane named no relay; pass --relay HOST:PORT")
 	}

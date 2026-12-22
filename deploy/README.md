@@ -233,3 +233,22 @@ Every example in `config/` passes `<binary> --config <file> --check`
 
 Not executed: the other systemd units as they are shipped; systemd verifies
 them, no more.
+
+## Measuring availability
+
+The design target is that access works 99.95 % of the time in a region. Run an
+observer in each region, outside the hosts it watches:
+
+```sh
+stit availability watch --out checks.ndjson --every 1m --purpose maintenance orders-db
+stit availability report --days 30 --target 99.95 checks.ndjson
+```
+
+A check asks the control plane and opens a flow to the service through a relay.
+The observer signs in like anybody else and needs a policy that lets it in, a
+registered device, and something that renews its token file before it expires;
+give it an account of its own. A check that is refused to the observer itself
+says nothing about the system: it counts neither for nor against it. The report
+fails (exit code 1) when the target was missed, and also when less than 95 % of
+the period was measured. A relay that hangs instead of closing fails the check,
+because a user would be left waiting too.

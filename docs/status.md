@@ -373,7 +373,7 @@ helper modules.
 | Separate time of the command and confirmation of execution | implemented | `RevocationProgress.vue`, `GET /v1/revocations` |
 | Protection of the management channel from self-isolation | implemented | The management document and the `release_breaks_management` check; `TestReleaseThatBreaksManagementIsRefused`, `TestT11PolicyThatCutsManagementDoesNotSpread` |
 | Policies, releases, audit trail, instances | implemented | `PoliciesView.vue`, `ReleaseView.vue`, `AuditView.vue`, `InstancesView.vue` |
-| CLI | implemented | Commands `ca`, `keys`, `config`, `login`, `whoami`, `device`, `policy`, `approve`, `connect`, `sessions`, `revoke`, `instances`, `audit`; flags: `stit <command> --help` |
+| CLI | implemented | Commands `ca`, `keys`, `config`, `login`, `whoami`, `device`, `policy`, `approve`, `connect`, `sessions`, `revoke`, `instances`, `availability`, `audit`; flags: `stit <command> --help` |
 
 ## §10 Reliability and behaviour during failures
 
@@ -381,7 +381,7 @@ helper modules.
 
 | Specification item | Status | Evidence or reason |
 |---|---|---|
-| Regional access availability 99.95% | not implemented | There is no availability measurement. `TestT15ZoneOutageAccess` only shows that a synthetic session gets through when one of three zones disappears |
+| Regional access availability 99.95% | partial | `stit availability watch` asks the control plane and opens a flow through a relay at intervals, as a user would; `stit availability report` holds the record against the target and calls it not proven when less than 95 % of the period was measured ([availability.go](../internal/cli/availability.go), `TestAvailabilityIsNotClaimedWithoutMeasuring`). Tried on a local stack with a relay, the connector and the control plane stopped in turn. No region has been measured for a month, so the number itself is not shown. `TestT15ZoneOutageAccess` only shows that a synthetic session gets through when one of three zones disappears |
 | Added HTTP decision latency p95 up to 5 ms, p99 up to 15 ms | implemented | `TestAddedLatencyOfTheGateway` sends the same request to the same application straight and through the gateway, and fails above the limits: 0.19 ms added at p95 and 0.18 ms at p99 on one Mac over loopback (4,000 requests each way, a route without sign-in). Not measured on a network |
 | Local evaluation p99 up to 3 ms | implemented | `TestEvaluationLatency` fails above 3 ms (5,000 evaluations, one machine) |
 | Critical revocation p99 up to 10 s | implemented | `TestRevocationReachesTheFlowInTime`: 200 revocations, from the operator's request to the end of the open flow at the client; p50 95 ms, p99 127 ms on one Mac with everything on loopback. The time a real network adds is not in it |
