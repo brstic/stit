@@ -502,6 +502,7 @@ jobs:
       - run: CGO_ENABLED=0 go build -o /tmp/stit ./cmd/stit
       - run: sudo STIT=/tmp/stit scripts/unit-systemd.sh
       - run: sudo STIT=/tmp/stit scripts/site-firewall.sh
+      - run: sudo scripts/control-priority.sh
 
   key-recovery:
     name: Key drills (every key replaced; a new CA on the same database)

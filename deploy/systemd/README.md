@@ -269,6 +269,30 @@ stit-control --probe http://127.0.0.1:8081/readyz # if health.listen is set (exi
 Every Go unit runs `<binary> --check` before starting, so a configuration
 error shows up as a failed `ExecStartPre` with the reason in the journal.
 
+### Priority of the control channel
+
+Revocations travel over the control channel. When the line of a host is full of
+flows, uploads or a backup, they wait in the same queue. On the hosts of the
+control plane and of the connectors:
+
+```sh
+install -D -m 755 deploy/host/control-priority.sh /usr/local/libexec/stit/control-priority.sh
+install -m 644 deploy/systemd/stit-control-priority@.service /etc/systemd/system/
+printf 'MBIT=900\nPORT=9443\n' > /etc/stit/control-priority-eth0.env
+systemctl enable --now stit-control-priority@eth0
+```
+
+A tenth of the line is then the control channel's whenever it needs it, and up to
+a quarter when the line is free. `MBIT` must be a little below what the line
+really carries, otherwise the queue forms in a router further on and nothing is
+gained. The rule orders what leaves this host; the other direction is ordered on
+the other end. It replaces the interface's root queueing discipline, so do not use
+it where you shape traffic yourself.
+
+[control-priority.sh](../../scripts/control-priority.sh) measures it on a line of
+20 Mbit/s filled by eight transfers: a short exchange takes 890 ms (median)
+without the rule and 0.1 ms with it, while the line stays at 17-18 Mbit/s.
+
 ### Certificate rotation
 
 Certificates live at most 30 days. Write the new `.crt` and `.key` in place

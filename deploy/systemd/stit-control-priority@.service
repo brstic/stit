@@ -1,0 +1,30 @@
+# Keeps a part of the line behind an interface for the control channel, over
+# which revocations travel (deploy/host/control-priority.sh). The instance is
+# the interface; /etc/stit/control-priority-%i.env holds two numbers:
+#   MBIT=900     a little below what the line carries away from this host
+#   PORT=9443    the port of the control plane's instance API
+[Unit]
+Description=STIT priority of the control channel on %I
+BindsTo=sys-subsystem-net-devices-%i.device
+After=sys-subsystem-net-devices-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/stit/control-priority-%i.env
+ExecStart=/usr/local/libexec/stit/control-priority.sh start %I ${MBIT} ${PORT}
+# Fails when the interface itself is gone, and its queue with it.
+ExecStop=-/usr/local/libexec/stit/control-priority.sh stop %I
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
