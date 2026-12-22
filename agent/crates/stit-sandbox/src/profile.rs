@@ -22,6 +22,7 @@ pub const REQ_NO_NEW_PRIVS: &str = "no_new_privs";
 pub const REQ_LANDLOCK: &str = "landlock";
 pub const REQ_LANDLOCK_NET: &str = "landlock_net";
 pub const REQ_SECCOMP: &str = "seccomp";
+pub const REQ_NO_EXEC_MEMORY: &str = "no_exec_memory";
 
 fn null_default<'de, D, T>(d: D) -> Result<T, D::Error>
 where
@@ -71,6 +72,14 @@ pub struct Profile {
         skip_serializing_if = "Option::is_none"
     )]
     pub seccomp: Option<Seccomp>,
+    /// No memory that is writable and executable, and none that becomes
+    /// executable later. Off for runtimes that compile code as they run.
+    #[serde(
+        default,
+        deserialize_with = "null_default",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub deny_executable_memory: bool,
     #[serde(
         default,
         deserialize_with = "strict::nested_object",
@@ -246,6 +255,11 @@ impl Profile {
         unconfigured(REQ_LANDLOCK_NET, self.net.is_some(), "\"net\" section")?;
         unconfigured(REQ_MICROVM, self.fs.is_some(), "\"fs\" section")?;
         unconfigured(REQ_SECCOMP, self.seccomp.is_some(), "\"seccomp\" section")?;
+        unconfigured(
+            REQ_NO_EXEC_MEMORY,
+            self.deny_executable_memory,
+            "\"denyExecutableMemory\"",
+        )?;
         Ok(())
     }
 
@@ -507,6 +521,7 @@ mod tests {
             (r#"{"require":["landlock"]}"#, "\"fs\" or \"net\""),
             (r#"{"require":["landlock_net"],"fs":{}}"#, "\"net\" section"),
             (r#"{"require":["seccomp"]}"#, "\"seccomp\" section"),
+            (r#"{"require":["no_exec_memory"]}"#, "denyExecutableMemory"),
         ] {
             let err = Profile::parse(doc.as_bytes()).unwrap_err();
             assert!(err.contains(needle), "{doc}: {err}");

@@ -17,7 +17,7 @@ spec:
     execute: [/usr/sbin/php-fpm, /usr/bin/php]
     connectTcpPorts: [8443, 9443]
     bindTcpPorts: [9000]
-    limits: {memoryMiB: 512, cpuPercent: 200, maxProcesses: 64, maxOpenFiles: 1024, maxFileMiB: 64, logMiB: 100, diskMiB: 2048}
+    limits: {memoryMiB: 512, cpuPercent: 200, maxProcesses: 64, maxOpenFiles: 1024, maxFileMiB: 64, logMiB: 100}
     allowJit: true
     envAllow: [PATH, LANG, APP_ENV]
   holds:

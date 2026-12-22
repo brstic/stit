@@ -1,6 +1,6 @@
 //! Applies a resolved [`Plan`] to the current process, in the order fixed by
-//! contracts §7.1: identity, resource limits, `no_new_privs`, Landlock,
-//! seccomp. (Environment filtering happens at `execve`.)
+//! contracts §7.1: identity, resource limits, `no_new_privs`, executable
+//! memory, Landlock, seccomp. (Environment filtering happens at `execve`.)
 //!
 //! Every step either takes full effect or returns an error naming the
 //! mechanism; the caller must then refuse to start the workload.
@@ -24,7 +24,9 @@ pub struct ApplyError {
 pub fn apply(plan: &Plan, exec_targets: &[PathBuf]) -> Result<Vec<String>, ApplyError> {
     use crate::bpf;
     use crate::elf;
-    use crate::profile::{REQ_LANDLOCK, REQ_NO_NEW_PRIVS, REQ_RLIMITS, REQ_SECCOMP, REQ_USER};
+    use crate::profile::{
+        REQ_LANDLOCK, REQ_NO_EXEC_MEMORY, REQ_NO_NEW_PRIVS, REQ_RLIMITS, REQ_SECCOMP, REQ_USER,
+    };
     use crate::sys::linux::{self, Resource};
     use crate::syscalls;
     use std::path::Path;
@@ -60,6 +62,10 @@ pub fn apply(plan: &Plan, exec_targets: &[PathBuf]) -> Result<Vec<String>, Apply
 
     if plan.no_new_privs {
         linux::set_no_new_privs().map_err(|e| fail(REQ_NO_NEW_PRIVS, e.to_string()))?;
+    }
+
+    if plan.no_exec_memory {
+        linux::deny_exec_memory().map_err(|e| fail(REQ_NO_EXEC_MEMORY, e.to_string()))?;
     }
 
     if let Some(ll) = &plan.landlock {
@@ -126,6 +132,7 @@ pub fn detect() -> crate::plan::HostCaps {
         let (euid, egid) = unix::effective_ids();
         crate::plan::HostCaps {
             no_new_privs: linux::no_new_privs_supported(),
+            no_exec_memory: linux::exec_memory_denial_supported(),
             landlock_abi: linux::landlock_abi(),
             seccomp: linux::seccomp_supported(),
             arch: crate::syscalls::native(),

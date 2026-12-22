@@ -177,7 +177,8 @@ proxy and the control plane's instance API under its own identity.
 **Controls.**
 
 - The sandbox launcher applies `no_new_privs`, Landlock (files and TCP ports),
-  a seccomp deny list, resource limits and a dedicated user
+  a seccomp deny list, a ban on executable memory for runtimes without a JIT,
+  resource limits and a dedicated user
   ([`stit-sandbox`](../agent/crates/stit-sandbox/src)). If a required mechanism
   is missing, the process is not started (exit code 78). Proof:
   `t04_profile_alone_keeps_a_taken_over_process_inside_its_own_application`,

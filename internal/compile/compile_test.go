@@ -68,6 +68,14 @@ func TestSandboxArtefacts(t *testing.T) {
 	if p.Limits.MemoryBytes != 512<<20 || p.User.UID != 2001 || len(p.Seccomp.Deny) < 20 {
 		t.Fatalf("profile: %+v", p)
 	}
+	if raw, _ := json.Marshal(p); p.DenyExecutableMemory || strings.Contains(string(raw), "denyExecutableMemory") {
+		t.Fatal("a runtime with a JIT must keep executable memory, and its profile must stay readable to older launchers")
+	}
+	strict := *shop
+	strict.Spec.Sandbox.AllowJIT = false
+	if !sandbox.ForWorkload(&strict).DenyExecutableMemory {
+		t.Fatal("no ban on executable memory without a JIT")
+	}
 	for _, s := range p.Seccomp.Deny {
 		if s == "memfd_create" {
 			t.Fatal("memfd_create denied although the runtime needs a JIT")

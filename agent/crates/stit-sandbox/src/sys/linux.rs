@@ -48,6 +48,34 @@ pub fn set_no_new_privs() -> io::Result<()> {
     Ok(())
 }
 
+// linux/prctl.h; since Linux 6.3.
+const PR_SET_MDWE: libc::c_int = 65;
+const PR_GET_MDWE: libc::c_int = 66;
+const PR_MDWE_REFUSE_EXEC_GAIN: c_ulong = 1;
+
+/// True when the kernel can refuse executable memory (`PR_SET_MDWE`).
+pub fn exec_memory_denial_supported() -> bool {
+    // SAFETY: PR_GET_MDWE takes no pointers.
+    unsafe { libc::prctl(PR_GET_MDWE, ZERO, ZERO, ZERO, ZERO) >= 0 }
+}
+
+/// From here on no mapping of this process, its children and the programs
+/// they execute can be writable and executable at once, or become executable
+/// after it was made. Cannot be taken back.
+pub fn deny_exec_memory() -> io::Result<()> {
+    // SAFETY: PR_SET_MDWE takes integer arguments only.
+    if unsafe { libc::prctl(PR_SET_MDWE, PR_MDWE_REFUSE_EXEC_GAIN, ZERO, ZERO, ZERO) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: as above.
+    if unsafe { libc::prctl(PR_GET_MDWE, ZERO, ZERO, ZERO, ZERO) } & 1 != 1 {
+        return Err(io::Error::other(
+            "the ban on executable memory did not stick",
+        ));
+    }
+    Ok(())
+}
+
 /// True when seccomp filter mode with `SECCOMP_RET_ERRNO` is available.
 pub fn seccomp_supported() -> bool {
     let action: u32 = RET_ERRNO;

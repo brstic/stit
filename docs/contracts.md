@@ -548,12 +548,19 @@ Produced by the control plane from a `Workload` policy; consumed by
 
 `stit-sandbox run --profile <file> -- <command> [args…]` applies, in order:
 optional uid/gid switch (only when started as root), environment filtering,
-resource limits, `no_new_privs`, Landlock file system and TCP port rules, the
-seccomp deny list (`EPERM`), then `execve`. If a mechanism listed in `require`
+resource limits, `no_new_privs`, the ban on executable memory, Landlock file
+system and TCP port rules, the seccomp deny list (`EPERM`), then `execve`. If a mechanism listed in `require`
 is not available on this kernel the launcher **does not start the workload**:
 it prints `{"active": false, "missing": […]}` and exits with status 78. It
 never falls back to a weaker profile silently. `stit-sandbox check --profile`
 reports the same structure without running anything.
+
+**`denyExecutableMemory`** is `true` for every workload without `allowJit` and
+left out otherwise. No memory of the process, its children and the programs they
+execute can then be writable and executable at once, or become executable later
+(`PR_SET_MDWE`, Linux 6.3). On an older kernel the workload starts, but the
+profile reports `no_exec_memory` as missing and does not count as active; with
+`no_exec_memory` in `require` it does not start.
 
 **`microvm`.** The command runs in a Firecracker machine of its own, without a
 network device, whose disk holds the paths in `fs` and nothing else; the rest of

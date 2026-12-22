@@ -344,6 +344,54 @@ fn no_new_privs_seccomp_and_rlimits_are_visible_to_the_workload() {
 }
 
 #[test]
+fn a_workload_cannot_make_memory_executable() {
+    let caps = detect();
+    require!(caps.no_exec_memory, "PR_SET_MDWE");
+    let python = "/usr/bin/python3";
+    require!(std::path::Path::new(python).exists(), "python3");
+    let dir = Scratch::new("mdwe");
+    // The ban has to outlive two execve calls: the shell and the interpreter.
+    let script = r#"
+import ctypes, mmap
+def attempt(name, f):
+    try:
+        f()
+        print(name, "allowed")
+    except PermissionError:
+        print(name, "denied")
+def later():
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.mmap.restype = ctypes.c_void_p
+    libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t] + [ctypes.c_int] * 3 + [ctypes.c_long]
+    libc.mprotect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+    at = libc.mmap(None, 4096, 3, 0x22, -1, 0)
+    if libc.mprotect(at, 4096, 5) != 0:
+        raise PermissionError(ctypes.get_errno())
+attempt("at once", lambda: mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC))
+attempt("later", later)
+attempt("data", lambda: mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE))
+"#;
+    let script = dir.write("try.py", script);
+    let command = format!("{python} {}; exit $?", script.to_str().unwrap());
+    let with = dir.write(
+        "with.json",
+        r#"{"workload":"w","require":["no_new_privs","no_exec_memory"],"denyExecutableMemory":true}"#,
+    );
+    let r = run(&with, &["/bin/sh", "-c", &command], &[]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert_eq!(r.stdout, "at once denied\nlater denied\ndata allowed\n");
+
+    // Control: a runtime with a JIT keeps its executable memory.
+    let without = dir.write(
+        "without.json",
+        r#"{"workload":"w","require":["no_new_privs"]}"#,
+    );
+    let r = run(&without, &["/bin/sh", "-c", &command], &[]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert_eq!(r.stdout, "at once allowed\nlater allowed\ndata allowed\n");
+}
+
+#[test]
 fn seccomp_denied_calls_fail_with_eperm() {
     let caps = detect();
     require!(caps.seccomp && caps.arch.is_some(), "seccomp");

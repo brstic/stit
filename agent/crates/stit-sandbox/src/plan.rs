@@ -12,8 +12,8 @@
 //!   skipped.
 
 use crate::profile::{
-    Fs, Limits, Net, Profile, REQ_LANDLOCK, REQ_LANDLOCK_NET, REQ_NO_NEW_PRIVS, REQ_RLIMITS,
-    REQ_SECCOMP, REQ_USER, REQ_USER_ALIAS,
+    Fs, Limits, Net, Profile, REQ_LANDLOCK, REQ_LANDLOCK_NET, REQ_NO_EXEC_MEMORY, REQ_NO_NEW_PRIVS,
+    REQ_RLIMITS, REQ_SECCOMP, REQ_USER, REQ_USER_ALIAS,
 };
 use crate::syscalls::{Arch, Lookup};
 
@@ -25,6 +25,8 @@ pub const LANDLOCK_ABI_NET: u32 = 4;
 pub struct HostCaps {
     /// `PR_SET_NO_NEW_PRIVS` is supported.
     pub no_new_privs: bool,
+    /// `PR_SET_MDWE` is supported (Linux 6.3).
+    pub no_exec_memory: bool,
     /// Landlock ABI version, 0 when unavailable.
     pub landlock_abi: u32,
     /// seccomp filter mode is supported.
@@ -45,6 +47,7 @@ impl HostCaps {
     pub fn none() -> Self {
         HostCaps {
             no_new_privs: false,
+            no_exec_memory: false,
             landlock_abi: 0,
             seccomp: false,
             arch: None,
@@ -72,6 +75,7 @@ pub struct Plan {
     pub switch_user: Option<(u32, u32)>,
     pub rlimits: Option<Limits>,
     pub no_new_privs: bool,
+    pub no_exec_memory: bool,
     pub landlock: Option<LandlockPlan>,
     /// Denied system call numbers; `Some(vec![])` still installs the
     /// architecture and x32 guards.
@@ -114,6 +118,9 @@ impl Plan {
         if self.no_new_privs {
             out.push(REQ_NO_NEW_PRIVS);
         }
+        if self.no_exec_memory {
+            out.push(REQ_NO_EXEC_MEMORY);
+        }
         if let Some(l) = &self.landlock {
             if l.fs.is_some() {
                 out.push(REQ_LANDLOCK);
@@ -129,11 +136,12 @@ impl Plan {
     }
 }
 
-const KNOWN_TOKENS: [&str; 7] = [
+const KNOWN_TOKENS: [&str; 8] = [
     REQ_USER,
     REQ_USER_ALIAS,
     REQ_RLIMITS,
     REQ_NO_NEW_PRIVS,
+    REQ_NO_EXEC_MEMORY,
     REQ_LANDLOCK,
     REQ_LANDLOCK_NET,
     REQ_SECCOMP,
@@ -180,7 +188,20 @@ pub fn resolve(profile: &Profile, caps: &HostCaps) -> Plan {
         );
     }
 
-    // 4. Landlock
+    // 4. executable memory
+    if profile.deny_executable_memory {
+        if caps.no_exec_memory {
+            plan.no_exec_memory = true;
+        } else {
+            unavailable(
+                &mut plan,
+                REQ_NO_EXEC_MEMORY.into(),
+                profile.requires(REQ_NO_EXEC_MEMORY),
+            );
+        }
+    }
+
+    // 5. Landlock
     let want_fs = profile.fs.is_some();
     let want_net = profile.net.is_some();
     if want_fs || want_net {
@@ -207,7 +228,7 @@ pub fn resolve(profile: &Profile, caps: &HostCaps) -> Plan {
         }
     }
 
-    // 5. seccomp
+    // 6. seccomp
     if let Some(sc) = &profile.seccomp {
         match caps.arch.filter(|_| caps.seccomp) {
             Some(arch) => {
@@ -229,7 +250,7 @@ pub fn resolve(profile: &Profile, caps: &HostCaps) -> Plan {
         }
     }
 
-    // 6. requirement tokens this build does not know cannot be satisfied.
+    // 7. requirement tokens this build does not know cannot be satisfied.
     for token in &profile.require {
         if !KNOWN_TOKENS.contains(&token.as_str()) {
             plan.missing.push(token.clone());
@@ -248,6 +269,7 @@ mod tests {
     fn linux(abi: u32, euid: u32) -> HostCaps {
         HostCaps {
             no_new_privs: true,
+            no_exec_memory: true,
             landlock_abi: abi,
             seccomp: true,
             arch: Some(&X86_64),
@@ -515,6 +537,21 @@ mod tests {
         let plan = resolve(&p, &caps);
         assert!(!plan.blocked());
         assert_eq!(plan.skipped, ["seccomp"]);
+    }
+
+    #[test]
+    fn executable_memory() {
+        let wanted = profile(r#"{"denyExecutableMemory":true}"#);
+        assert!(resolve(&wanted, &linux(4, 0)).no_exec_memory);
+        assert!(!resolve(&profile("{}"), &linux(4, 0)).no_exec_memory);
+        // An older kernel: said aloud, and blocking only when required.
+        let mut old = linux(4, 0);
+        old.no_exec_memory = false;
+        let plan = resolve(&wanted, &old);
+        assert!(!plan.blocked() && !plan.active());
+        assert_eq!(plan.skipped, ["no_exec_memory"]);
+        let required = profile(r#"{"require":["no_exec_memory"],"denyExecutableMemory":true}"#);
+        assert_eq!(resolve(&required, &old).missing, ["no_exec_memory"]);
     }
 
     #[test]

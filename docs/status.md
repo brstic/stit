@@ -36,8 +36,8 @@ Parts that exist only as a library with tests, without a binary that runs
 them: the direct path probe ([internal/pathprobe](../internal/pathprobe/), used
 only by test T02) and the generator for the Kubernetes NetworkPolicy ([internal/sandbox](../internal/sandbox/)). The nftables chains
 are applied by the host agent (`network.apply`). Sending
-revocation notices through the relay (`Relay.Broadcast`) has no caller;
-revocation reaches the connector only through sync. The anomaly detector
+revocation notices through the relay (`Relay.Broadcast`) has no caller, on
+purpose (§7): revocation reaches the connector through sync. The anomaly detector
 receives only the `refused` metric. The egress proxy runs as
 [`stit-egress`](../cmd/stit-egress/).
 
@@ -183,12 +183,12 @@ given here.
 | The "isolated" profile | partial | Landlock (files and TCP ports), seccomp deny list, rlimits, dedicated user ([stit-sandbox](../agent/crates/stit-sandbox/)); `linux_enforcement.rs`, `t04_takeover.rs`. Rootless container, gVisor and a separate network do not exist |
 | The "ephemeral" profile (`ephemeral`) | implemented | A Firecracker machine per job, without a network, with the rest of the profile applied inside ([vm.rs](../agent/crates/stit-sandbox/src/vm.rs), [ADR 0013](adr/0013-ephemeral-profile-in-a-microvm.md)); run with real KVM in CI ([microvm.rs](../agent/crates/stit-sandbox/tests/microvm.rs)). x86-64 only was tested; Firecracker's jailer is not used |
 | Limits on processes, memory, files | implemented | rlimits in the launcher; `no_new_privs_seccomp_and_rlimits_are_visible_to_the_workload` |
-| Limits on CPU, logs and disk space | partial | `cpuPercent` is enforced only by the generated systemd unit. `logMiB` there turns on a fixed limit on the rate of log lines, not on their size. `diskMiB` is enforced nowhere |
+| Limits on CPU, logs and disk space | partial | `cpuPercent` is enforced only by the generated systemd unit. `logMiB` there turns on a fixed limit on the rate of log lines, not on their size. `diskMiB` is enforced nowhere, and the policy check says so (`limit_not_enforced`) |
 | If a required capability is not available, the profile is not active | implemented | Exit status 78 and `{"active": false, "missing": [...]}`; `contract_profile_is_refused_with_every_mechanism_missing`, `an_unknown_requirement_is_never_satisfied` |
 | eBPF monitoring of processes and connections | not implemented | The agent only reports `bpfLsm` as a kernel capability ([caps.rs](../agent/crates/stit-agent/src/inventory/caps.rs)) |
 | Isolation evidence from inside, with the application's identity | implemented | `stit-sandbox probe`, wrapped as evidence in [stit-agent/src/evidence.rs](../agent/crates/stit-agent/src/evidence.rs); `lying_launcher_does_not_pass` |
 | PHP-FPM: independent pools and sockets | partial | The `php-fpm` runtime is known to the validator; T04 shows that dedicated users close another application's Unix socket (`t04_dedicated_users_close_another_applications_unix_socket`). STIT does not generate the pool configuration |
-| Node.js and JVM: a separate profile because of JIT | partial | `allowJit` turns off `MemoryDenyWriteExecute` in the generated unit. The launcher has no ban on executable memory |
+| Node.js and JVM: a separate profile because of JIT | implemented | Without `allowJit` neither the generated unit (`MemoryDenyWriteExecute`) nor the launcher (`PR_SET_MDWE`, Linux 6.3) lets a process make memory executable; `a_workload_cannot_make_memory_executable`. On an older kernel the launcher reports the profile as not active |
 | Python worker with a single job | partial | The `report-worker` example in [examples/workshop](../examples/workshop/target/); a job dispatcher does not exist |
 | Thin libraries for PHP, TypeScript, Go, Python, Java, .NET | implemented | Go ([internal/grant](../internal/grant/), [internal/tunnel](../internal/tunnel/)) and Python, TypeScript, PHP, Java and .NET ([clients/](../clients/)); each one's proof for the golden vector is byte-identical to Go's, and each is tested in CI against a recording server |
 

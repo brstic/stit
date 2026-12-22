@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,7 +36,7 @@ var KnownChecks = map[string]bool{
 
 // Sandbox mechanisms a profile can require.
 var KnownMechanisms = map[string]bool{
-	"no_new_privs": true, "rlimits": true, "landlock": true, "landlock_net": true,
+	"no_new_privs": true, "no_exec_memory": true, "rlimits": true, "landlock": true, "landlock_net": true,
 	"seccomp": true, "dedicated_user": true, "microvm": true,
 }
 
@@ -432,8 +433,14 @@ func (c *compiler) workload(ref string, w *Workload) {
 	if sb.User != nil && (sb.User.UID <= 0 || sb.User.GID <= 0) {
 		c.err("forbidden_root", ref, "sandbox.user must be a dedicated non-root account")
 	}
+	if sb.AllowJIT && slices.Contains(sb.Require, "no_exec_memory") {
+		c.err("invalid_value", ref, "sandbox.require no_exec_memory contradicts allowJit")
+	}
+	if sb.Limits.DiskMiB > 0 {
+		c.warn("limit_not_enforced", ref, "nothing enforces limits.diskMiB; give the writable directories a file system or a quota of that size")
+	}
 	if !sb.AllowJIT && (sp.Runtime == "node" || sp.Runtime == "jvm") {
-		c.warn("jit_runtime_without_jit", ref, "runtime %s compiles code at run time; a strict ban on executable memory will break it, set allowJit or accept the compatibility cost", sp.Runtime)
+		c.warn("jit_runtime_without_jit", ref, "runtime %s compiles code at run time; the ban on executable memory will break it; set allowJit", sp.Runtime)
 	}
 	if sp.Profile == "ephemeral" && (sp.Runtime == "php-fpm" || sp.Runtime == "jvm") {
 		c.warn("ephemeral_long_running", ref, "the ephemeral profile is meant for short jobs, not long running %s services", sp.Runtime)

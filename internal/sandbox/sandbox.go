@@ -24,6 +24,9 @@ type Profile struct {
 	Limits   Limits   `json:"limits"`
 	Seccomp  Seccomp  `json:"seccomp"`
 	Env      Env      `json:"env"`
+	// DenyExecutableMemory is left out when it is off, so that a launcher
+	// that does not know it still takes the profile of a workload with a JIT.
+	DenyExecutableMemory bool `json:"denyExecutableMemory,omitempty"`
 }
 
 type User struct {
@@ -111,6 +114,8 @@ func ForWorkload(w *policy.Workload) Profile {
 		},
 		Seccomp: Seccomp{Deny: deny},
 		Env:     Env{Allow: emptyIfNil(sb.EnvAllow), Set: map[string]string{}},
+
+		DenyExecutableMemory: !sb.AllowJIT,
 	}
 	if p.Limits.MaxOpenFiles == 0 {
 		p.Limits.MaxOpenFiles = 1024

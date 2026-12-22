@@ -176,6 +176,7 @@ func TestRejections(t *testing.T) {
 		{"no limits", "missing_limits", strings.Replace(base, "limits: {memoryMiB: 128, maxProcesses: 8}", "limits: {memoryMiB: 0, maxProcesses: 0}", 1)},
 		{"run as root", "forbidden_root", strings.Replace(base, "sandbox:\n    readOnly", "sandbox:\n    user: {uid: 0, gid: 0}\n    readOnly", 1)},
 		{"ports in a virtual machine", "microvm_no_network", strings.Replace(base, "sandbox:\n    readOnly", "sandbox:\n    require: [no_new_privs, microvm]\n    connectTcpPorts: [443]\n    readOnly", 1)},
+		{"executable memory both ways", "invalid_value", strings.Replace(base, "sandbox:\n    readOnly", "sandbox:\n    require: [no_new_privs, no_exec_memory]\n    allowJit: true\n    readOnly", 1)},
 		{"floating image tag", "invalid_value", strings.Replace(base, "sha256:aa11bb22cc33dd44ee55ff660718293a4b5c6d7e8f90a1b2c3d4e5f60718293a", "latest", 1)},
 		{"wildcard principal", "forbidden_wildcard_principal", strings.Replace(base, `principals: ["group:dba"]`, `principals: ["any-authenticated"]`, 1)},
 		{"critical without device", "critical_requires_device", strings.Replace(base, "requireDevice: true, ", "", 1)},
