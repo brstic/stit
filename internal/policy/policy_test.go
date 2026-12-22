@@ -48,7 +48,7 @@ func TestTargetExampleCompilesClean(t *testing.T) {
 			t.Errorf("unexpected error: %s", i)
 		}
 	}
-	if len(set.Services) != 5 || len(set.Workloads) != 3 || len(set.Operations) != 9 || len(set.Access) != 4 || len(set.Egress) != 3 || len(set.Denies) != 2 || len(set.Routes) != 1 {
+	if len(set.Services) != 5 || len(set.Workloads) != 3 || len(set.Operations) != 10 || len(set.Access) != 4 || len(set.Egress) != 3 || len(set.Denies) != 2 || len(set.Routes) != 1 {
 		t.Fatalf("set sizes: %d services %d workloads %d ops %d access %d egress %d denies %d routes",
 			len(set.Services), len(set.Workloads), len(set.Operations), len(set.Access), len(set.Egress), len(set.Denies), len(set.Routes))
 	}

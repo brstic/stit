@@ -41,7 +41,7 @@ func TestSourceAndContent(t *testing.T) {
 	}
 	raw, _ := json.Marshal(res.Content)
 	set, c, err := FromContent("workshop", "production", raw)
-	if err != nil || len(set.Operations) != 9 || c.Source == "" {
+	if err != nil || len(set.Operations) != 10 || c.Source == "" {
 		t.Fatalf("round trip: %v", err)
 	}
 	if _, _, err := FromContent("other", "production", raw); err == nil {

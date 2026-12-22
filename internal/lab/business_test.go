@@ -657,6 +657,17 @@ func (f *flaky) Lookup(ctx context.Context, tenant, purchase, right string) (*br
 	return f.inner.Lookup(ctx, tenant, purchase, right)
 }
 
+func (f *flaky) Revoke(ctx context.Context, refund, right string) (string, error) {
+	if f.take(&f.failBefore) {
+		return "", broker.ErrSignerDown
+	}
+	out, err := f.inner.Revoke(ctx, refund, right)
+	if err == nil && f.take(&f.failAfter) {
+		return "", broker.ErrSignerDown
+	}
+	return out, err
+}
+
 func issue(user, purchase string) Op {
 	return Op{Workload: "shop-web", User: user, Operation: "license.issue", ResourceType: "purchase", ResourceID: purchase, Intent: "issue-" + purchase}
 }

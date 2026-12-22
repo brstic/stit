@@ -212,7 +212,7 @@ given here.
 
 | Specification item | Status | Evidence or reason |
 |---|---|---|
-| The broker accepts only named operations | implemented | `Register` in [internal/broker/broker.go](../internal/broker/broker.go). Operations: `order.read`, `order.search`, `order.refund`, `report.generate`, `mail.send`, `export.create`, `export.read`, `license.issue` |
+| The broker accepts only named operations | implemented | `Register` in [internal/broker/broker.go](../internal/broker/broker.go). Operations: `order.read`, `order.search`, `order.refund`, `report.generate`, `mail.send`, `export.create`, `export.read`, `license.issue`, `license.revoke` |
 | The broker finds the actual resource itself | implemented | `Load` in the operation definition; `TestT05ForeignDataNeverLeaves` |
 | Example A — reading an order | implemented | [internal/broker/orders.go](../internal/broker/orders.go); `TestReadOwnOrder`, `TestT05ForeignDataNeverLeaves` |
 | The same rule for cache, pool and search | implemented | `TestT05ForeignDataNeverLeaves` (cache), `TestT05PoolKeepsOrganisationsApart` (pool, requires PostgreSQL) |
@@ -221,7 +221,7 @@ given here.
 | The signer itself checks the entitlement from an independent confirmation | implemented | [internal/broker/licsigner.go](../internal/broker/licsigner.go), `cmd/stit-license-signer`; payment confirmation of type `stit-payment+jwt` |
 | An HSM keeps the key | implemented | The licence signer's, the control plane's and the cosigner's keys can stay in a PKCS#11 device behind `stit-hsm` ([hsm/](../hsm/), a separate module; contracts §15; `TestControlPlaneKeysInTheDevice`, `TestOnlyNamedUsersReachAKey`, against SoftHSM) or in HashiCorp Vault's transit engine ([internal/keys/vault.go](../internal/keys/vault.go), `TestControlPlaneKeysInVault`). No hardware device has been tried |
 | Interruption between signing and writing: reconciliation by stable ID | implemented | `TestT14ReconciliationFinishesWithoutSigning` |
-| A refund opens a revocation procedure | partial | The message `license.revocation_opened` goes to the outbox. The rest of the procedure is not implemented |
+| A refund opens a revocation procedure | implemented | A refund opens a case, also when it arrives while the licence is being issued; a person decides once (`license.revoke`); the signer revokes only against the ledger's signed refund and returns a signed list for products without a connection (contracts §11.5; `TestARefundedLicenceIsRevokedByAPerson`, `TestARefundDuringIssuanceOpensTheCase`, `TestAnInterruptedRevocationIsFinishedByTheSameDecision`). Delivering the list to the products is the deployment's matter |
 | Databases, level 1: TCP tunnel and the existing DB role | implemented | `TestT16NormalFlows` (PostgreSQL through the tunnel when the database is available) |
 | Databases, level 2: protocol proxy | implemented (PostgreSQL) | `stit-sqlproxy` ([sqlproxy/](../sqlproxy/), a separate module; contracts §14): `spec.sql` of a service allows groups of statements, decided with PostgreSQL's own parser over the whole tree, and bounds rows, bytes and time; the database repeats read only and the timeout. Tested against PostgreSQL (`TestReadingSessionReadsAndNothingElse`, `TestVolumeIsBounded`, `TestSessionsLiveUnderTheirRule`). The rule applies per service, not per person: the tunnel does not tell the proxy who the session belongs to. MySQL and Redis have no proxy |
 | Databases, level 3: business operation broker | implemented | [internal/broker](../internal/broker/) |

@@ -20,6 +20,7 @@ spec:
   workload: orders-api
   allow:
     - {service: orders-broker}
+    - {service: license-broker, purpose: "decisions about refunded licences"}
 ---
 apiVersion: stit/v1
 kind: EgressPolicy

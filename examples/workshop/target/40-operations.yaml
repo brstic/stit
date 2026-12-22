@@ -89,6 +89,22 @@ spec:
   binding: true
   onDependencyFailure: deny
 ---
+# A refunded purchase leaves its licence for a person to decide about: revoke
+# it or let it stay. The signer revokes only what the ledger says was refunded.
+apiVersion: stit/v1
+kind: OperationPolicy
+metadata: {tenant: workshop, environment: production, name: revoke-license}
+spec:
+  workload: orders-api
+  principal: role:support-lead
+  operation: license.revoke
+  resource: purchase
+  checks: [tenant_matches_verified_identity, payment_confirmed]
+  grant: {audience: license-broker, ttlSeconds: 60, maxUses: 1, bindToClientKey: true}
+  budgets: {principalPerMinute: 10, tenantPerMinute: 60}
+  binding: true
+  onDependencyFailure: deny
+---
 apiVersion: stit/v1
 kind: OperationPolicy
 metadata: {tenant: workshop, environment: production, name: refund-order}

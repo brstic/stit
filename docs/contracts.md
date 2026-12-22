@@ -1034,6 +1034,7 @@ effect is not a replay. It goes through the checks and ends in
 Operations registered in the tree: `order.read`, `order.search`,
 `report.generate`, `order.refund`, `mail.send` and `export.create` (binding,
 replay as above), `export.read` (§11.5, §11.6),
+`license.revoke` (binding, replay as above, §11.5),
 `license.issue` (binding). `license.issue` has no intent-keyed replay: its
 uniqueness is the purchase item and right, and a repeated call for a purchase
 that already has a licence returns the same licence with `"replayed": true`
@@ -1083,6 +1084,9 @@ The values come from the purchase record, not from the notification.
 | `POST /v1/entitlements` body `{"payment": "<jws>", "right": "use"}` | `200` `{"entitlement": {…}, "license": "<jws>"}`; `403` `payment_not_accepted` or `right_unknown`; `403` `caller_not_allowed`; `400` `request_malformed`; `503` `unavailable` |
 | `GET /v1/entitlements/{tenant}/{purchase}/{right}` | `200` the same document; `404` `not_found`; `503` `unavailable` |
 
+| `POST /v1/revocations` body `{"refund": "<jws>", "right": "use"}` | `200` `{"revoked": "<jws>"}`, the list below; `403` `refund_not_accepted`; otherwise as above |
+| `GET /v1/revocations/{tenant}` | `200` `{"revoked": "<jws>"}` |
+
 Errors are `{"error": "<code>"}`. The signer builds the entitlement itself from
 the payment confirmation and its product catalogue. The licence is
 `typ: stit-entitlement+jwt` with claims (strict): `jti`, `tnt`, `purchase`,
@@ -1100,12 +1104,30 @@ record that does not match the purchase, tenant or the grant's subject gets
 `outcome_conflict` (409). Reconciliation finishes reserved issuances by
 looking the outcome up; it never asks the signer to sign.
 
+**Refund.** On `payment.refunded` the ledger signs a **refund confirmation**,
+`typ: stit-refund+jwt`, claims (strict): `tnt`, `purchase`, `ref`, `refundedAt`.
+If the purchase has a licence, a case opens (`license.revocation_opened` in the
+outbox); a licence recorded after the refund opens it then. A refund alone
+revokes nothing.
+
+**Decision** (`license.revoke`, binding, resource `purchase`): params are exactly
+`{"decision": "revoke"|"keep", "note": "<why>"}`. A case is decided once; the same
+intent of the same person gets the same answer, anything else
+`outcome_conflict` (409), as does a purchase without a case. For `revoke` the
+broker shows the signer the refund confirmation. The signer accepts nothing else
+as a reason, never issues that entitlement again (`entitlement_revoked`) and
+returns the list of all revoked ones of the organisation:
+`typ: stit-revoked-entitlements+jwt`, claims (strict) `tnt`, `iat`, `revoked`
+(sorted `jti`s). The message `license.revoked` carries it to whoever distributes
+it to the products. A product checks a licence with the newest list it has and
+decides itself how old that list may be (`broker.CheckLicense`).
+
 ### 11.6 Fault points
 
 `Broker.Fault` is a test hook called at named points of an operation; an error
 stops the operation there as a crash would (`500 interrupted`). Points:
 `after_verify`, `before_reply` (every operation), `after_reserve`,
-`after_sign`, `after_record` (`license.issue`).
+`after_sign`, `after_record` (`license.issue`), `after_revoke` (`license.revoke`).
 
 ## 11a. Gateway as Envoy ext_authz
 

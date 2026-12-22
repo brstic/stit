@@ -28,7 +28,39 @@ const (
 	KindIssuance   = "issuance"
 	KindLicense    = "license"
 	KindRevocation = "license-revocation"
+	KindRefunded   = "refund-confirmation"
 )
+
+// Revocation is the case a refund opens. A refund does not delete a licence:
+// somebody decides, once, whether it is revoked or stays (goodwill, a partial
+// refund, a mistake of the provider).
+type Revocation struct {
+	Purchase    string `json:"purchase"`
+	Entitlement string `json:"entitlement"`
+	State       string `json:"state"` // open | revoked | kept
+	Reason      string `json:"reason"`
+	OpenedAt    int64  `json:"openedAt"`
+	DecidedAt   int64  `json:"decidedAt,omitempty"`
+	DecidedBy   string `json:"decidedBy,omitempty"`
+	Note        string `json:"note,omitempty"`
+	Intent      string `json:"intent,omitempty"`
+}
+
+// openRevocation opens the case of a refunded purchase that has a licence.
+// Whichever of the two is recorded last calls it.
+func openRevocation(tx store.Tx, tenant, purchase, entitlement string, now time.Time) error {
+	var r Revocation
+	if _, err := tx.GetDoc(KindRevocation, purchase, &r); err == nil {
+		return nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	r = Revocation{Purchase: purchase, Entitlement: entitlement, State: "open", Reason: "refund", OpenedAt: now.Unix()}
+	if _, err := tx.PutDoc(KindRevocation, purchase, r, store.MustCreate); err != nil {
+		return err
+	}
+	return tx.Enqueue("license.revocation_opened", map[string]any{"purchase": purchase, "entitlement": entitlement})
+}
 
 // Purchase is one purchase item: what was bought, by whom, for how much.
 type Purchase struct {
@@ -168,16 +200,23 @@ func (l *Ledger) Notify(ctx context.Context, signature string, body []byte) erro
 			if _, err := tx.PutDoc(KindPurchase, p.PurchaseID, p, ver); err != nil {
 				return err
 			}
-			// A refund does not delete a licence. It opens the product's
-			// revocation procedure, which people follow.
+			payload, _ := json.Marshal(RefundConfirmation{Tenant: n.Tenant, Purchase: p.PurchaseID, Reference: n.Reference, RefundedAt: l.now().Unix()})
+			signed, err := jose.Sign(jose.Header{Alg: jose.AlgEdDSA, Typ: TypRefund, Kid: l.Kid}, payload, l.Key)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.PutDoc(KindRefunded, p.PurchaseID, map[string]any{"confirmation": signed, "reference": n.Reference}, store.MustCreate); err != nil {
+				return err
+			}
+			// A licence that is being issued right now has no record yet;
+			// recording it opens the case then.
 			var lic map[string]any
 			if _, err := tx.GetDoc(KindLicense, p.PurchaseID+":use", &lic); err == nil {
-				if _, err := tx.PutDoc(KindRevocation, p.PurchaseID, map[string]any{"purchase": p.PurchaseID, "state": "open", "reason": "refund", "openedAt": l.now().Unix(), "entitlement": lic["id"]}, store.MustCreate); err != nil && !errors.Is(err, store.ErrConflict) {
+				if err := openRevocation(tx, n.Tenant, p.PurchaseID, EntitlementID(n.Tenant, p.PurchaseID, "use"), l.now()); err != nil {
 					return err
 				}
-				if err := tx.Enqueue("license.revocation_opened", map[string]any{"purchase": p.PurchaseID}); err != nil {
-					return err
-				}
+			} else if !errors.Is(err, store.ErrNotFound) {
+				return err
 			}
 			return tx.AppendAudit(&store.AuditEvent{Source: "payment-ledger", Actor: "payment-provider", Action: "payment.refunded", Resource: "purchase/" + p.PurchaseID, Outcome: "ok", Detail: mustJSON(map[string]any{"reference": n.Reference})})
 		}
@@ -282,7 +321,7 @@ func RegisterLicensing(b *Broker, signer LicenseSigner) {
 		// its own record; this broker only carries the request.
 		issued, err := signer.Issue(ctx, payment, right)
 		if err != nil {
-			if errors.Is(err, ErrPayment) || errors.Is(err, ErrRightUnknown) {
+			if errors.Is(err, ErrPayment) || errors.Is(err, ErrRightUnknown) || errors.Is(err, ErrRevoked) {
 				return nil, refuse(http.StatusForbidden, "signer_refused", err.Error())
 			}
 			// Unknown outcome: maybe signed, maybe not. Ask by the stable
@@ -321,6 +360,11 @@ func RegisterLicensing(b *Broker, signer LicenseSigner) {
 			if _, err := tx.PutDoc(KindIssuance, key, issuance{ID: entID, Purchase: purchase, Right: right, State: "done", Intent: c.Claims.Intent, Subject: c.Claims.Subject, At: b.now().Unix()}, store.AnyVersion); err != nil {
 				return err
 			}
+			if p.Refunded {
+				if err := openRevocation(tx, tenant, purchase, entID, b.now()); err != nil {
+					return err
+				}
+			}
 			if err := tx.AppendAudit(&store.AuditEvent{Source: b.Audience, Actor: c.Claims.Subject, Action: "license.issue", Resource: "purchase/" + purchase, Outcome: "ok",
 				Detail: mustJSON(map[string]any{"entitlement": issued.Entitlement.ID, "intent": c.Claims.Intent, "grant": c.Claims.ID})}); err != nil {
 				return err
@@ -335,6 +379,90 @@ func RegisterLicensing(b *Broker, signer LicenseSigner) {
 			return nil, f
 		}
 		return map[string]any{"license": issued.License, "entitlement": issued.Entitlement, "replayed": false}, nil
+	}})
+
+	// The decision about a licence whose purchase was refunded. The signer
+	// comes first: if the process stops in between, the case is still open
+	// and the same decision finishes it.
+	b.Register("license.revoke", Operation{ResourceType: "purchase", Load: loadDoc(KindPurchase), Completed: func(tx store.Tx, c *Call) (any, bool, error) {
+		var r Revocation
+		if _, err := tx.GetDoc(KindRevocation, c.Claims.Resource, &r); errors.Is(err, store.ErrNotFound) {
+			return nil, false, nil
+		} else if err != nil {
+			return nil, false, err
+		}
+		return r, r.State != "open" && r.Intent == c.Claims.Intent && r.DecidedBy == c.Claims.Subject, nil
+	}, Run: func(c *Call) (any, *Failure) {
+		ctx, tenant, purchase := c.Context, c.Claims.Tenant, c.Claims.Resource
+		decision, _ := c.Params["decision"].(string)
+		note, _ := c.Params["note"].(string)
+		if len(c.Params) != 2 || decision != "revoke" && decision != "keep" || strings.TrimSpace(note) == "" || len(note) > 500 {
+			return nil, refuse(http.StatusBadRequest, CodeMalformed, `params are {"decision": "revoke"|"keep", "note": "why"}`)
+		}
+		var proof map[string]any
+		var r Revocation
+		err := b.Store.Tx(ctx, tenant, func(tx store.Tx) error {
+			if _, err := tx.GetDoc(KindRevocation, purchase, &r); err != nil {
+				return err
+			}
+			_, err := tx.GetDoc(KindRefunded, purchase, &proof)
+			return err
+		})
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, refuse(http.StatusConflict, CodeConflict, "no refund has opened a case for this purchase")
+		}
+		if err != nil {
+			return nil, refuse(http.StatusServiceUnavailable, CodeStore, err.Error())
+		}
+		if r.State != "open" {
+			return nil, refuse(http.StatusConflict, CodeConflict, "the case is already decided")
+		}
+		list := ""
+		if decision == "revoke" {
+			refund, _ := proof["confirmation"].(string)
+			if list, err = signer.Revoke(ctx, refund, right); errors.Is(err, ErrRefund) {
+				return nil, refuse(http.StatusForbidden, "signer_refused", err.Error())
+			} else if err != nil {
+				return nil, refuse(http.StatusServiceUnavailable, CodeReconciling, err.Error())
+			}
+			if f := b.fault("after_revoke"); f != nil {
+				return nil, f
+			}
+		}
+		var fail *Failure
+		err = b.Store.Tx(ctx, tenant, func(tx store.Tx) error {
+			fail = nil
+			ver, err := tx.GetDoc(KindRevocation, purchase, &r)
+			if err != nil {
+				return err
+			}
+			if r.State != "open" {
+				fail = refuse(http.StatusConflict, CodeConflict, "the case is already decided")
+				return nil
+			}
+			r.State, r.DecidedAt, r.DecidedBy, r.Note, r.Intent = "kept", b.now().Unix(), c.Claims.Subject, note, c.Claims.Intent
+			if decision == "revoke" {
+				r.State = "revoked"
+				if err := tx.Enqueue("license.revoked", map[string]any{"purchase": purchase, "entitlement": r.Entitlement, "revoked": list}); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.PutDoc(KindRevocation, purchase, r, ver); err != nil {
+				return err
+			}
+			return tx.AppendAudit(&store.AuditEvent{Source: b.Audience, Actor: c.Claims.Subject, Action: "license.revoke", Resource: "purchase/" + purchase, Outcome: "ok", Reason: r.State,
+				Detail: mustJSON(map[string]any{"entitlement": r.Entitlement, "note": note, "intent": c.Claims.Intent, "grant": c.Claims.ID})})
+		})
+		if errors.Is(err, store.ErrConflict) {
+			return nil, refuse(http.StatusConflict, CodeConflict, "somebody else decided at the same time")
+		}
+		if err != nil {
+			return nil, refuse(http.StatusServiceUnavailable, CodeReconciling, err.Error())
+		}
+		if fail != nil {
+			return nil, fail
+		}
+		return r, nil
 	}})
 }
 
@@ -380,6 +508,11 @@ func Reconcile(ctx context.Context, b *Broker, signer LicenseSigner, tenant stri
 			if _, err := tx.PutDoc(KindLicense, key, map[string]any{"id": issued.Entitlement.ID, "entitlement": issued.Entitlement, "license": issued.License}, store.MustCreate); err != nil {
 				return err
 			}
+			if p.Refunded {
+				if err := openRevocation(tx, tenant, is.Purchase, issued.Entitlement.ID, b.now()); err != nil {
+					return err
+				}
+			}
 			is.State = "done"
 			if _, err := tx.PutDoc(KindIssuance, key, is, store.AnyVersion); err != nil {
 				return err
@@ -402,6 +535,15 @@ type SignerClient struct {
 }
 
 func (c *SignerClient) do(ctx context.Context, method, path string, body any) (*Issued, int, error) {
+	var out Issued
+	status, err := c.call(ctx, method, path, body, &out)
+	if err != nil {
+		return nil, status, err
+	}
+	return &out, status, nil
+}
+
+func (c *SignerClient) call(ctx context.Context, method, path string, body, out any) (int, error) {
 	var rd io.Reader
 	if body != nil {
 		raw, _ := json.Marshal(body)
@@ -409,7 +551,7 @@ func (c *SignerClient) do(ctx context.Context, method, path string, body any) (*
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.URL+path, rd)
 	if err != nil {
-		return nil, 0, err
+		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	hc := c.HTTP
@@ -418,12 +560,12 @@ func (c *SignerClient) do(ctx context.Context, method, path string, body any) (*
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, 0, ErrSignerDown
+		return 0, ErrSignerDown
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
-		return nil, 0, ErrSignerDown
+		return 0, ErrSignerDown
 	}
 	if resp.StatusCode != http.StatusOK {
 		var e struct {
@@ -432,17 +574,32 @@ func (c *SignerClient) do(ctx context.Context, method, path string, body any) (*
 		json.Unmarshal(raw, &e)
 		switch e.Error {
 		case "payment_not_accepted":
-			return nil, resp.StatusCode, ErrPayment
+			return resp.StatusCode, ErrPayment
 		case "right_unknown":
-			return nil, resp.StatusCode, ErrRightUnknown
+			return resp.StatusCode, ErrRightUnknown
+		case "refund_not_accepted":
+			return resp.StatusCode, ErrRefund
+		case "entitlement_revoked":
+			return resp.StatusCode, ErrRevoked
 		}
-		return nil, resp.StatusCode, ErrSignerDown
+		return resp.StatusCode, ErrSignerDown
 	}
-	var out Issued
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, resp.StatusCode, ErrSignerDown
+	if err := json.Unmarshal(raw, out); err != nil {
+		return resp.StatusCode, ErrSignerDown
 	}
-	return &out, resp.StatusCode, nil
+	return resp.StatusCode, nil
+}
+
+// Revoke implements LicenseSigner.
+func (c *SignerClient) Revoke(ctx context.Context, refund, right string) (string, error) {
+	var out struct {
+		Revoked string `json:"revoked"`
+	}
+	_, err := c.call(ctx, http.MethodPost, "/v1/revocations", map[string]string{"refund": refund, "right": right}, &out)
+	if err == nil && out.Revoked == "" {
+		err = ErrSignerDown
+	}
+	return out.Revoked, err
 }
 
 // Issue implements LicenseSigner.
