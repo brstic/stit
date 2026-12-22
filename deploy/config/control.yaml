@@ -96,6 +96,13 @@ relays:
 tenants:
   - name: workshop
     environments: [production]
+    # Who answers for the organisation; shown to its people.
+    # owner: platform-team
+    # Where its data has to stay. The control plane does not start when this
+    # differs from its own `region` (top level).
+    # region: eu-central
+    # Instead of audit.retentionDays, for this organisation.
+    # retentionDays: 365
     # SCIM 2.0 provisioning at <api>/scim/v2/ (Entra ID, Okta, ...). The
     # value is the SHA-256 of the bearer token the provider sends:
     #   printf %s "$TOKEN" | sha256sum

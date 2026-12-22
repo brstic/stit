@@ -485,3 +485,37 @@ func TestBrokerMailConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestAnOrganisationHasRegionOwnerAndRetention(t *testing.T) {
+	load := func(org string) (*Control, error) {
+		var c Control
+		src := strings.Replace(controlYAML, "{name: workshop, environments: [production, staging]}", "{name: workshop, environments: [production], "+org+"}\n  - {name: rival, environments: [production]}", 1)
+		if err := Parse([]byte(src+"region: eu-central\n"), &c); err != nil {
+			t.Fatal(err)
+		}
+		c.ApplyEnv(env(nil))
+		c.Audit.RetentionDays = 90
+		return &c, c.Validate(false)
+	}
+	c, err := load("owner: platform, region: eu-central, retentionDays: 365")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Tenants[0].Owner != "platform" || c.Retention("workshop") != 365 || c.Retention("rival") != 90 || c.Retention("unlisted") != 90 {
+		t.Errorf("%+v", c.Tenants)
+	}
+	if c, err = load("retentionDays: 0"); err != nil || c.Retention("workshop") != 0 {
+		t.Errorf("keeping everything: %v", err)
+	}
+	if _, err := load("region: us-east"); err == nil || !strings.Contains(err.Error(), "us-east") {
+		t.Errorf("data of another region: %v", err)
+	}
+	if _, err := load("retentionDays: 7"); err == nil {
+		t.Error("a week was accepted")
+	}
+	c, _ = load("retentionDays: 365")
+	c.Audit.AnchorDir, c.Audit.AnchorS3 = "", &AnchorS3{URL: "https://s3.example/audit", Region: "eu", LockDays: 100, AccessKey: "a", SecretKey: "b"}
+	if err := c.Validate(false); err == nil {
+		t.Error("the checkpoints may go before the events of one organisation")
+	}
+}

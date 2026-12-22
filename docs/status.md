@@ -316,7 +316,7 @@ Most control plane entities are JSON documents in the `documents` table
 
 | Specification item | Status | Evidence or reason |
 |---|---|---|
-| Organization / Environment | partial | `tenants` table; the environment is a column. Region, owner and retention period are not fields |
+| Organization / Environment | implemented | `tenants` table; the environment is a column. Owner, region and the retention of the audit trail are fields of the organisation in the control configuration (`tenants[]`), shown by `/v1/me`: an organisation whose region is not the control plane's keeps it from starting, the retention is applied per organisation; `TestAnOrganisationHasRegionOwnerAndRetention`. They are not entered through the API |
 | Site / Connector | implemented | The `instance` document (identity from the certificate, version, last confirmation); `TestInstanceIdentityComesFromTheCertificate` |
 | Workload / Service | implemented | Part of the policy source in `policy_revisions` |
 | Dependency | implemented | Declared: `holds` and `EgressPolicy`. Learned: the host agent reports outbound connections per account, the control plane keeps them per workload with the hosts that saw them and an expiry of seven days ([dependencies.go](../internal/control/dependencies.go), `GET /v1/dependencies`); one the policy does not name is a finding and allows nothing; `TestLearnedDependenciesNeedApproval`. Connections shorter than the reporting interval, and UDP, are not seen |

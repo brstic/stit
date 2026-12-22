@@ -109,6 +109,18 @@ type Config struct {
 	// TenantEnvironments lists the environments of each organisation; a
 	// deprovisioned user is cut off in all of them (default: production).
 	TenantEnvironments map[string][]string
+	// Organisations is what is on record about each organisation.
+	Organisations map[string]Organisation
+}
+
+// Organisation is what people see about their organisation.
+type Organisation struct {
+	Name         string   `json:"name"`
+	Owner        string   `json:"owner,omitempty"`
+	Region       string   `json:"region,omitempty"`
+	Environments []string `json:"environments,omitempty"`
+	// RetentionDays is how long the audit events are kept, 0 for ever.
+	RetentionDays int `json:"retentionDays"`
 }
 
 func (c *Config) defaults() {
@@ -732,8 +744,11 @@ func (s *Server) tx(c *reqCtx, fn func(store.Tx) error) error {
 }
 
 func (s *Server) me(c *reqCtx) (*response, error) {
+	org := s.Config.Organisations[c.p.Tenant]
+	org.Name = c.p.Tenant
 	return ok(map[string]any{
-		"tenant": c.p.Tenant, "subject": c.p.Subject, "name": c.p.Name, "groups": c.p.Groups, "roles": c.p.Roles,
+		"organisation": org,
+		"tenant":       c.p.Tenant, "subject": c.p.Subject, "name": c.p.Name, "groups": c.p.Groups, "roles": c.p.Roles,
 		"stitRoles": c.p.StitRoles, "strongAuth": c.p.StrongAuth(), "authTime": c.p.AuthTime, "environment": c.env,
 	})
 }

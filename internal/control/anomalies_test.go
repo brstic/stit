@@ -72,7 +72,11 @@ func TestAnomalyReactionIsNarrowBoundedAndRecorded(t *testing.T) {
 	}
 	// The restricted identity keeps everything that is not a budget: she
 	// can still see and end her own sessions.
-	want(t, h.Do("mila", "GET", "/v1/me", nil), 200, "")
+	me := h.Do("mila", "GET", "/v1/me", nil)
+	want(t, me, 200, "")
+	if org := me.Body["organisation"].(map[string]any); org["name"] != "workshop" {
+		t.Errorf("organisation: %v", org)
+	}
 
 	// Rules do not change while the incident is open.
 	loose := map[string]any{"reason": "too noisy", "rules": []map[string]any{{"name": "refusals-absolute", "scope": "identity", "metric": "refused", "absolute": 500, "percent": 50, "minutes": 5}}}

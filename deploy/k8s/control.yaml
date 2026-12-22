@@ -14,8 +14,10 @@ metadata:
     app.kubernetes.io/name: stit-control
     app.kubernetes.io/part-of: stit
 spec:
-  # One replica. The control plane wakes waiting instances and serialises
-  # releases inside the process; running two has not been validated. A
+  # One replica, because the audit anchor is a volume that one pod can mount.
+  # With audit.anchorS3 instead of anchorDir several can run: they signal each
+  # other through PostgreSQL. That was tested with two servers on one database,
+  # not in a cluster. A
   # restart is tolerated by design: instances keep enforcing the last signed
   # policy, and what needs a fresh lease (critical services) stops after the
   # lease time.

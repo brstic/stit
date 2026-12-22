@@ -357,6 +357,14 @@ type Listener struct {
 type Tenant struct {
 	Name         string   `yaml:"name"`
 	Environments []string `yaml:"environments"`
+	// Owner is who answers for the organisation: a team or an address.
+	Owner string `yaml:"owner"`
+	// Region is where its data has to stay. The control plane does not start
+	// for an organisation of another region than its own.
+	Region string `yaml:"region"`
+	// RetentionDays replaces audit.retentionDays for this organisation; 0
+	// here keeps everything.
+	RetentionDays *int `yaml:"retentionDays"`
 	// SCIMTokenSHA256 turns on SCIM provisioning for the organisation: the
 	// hex SHA-256 of the bearer token its identity provider sends
 	// (`printf %s "$TOKEN" | sha256sum`). The token itself is never stored.
@@ -382,6 +390,8 @@ type DevUser struct {
 // STIT_OUTBOX_WEBHOOK_SECRET supplies the key that signs outbox deliveries.
 type Control struct {
 	TrustDomain string `yaml:"trustDomain"`
+	// Region is where this control plane and its database are.
+	Region string `yaml:"region"`
 	// Issuer is the grant issuer id enforcement points pin. It must equal
 	// the issuer in the trust file.
 	Issuer string `yaml:"issuer"`
@@ -515,6 +525,17 @@ func (e AuditExport) check(p *problems) {
 	}
 }
 
+// Retention is how many days the audit events of an organisation are kept (0:
+// for ever).
+func (c *Control) Retention(tenant string) int {
+	for _, t := range c.Tenants {
+		if t.Name == tenant && t.RetentionDays != nil {
+			return *t.RetentionDays
+		}
+	}
+	return c.Audit.RetentionDays
+}
+
 // AnchorS3 is a bucket with Object Lock for the checkpoints of the audit trail.
 type AnchorS3 struct {
 	// URL is the bucket: https://s3.example.com/bucket or
@@ -543,7 +564,7 @@ func (s *AnchorS3) check(p *problems, retentionDays int) {
 	}
 	// The checkpoint at the edge of what was deleted has to be there still.
 	if s.LockDays < 30 || s.LockDays <= retentionDays {
-		p.add("audit.anchorS3.lockDays must be at least 30 and more than audit.retentionDays")
+		p.add("audit.anchorS3.lockDays must be at least 30 and more than every retentionDays")
 	}
 	if s.AccessKey == "" || s.SecretKey == "" {
 		p.add("audit.anchorS3 needs STIT_AUDIT_S3_ACCESS_KEY and STIT_AUDIT_S3_SECRET_KEY")
@@ -573,14 +594,24 @@ func (c *Control) Validate(dev bool) error {
 	c.Tracing.check(&p)
 	c.Keys.Vault.check(&p, "keys.vault")
 	c.Keys.HSM.check(&p, "keys.hsm", c.Keys.Vault)
-	if r := c.Audit.RetentionDays; r != 0 && (r < 30 || c.Audit.AnchorDir == "" && c.Audit.AnchorS3 == nil) {
-		p.add("audit.retentionDays must be 0 or at least 30, and needs audit.anchorDir or audit.anchorS3")
+	longest := 0
+	retention := func(key string, r int) {
+		if r != 0 && (r < 30 || c.Audit.AnchorDir == "" && c.Audit.AnchorS3 == nil) {
+			p.add("%s must be 0 or at least 30, and needs audit.anchorDir or audit.anchorS3", key)
+		}
+		longest = max(longest, r)
+	}
+	retention("audit.retentionDays", c.Audit.RetentionDays)
+	for i, t := range c.Tenants {
+		if t.RetentionDays != nil {
+			retention(fmt.Sprintf("tenants[%d].retentionDays", i), *t.RetentionDays)
+		}
 	}
 	if s := c.Audit.AnchorS3; s != nil {
 		if c.Audit.AnchorDir != "" {
 			p.add("audit.anchorDir and audit.anchorS3 exclude each other")
 		}
-		s.check(&p, c.Audit.RetentionDays)
+		s.check(&p, longest)
 	}
 	c.Audit.Export.check(&p)
 	c.Store.check(&p, "store", "STIT_DATABASE_URL")
@@ -617,6 +648,9 @@ func (c *Control) Validate(dev bool) error {
 			p.add("%s.name %q is listed twice", key, t.Name)
 		}
 		seen[t.Name] = true
+		if t.Region != c.Region && t.Region != "" {
+			p.add("%s: the data of %s has to stay in %q, this control plane is in %q (region)", key, t.Name, t.Region, c.Region)
+		}
 		if len(t.Environments) == 0 {
 			p.add("%s.environments must name at least one environment", key)
 		}

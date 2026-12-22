@@ -178,9 +178,8 @@ paths:
       description: |
         Roles: any of `service-owner`, `security-reviewer`, `operator`, `auditor`.
 
-        Restrictions and confirmed rules are read from the store. `incident`,
-        `findings` (the last 100) and `proposals` come from the memory of the
-        replica that answers.
+        Everything is read from the store, so every replica answers the same;
+        confirmed rules may be 5 s old. `findings` are the last 100.
       parameters:
         - $ref: '#/components/parameters/Environment'
       responses:
@@ -2780,9 +2779,18 @@ components:
     # ---- identity -----------------------------------------------------------
     Me:
       type: object
-      required: [tenant, subject, name, groups, roles, stitRoles, strongAuth, authTime, environment]
+      required: [tenant, subject, name, groups, roles, stitRoles, strongAuth, authTime, environment, organisation]
       properties:
         tenant: {type: string, description: "Organisation of the token."}
+        organisation:
+          type: object
+          required: [name, retentionDays]
+          properties:
+            name: {type: string}
+            owner: {type: string, description: "Who answers for the organisation."}
+            region: {type: string, description: "Where the control plane and its database are."}
+            environments: {type: array, items: {type: string}}
+            retentionDays: {type: integer, description: "How long audit events are kept; 0 for ever."}
         subject: {type: string}
         name: {type: string}
         groups:

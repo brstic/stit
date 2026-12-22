@@ -302,9 +302,10 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 	if w := cfg.WebAuthn; w != nil && w.RPID != "" {
 		webAuthn = &control.WebAuthnConfig{RPID: w.RPID, RPDisplayName: w.RPDisplayName, RPOrigins: w.RPOrigins}
 	}
-	scimTokens, tenantEnvs := map[string]string{}, map[string][]string{}
+	scimTokens, tenantEnvs, orgs := map[string]string{}, map[string][]string{}, map[string]control.Organisation{}
 	for _, t := range cfg.Tenants {
 		tenantEnvs[t.Name] = t.Environments
+		orgs[t.Name] = control.Organisation{Name: t.Name, Owner: t.Owner, Region: cfg.Region, RetentionDays: cfg.Retention(t.Name), Environments: t.Environments}
 		if t.SCIMTokenSHA256 != "" {
 			scimTokens[strings.ToLower(t.SCIMTokenSHA256)] = t.Name
 			log.Info("SCIM provisioning is on", "tenant", t.Name, "path", "/scim/v2/")
@@ -315,7 +316,7 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 		BundleTTL: cfg.BundleTTL.D(), LeaseTTL: cfg.LeaseTTL.D(),
 		Stages: cfg.Rollout.Stages, Soak: cfg.Rollout.Soak.D(), SilenceHalt: cfg.Rollout.SilenceHalt.D(),
 		MinAgentVersion: cfg.MinAgentVersion, PrivilegedFreshness: cfg.PrivilegedFreshness.D(), MaxDelegationDepth: cfg.MaxDelegationDepth,
-		AuditExport: cfg.Audit.Export.Format != "", Relays: cfg.Relays, SCIMTokens: scimTokens, TenantEnvironments: tenantEnvs, WebAuthn: webAuthn,
+		AuditExport: cfg.Audit.Export.Format != "", Relays: cfg.Relays, SCIMTokens: scimTokens, TenantEnvironments: tenantEnvs, Organisations: orgs, WebAuthn: webAuthn,
 	}, st, auth, k, cosigner)
 	srv.Log = log
 	if x := cfg.Audit.AnchorS3; x != nil {
@@ -406,7 +407,7 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 						first = fmt.Errorf("tenant %s: %w", t, err)
 						continue
 					}
-					if days := cfg.Audit.RetentionDays; days > 0 {
+					if days := cfg.Retention(t); days > 0 {
 						if n, err := srv.PruneAudit(ctx, t, time.Duration(days)*24*time.Hour); err != nil && first == nil {
 							first = fmt.Errorf("tenant %s: retention: %w", t, err)
 						} else if n > 0 {
