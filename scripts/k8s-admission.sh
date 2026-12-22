@@ -36,7 +36,7 @@ k create namespace elsewhere > /dev/null
 # No controllers run here, so nobody else makes the default accounts.
 k create serviceaccount default -n shop > /dev/null
 k create serviceaccount default -n elsewhere > /dev/null
-"$stit" policy kubernetes --tenant workshop --namespace shop --ingress-from stit-gateway examples/workshop/target > "$work/objects.yaml"
+"$stit" policy kubernetes --tenant workshop --namespace shop --ingress-from stit/stit-gateway examples/workshop/target > "$work/objects.yaml"
 k apply -f "$work/objects.yaml"
 
 image=registry.example/shop@$(awk '/name: shop-web}/ {w = 1} w && /imageDigest:/ {print $2; exit}' examples/workshop/target/10-workloads.yaml)

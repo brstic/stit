@@ -282,13 +282,13 @@ func compileLocal(e *Env, tenant, env string, files []string) (*compile.Result, 
 // policyKubernetes writes the objects that hold the workloads of one
 // namespace, for whoever administers the cluster to apply.
 func policyKubernetes(e *Env, args []string) error {
-	fs := e.flagSet("policy kubernetes", "policy kubernetes --tenant T --namespace NS [--site SITE] [--ingress-from ROLE] FILE|DIR...")
+	fs := e.flagSet("policy kubernetes", "policy kubernetes --tenant T --namespace NS [--site SITE] [--ingress-from NAMESPACE/NAME] FILE|DIR...")
 	var u userFlags
 	u.register(e, fs)
 	tenant := fs.String("tenant", "", "organisation the documents belong to")
 	namespace := fs.String("namespace", "", "namespace of the workloads; nothing else can run in it afterwards")
 	site := fs.String("site", "", "only the workloads of this site")
-	from := fs.String("ingress-from", "", "value of the label stit.io/role on the pods that may connect to the workloads")
+	from := fs.String("ingress-from", "", "namespace and app.kubernetes.io/name of the pods that may connect to the workloads (stit/stit-gateway)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -297,8 +297,11 @@ func policyKubernetes(e *Env, args []string) error {
 		return usagef("--tenant, --namespace and policy files are required")
 	}
 	label := regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,56}[a-z0-9])?$`)
-	if !label.MatchString(*namespace) || *from != "" && !label.MatchString(*from) {
-		return usagef("--namespace and --ingress-from must be Kubernetes names")
+	if !label.MatchString(*namespace) {
+		return usagef("--namespace must be a Kubernetes name")
+	}
+	if ns, name, _ := strings.Cut(*from, "/"); *from != "" && (!label.MatchString(ns) || !label.MatchString(name)) {
+		return usagef("--ingress-from must be NAMESPACE/NAME, as in stit/stit-gateway")
 	}
 	res, err := compileLocal(e, *tenant, u.env, pos)
 	if err != nil {

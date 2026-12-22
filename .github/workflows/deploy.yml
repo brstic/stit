@@ -3,7 +3,7 @@ name: deploy
 # they are made of changes.
 on:
   push:
-    paths: ["deploy/**", "scripts/compose-walkthrough.sh", "scripts/k8s-kind.sh", ".github/workflows/deploy.yml", "internal/run/**", "internal/config/**", "go.mod", "agent/Cargo.lock"]
+    paths: ["deploy/**", "scripts/compose-walkthrough.sh", "scripts/k8s-kind.sh", "scripts/k8s-workload.sh", "internal/sandbox/**", ".github/workflows/deploy.yml", "internal/run/**", "internal/config/**", "go.mod", "agent/Cargo.lock"]
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:
@@ -34,3 +34,16 @@ jobs:
         with:
           go-version-file: go.mod
       - run: scripts/k8s-kind.sh
+  kubernetes-workload:
+    name: Generated workload objects (kind)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - run: CGO_ENABLED=0 go build -o /tmp/stit ./cmd/stit
+      - run: STIT=/tmp/stit scripts/k8s-workload.sh

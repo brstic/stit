@@ -127,7 +127,7 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"device", "pubkey"}, 1, "no device key"},
 		{[]string{"policy", "release", "one"}, 2, ""},
 		{[]string{"policy", "kubernetes", "--namespace", "shop", "."}, 2, "--tenant"},
-		{[]string{"policy", "kubernetes", "--tenant", "workshop", "--namespace", "a\nb", "."}, 2, "Kubernetes names"},
+		{[]string{"policy", "kubernetes", "--tenant", "workshop", "--namespace", "a\nb", "."}, 2, "Kubernetes name"},
 		{[]string{"policy", "unit", "shop-web"}, 2, "--tenant"},
 		{[]string{"policy", "unit", "--tenant", "workshop", "--exec", "php-fpm", "shop-web", "."}, 2, "absolute path"},
 		{[]string{"policy", "unit", "--tenant", "workshop", "--socket", "/run/x", "shop-web", "."}, 2, "--php-fpm"},

@@ -244,13 +244,19 @@ the same Workload documents as everything else:
 
 ```sh
 stit policy kubernetes --tenant workshop --env production --namespace shop \
-  --ingress-from stit-gateway policy/ > shop-namespace.yaml
+  --ingress-from stit/stit-gateway policy/ > shop-namespace.yaml
 kubectl apply -f shop-namespace.yaml
 ```
 
 - a service account per workload, whose token is not put into the pod;
 - a NetworkPolicy per workload: nothing in or out but what is declared. It
-  works only if the cluster's CNI enforces NetworkPolicy;
+  works only if the cluster's CNI enforces NetworkPolicy. `--ingress-from` names
+  the namespace and `app.kubernetes.io/name` of the pods that may connect; the
+  gateway's own policy in [networkpolicies.yaml](networkpolicies.yaml) must let
+  it out to them as well. A pod always reaches the node it runs on, by
+  Kubernetes' own rules: keep workloads off the control plane's nodes, and
+  authentication on for the kubelet. A destination is an address: for a broker in the
+  cluster many CNIs compare it with the pod, not with the Service in front;
 - a ValidatingAdmissionPolicy (Kubernetes 1.30 or newer). The API server then
   creates only pods labelled `stit.io/workload` with the name of a workload,
   under its service account, with its image by digest, its uid and gid, a
@@ -265,7 +271,9 @@ objects; run the program under `stit-run` for that. Whoever may change
 admission policies or the namespace can lift them.
 
 [k8s-admission.sh](../../scripts/k8s-admission.sh) asks a real API server
-(1.38) which pods it takes under these objects.
+(1.38) which pods it takes under these objects, and
+[k8s-workload.sh](../../scripts/k8s-workload.sh) runs one on a kind cluster and
+tries who reaches whom.
 
 ## After a change
 

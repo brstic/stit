@@ -165,8 +165,8 @@ func TestSandboxArtefacts(t *testing.T) {
 	if strings.Index(nft, "169.254.0.0/16") > strings.Index(nft, "ct state established") {
 		t.Error("metadata rule comes after the accept rules")
 	}
-	np := sandbox.NetworkPolicy(shop, "shop", targets, "stit-gateway")
-	for _, want := range []string{"policyTypes: [Ingress, Egress]", "stit.io/workload: shop-web", "cidr: 10.0.5.10/32", "k8s-app: kube-dns", "port: 9000"} {
+	np := sandbox.NetworkPolicy(shop, "shop", targets, "stit/stit-gateway")
+	for _, want := range []string{"policyTypes: [Ingress, Egress]", "stit.io/workload: shop-web", "cidr: 10.0.5.10/32", "k8s-app: kube-dns", "port: 9000", "kubernetes.io/metadata.name: stit\n", "app.kubernetes.io/name: stit-gateway"} {
 		if !strings.Contains(np, want) {
 			t.Errorf("network policy lacks %q", want)
 		}
