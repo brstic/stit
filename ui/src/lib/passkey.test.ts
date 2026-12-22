@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fromB64url, stepUp, toB64url } from './passkey'
+import { addKey, fromB64url, stepUp, toB64url } from './passkey'
 
 const buf = (...b: number[]) => new Uint8Array(b).buffer
 
@@ -46,6 +46,29 @@ describe('passkey ceremony', () => {
     } as unknown as CredentialsContainer
     await expect(stepUp(api, credentials)).resolves.toEqual({ validUntil: 'later' })
     expect(calls).toEqual(['beginStepUp', 'beginRegistration', 'finishRegistration', 'beginStepUp', 'finishStepUp'])
+  })
+
+  it('adds a further key after confirming with one, and never asks for the key being removed', async () => {
+    const calls: string[] = []
+    const step = <T>(name: string, value: T) => async () => (calls.push(name), value)
+    const api = {
+      beginStepUp: step('beginStepUp', { publicKey: { challenge: 'AQI', allowCredentials: [{ id: 'BAU' }, { id: 'Bgc' }] } }),
+      finishStepUp: step('finishStepUp', { validUntil: 'later' }),
+      beginRegistration: step('beginRegistration', { publicKey: { challenge: 'AQI', user: { id: 'Bw' } } }),
+      finishRegistration: step('finishRegistration', {}),
+    } as any
+    const asked: number[] = []
+    const response = { clientDataJSON: buf(8), attestationObject: buf(9), authenticatorData: buf(11), signature: buf(10), userHandle: null }
+    const credentials = {
+      create: async () => ({ id: 'c', rawId: buf(3), type: 'public-key', response }),
+      get: async (o: any) => (asked.push(o.publicKey.allowCredentials.length), { id: 'c', rawId: buf(3), type: 'public-key', response }),
+    } as any
+    await addKey(api, false, credentials)
+    expect(calls.splice(0)).toEqual(['beginRegistration', 'finishRegistration'])
+    await addKey(api, true, credentials)
+    expect(calls).toEqual(['beginStepUp', 'finishStepUp', 'beginRegistration', 'finishRegistration'])
+    await stepUp(api, credentials, 'BAU')
+    expect(asked).toEqual([2, 1])
   })
 
   it('a cancelled prompt is a failure, not a success', async () => {

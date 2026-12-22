@@ -212,6 +212,9 @@ func (s *Server) approveRevision(c *reqCtx) (*response, error) {
 	if err := s.privileged(c, authn.RoleSecurityReviewer); err != nil {
 		return nil, err
 	}
+	if err := s.spareKey(c); err != nil {
+		return nil, err
+	}
 	var b struct {
 		Hash      string `json:"hash"`
 		Comment   string `json:"comment"`
@@ -371,6 +374,9 @@ func (s *Server) getManagement(c *reqCtx) (*response, error) {
 // know them must not remove them.
 func (s *Server) putManagement(c *reqCtx) (*response, error) {
 	if err := s.privileged(c, authn.RoleSecurityReviewer); err != nil {
+		return nil, err
+	}
+	if err := s.spareKey(c); err != nil {
 		return nil, err
 	}
 	want, err := precondition(c.r)

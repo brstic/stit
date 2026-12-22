@@ -184,6 +184,23 @@ func (s *Server) createRelease(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Going back to a policy that was in force does not wait for a key.
+	before := false
+	if err := s.tx(c, func(tx store.Tx) error {
+		before = false
+		all, err := listEnv[Release](tx, kindRelease, env)
+		for _, r := range all {
+			before = before || r.State == StateCompleted && r.Policy.Number == b.Revision
+		}
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if !before {
+		if err := s.spareKey(c); err != nil {
+			return nil, err
+		}
+	}
 	stages := b.Stages
 	if len(stages) == 0 {
 		stages = s.Config.Stages

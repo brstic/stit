@@ -530,3 +530,18 @@ export interface BreakGlassResult {
   expiresAt: string
   relays: string[] | null
 }
+
+/** A key the signed-in person has registered. */
+export interface Passkey {
+  id: string
+  /** Bound to its device, by the authenticator's own word (not attested). */
+  hardware: boolean
+  created?: string
+  lastUsed?: string
+}
+
+export interface PasskeyList {
+  passkeys: Passkey[]
+  /** Hardware keys needed to approve and release policy; 0: no such rule. */
+  required: number
+}

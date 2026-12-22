@@ -15,6 +15,7 @@ import { RouterLink, RouterView } from 'vue-router'
       <RouterLink to="/access/break-glass" class="tab">Break-glass access</RouterLink>
       <RouterLink to="/access/tasks" class="tab">AI tasks</RouterLink>
       <RouterLink to="/access/approvals" class="tab">Operation approvals</RouterLink>
+      <RouterLink to="/access/keys" class="tab">My keys</RouterLink>
     </nav>
     <RouterView />
   </div>

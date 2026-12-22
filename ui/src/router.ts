@@ -31,6 +31,7 @@ const routes: RouteRecordRaw[] = [
           { path: 'sessions', component: () => import('@/views/access/SessionsTab.vue'), meta: { title: 'Sessions' } },
           { path: 'break-glass', component: () => import('@/views/access/BreakGlassTab.vue'), meta: { title: 'Break-glass access' } },
           { path: 'tasks', component: () => import('@/views/access/DelegationsTab.vue'), meta: { title: 'AI tasks' } },
+          { path: 'keys', component: () => import('@/views/access/KeysTab.vue'), meta: { title: 'My keys' } },
           { path: 'approvals', component: () => import('@/views/access/ApprovalsTab.vue'), meta: { title: 'Operation approvals' } },
         ],
       },

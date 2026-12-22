@@ -475,6 +475,9 @@ type Control struct {
 		RPID          string   `yaml:"rpID"`
 		RPDisplayName string   `yaml:"rpDisplayName"`
 		RPOrigins     []string `yaml:"rpOrigins"`
+		// HardwareKeys is how many hardware keys a person must have
+		// registered to approve and release policy (0: no rule).
+		HardwareKeys int `yaml:"hardwareKeys"`
 	} `yaml:"webauthn"`
 	// Dev is read only when the binary runs with --dev.
 	Dev struct {
@@ -597,6 +600,9 @@ func (c *Control) Validate(dev bool) error {
 	var p problems
 	checkName(&p, "trustDomain", c.TrustDomain)
 	c.Tracing.check(&p)
+	if w := c.WebAuthn; w != nil && (w.HardwareKeys < 0 || w.HardwareKeys == 1 || w.HardwareKeys > 5) {
+		p.add("webauthn.hardwareKeys must be 0 (no rule) or from 2 to 5")
+	}
 	c.Keys.Vault.check(&p, "keys.vault")
 	c.Keys.HSM.check(&p, "keys.hsm", c.Keys.Vault)
 	longest := 0

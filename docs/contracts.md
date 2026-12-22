@@ -816,6 +816,12 @@ Each proof is accepted once. Codes, all 401: `proof_missing`, `proof_invalid`,
 `proof_stale`, `proof_replayed`; `replay_store_unavailable` (503) when the
 single-use record cannot be written.
 
+With `webauthn.hardwareKeys: N`, approving a revision, writing the management
+document and starting a release answer 403 `spare_key_required` to a person
+with fewer than N registered keys that are bound to their device. Exempt are the
+release of a revision that has been fully released before, and everything that
+revokes, halts, contains, reconciles or opens emergency access.
+
 ### 10.2 Recovery after a restore
 
 The control plane compares the revocation epoch every instance reports in a

@@ -156,6 +156,12 @@ can copy a grant from the network or from the client's memory.
   (`PrivilegedFreshness`), 5 minutes for emergency access
   (`fresh_authentication_required`). Proof: `TestPolicyLifecycle`,
   `TestBreakGlassAndContainment`.
+- A passkey is removed only with another one proved in the same sign-in, and
+  what it had confirmed ends with it: whoever finds a lost key cannot remove
+  the owner's others (`TestALostKeyIsReplacedWithTheSpare`). Resetting a
+  person's keys takes a security reviewer who is somebody else, so the reviewer
+  must make sure who asks. Whether a key is bound to its device is the
+  authenticator's own word; there is no attestation.
 - A session lasts as long as the rule allows, and never longer than 12 h
   (`grant_lifetime_exceeded`).
 - Revocation of a session or subject: the connector answers `grant_revoked` and

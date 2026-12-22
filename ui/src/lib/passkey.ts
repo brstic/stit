@@ -70,20 +70,38 @@ export interface PasskeyApi {
   finishStepUp(body: Json): Promise<{ validUntil: string }>
 }
 
+/** How many hardware keys a person should hold, whatever the server demands. */
+export const SPARE_KEYS = 2
+
+async function register(api: PasskeyApi, credentials: CredentialsContainer): Promise<void> {
+  const created = (await credentials.create(creationOptions(await api.beginRegistration()))) as PublicKeyCredential | null
+  if (!created) throw new Error('passkey_cancelled')
+  await api.finishRegistration(attestationJSON(created))
+}
+
+/** Registers one more key; whoever has one already confirms with it first. */
+export async function addKey(api: PasskeyApi, hasKeys: boolean, credentials: CredentialsContainer = navigator.credentials): Promise<void> {
+  if (hasKeys) await stepUp(api, credentials)
+  await register(api, credentials)
+}
+
 /**
  * Confirms this sign-in with a passkey. A person without one registers it
- * first (the server allows that only right after a fresh sign-in).
+ * first (the server allows that only right after a fresh sign-in). The key
+ * named in `except` is not asked for: it is the one about to be removed.
  */
-export async function stepUp(api: PasskeyApi, credentials: CredentialsContainer = navigator.credentials): Promise<{ validUntil: string }> {
+export async function stepUp(api: PasskeyApi, credentials: CredentialsContainer = navigator.credentials, except?: string): Promise<{ validUntil: string }> {
   let options: Json
   try {
     options = await api.beginStepUp()
   } catch (e: any) {
     if (e?.code !== 'passkey_none') throw e
-    const created = (await credentials.create(creationOptions(await api.beginRegistration()))) as PublicKeyCredential | null
-    if (!created) throw new Error('passkey_cancelled')
-    await api.finishRegistration(attestationJSON(created))
+    await register(api, credentials)
     options = await api.beginStepUp()
+  }
+  if (except) {
+    const pk = options.publicKey as Json
+    options = { ...options, publicKey: { ...pk, allowCredentials: (pk.allowCredentials ?? []).filter((c: Json) => c.id !== except) } }
   }
   const got = (await credentials.get(requestOptions(options))) as PublicKeyCredential | null
   if (!got) throw new Error('passkey_cancelled')

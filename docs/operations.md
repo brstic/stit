@@ -121,6 +121,25 @@ replaced as above. The exception is the key of the licence signer: licences
 already issued verify only against its public half, so keep that public half
 trusted for as long as they are valid.
 
+## A person loses a hardware key
+
+Everybody who approves or releases policy, and everybody with `break-glass`,
+keeps **two hardware keys**: one in daily use, one in a safe place elsewhere.
+
+- **Before going live.** Each person registers both in the console (*Sessions and
+  permissions → My keys*) and at the identity provider, which signs them in and
+  has its own list. Then set `webauthn.hardwareKeys: 2`: from there on nobody
+  approves or releases policy without a spare. Revoking, halting, returning to a
+  policy that was in force and emergency access never wait for the second key, so
+  check by hand that those with `break-glass` have theirs.
+- **Every six months** each person signs in and confirms once with the spare. *My
+  keys* shows when a key was last used here; "never tried" is not a spare.
+- **One lost.** Sign in with the spare, remove the lost key (*Remove*, confirmed
+  with the spare), remove it at the identity provider, buy and register a new one.
+- **Both lost.** A security reviewer makes sure in person who is asking and resets
+  the keys (*Somebody lost every key*); nobody can do it for themselves. The
+  person signs in again and registers two new ones.
+
 ## A release did harm
 
 While the release is in progress, `stit policy halt RELEASE` gives every instance

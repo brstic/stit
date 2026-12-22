@@ -52,6 +52,9 @@ export function createEndpoints(c: ApiClient) {
   return {
     me: () => c.get<T.Me>('/v1/me'),
     passkeys: {
+      list: () => c.get<T.PasskeyList>('/v1/passkeys'),
+      remove: (id: string) => c.request<{ removed: string }>('DELETE', `/v1/passkeys/${enc(id)}`).then((r) => r.data),
+      reset: (subject: string, reason: string) => c.post<{ subject: string; removed: number }>(`/v1/subjects/${enc(subject)}/passkeys/reset`, { reason }),
       beginRegistration: () => c.post<Record<string, any>>('/v1/passkeys/register/begin', {}, { idempotencyKey: false }),
       finishRegistration: (body: Record<string, any>) => c.post<unknown>('/v1/passkeys/register/finish', body, { idempotencyKey: false }),
       beginStepUp: () => c.post<Record<string, any>>('/v1/passkeys/stepup/begin', {}, { idempotencyKey: false }),

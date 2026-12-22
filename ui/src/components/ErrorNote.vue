@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import type { ApiError } from '@/api/client'
 import { ref } from 'vue'
 import { api, session } from '@/auth/session'
@@ -49,6 +49,7 @@ const original = computed(() => (props.error && text.value !== props.error.messa
         <span v-if="passkey === 'done'" class="meta">Confirmed. Repeat the action.</span>
         <span v-if="passkey === 'failed'" class="meta">Confirmation failed.</span>
       </div>
+      <div v-if="error.code === 'spare_key_required'"><RouterLink to="/access/keys" class="btn btn-sm">My keys</RouterLink></div>
       <div v-if="needsSignIn">
         <button type="button" class="btn btn-sm" @click="session.reauthenticate(route.fullPath)">Sign in again</button>
       </div>

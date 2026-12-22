@@ -40,6 +40,9 @@ type WebAuthnConfig struct {
 	RPID          string
 	RPDisplayName string
 	RPOrigins     []string
+	// HardwareKeys is how many device-bound keys a person must have to
+	// approve and release policy (see spareKey). Zero: no such rule.
+	HardwareKeys int
 }
 
 type passkeyUser struct {
@@ -120,16 +123,27 @@ func credKey(subject string, id []byte) string {
 }
 
 // steppedUp reports whether this sign-in proved a passkey recently enough.
-func (s *Server) steppedUp(c *reqCtx) bool {
-	ok := false
+func (s *Server) steppedUp(c *reqCtx) bool { return s.steppedUpWith(c) != "" }
+
+// steppedUpWith returns the passkey this sign-in proved. A key that has been
+// removed since proves nothing any more.
+func (s *Server) steppedUpWith(c *reqCtx) (credential string) {
 	_ = s.tx(c, func(tx store.Tx) error {
+		credential = ""
 		var su stepUp
-		if _, err := tx.GetDoc(kindStepUp, tokenHash(c.r), &su); err == nil {
-			ok = su.Subject == c.p.Subject && !s.now().After(su.At.Add(s.Config.PrivilegedFreshness))
+		if _, err := tx.GetDoc(kindStepUp, tokenHash(c.r), &su); err != nil {
+			return nil
+		}
+		if su.Subject != c.p.Subject || s.now().After(su.At.Add(s.Config.PrivilegedFreshness)) {
+			return nil
+		}
+		var p storedPasskey
+		if _, err := tx.GetDoc(kindPasskey, passkeyPrefix(su.Subject)+su.Credential, &p); err == nil {
+			credential = su.Credential
 		}
 		return nil
 	})
-	return ok
+	return credential
 }
 
 func (s *Server) passkeyBeginRegistration(c *reqCtx) (*response, error) {
@@ -285,7 +299,12 @@ func (s *Server) passkeyFinishAssertion(c *reqCtx) (*response, error) {
 			return fail(http.StatusForbidden, "passkey_cloned", "the authenticator's counter went backwards")
 		}
 		key := credKey(c.p.Subject, cred.ID)
-		if _, err := tx.PutDoc(kindPasskey, key, storedPasskey{Subject: c.p.Subject, Credential: *cred, LastUsed: s.now()}, versions[key]); err != nil {
+		var known storedPasskey
+		if _, err := tx.GetDoc(kindPasskey, key, &known); err != nil {
+			return err
+		}
+		known.Credential, known.LastUsed = *cred, s.now()
+		if _, err := tx.PutDoc(kindPasskey, key, known, versions[key]); err != nil {
 			return err
 		}
 		var old stepUp

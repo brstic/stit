@@ -630,7 +630,9 @@ paths:
         Privileged. Role: `security-reviewer`. The reviewer names the hash they
         reviewed; the author of a revision cannot approve it. Writes audit
         action `policy.approve`. An optional `signature` is stored and later
-        handed to the independent signer with the bundle.
+        handed to the independent signer with the bundle. 403
+        `spare_key_required` when `webauthn.hardwareKeys` asks for more
+        hardware keys than the caller has.
       x-stit-refused-while-inconsistent: true
       parameters:
         - $ref: '#/components/parameters/RevisionNumber'
@@ -786,7 +788,9 @@ paths:
       description: |
         Privileged. Role: `security-reviewer`. Send `If-Match` with the version
         that was read, or `If-None-Match: *` to create. Writes audit action
-        `management.update`. A body without `limits` keeps the stored ones.
+        `management.update`. A body without `limits` keeps the stored ones. 403
+        `spare_key_required` when `webauthn.hardwareKeys` asks for more
+        hardware keys than the caller has.
       parameters:
         - $ref: '#/components/parameters/Environment'
         - $ref: '#/components/parameters/IfMatch'
@@ -874,7 +878,10 @@ paths:
         named by a management invariant is refused before any instance sees
         it. Writes audit action `release.start`; a refusal with
         `release_breaks_management` or `approval_required` writes
-        `release.refuse`.
+        `release.refuse`. 403
+        `spare_key_required` when `webauthn.hardwareKeys` asks for more
+        hardware keys than the caller has; a revision that has
+        been fully released before is exempt.
 
         A rollback is a release of an older revision with `rollbackOf` set;
         it is delivered as a new signed bundle revision and carries the
@@ -1408,6 +1415,94 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '500': {$ref: '#/components/responses/Internal'}
 
+  /v1/passkeys:
+    get:
+      tags: [admin]
+      operationId: listPasskeys
+      summary: The caller's own keys
+      description: |
+        `hardware` says that the authenticator declared the key bound to its
+        device (not backup eligible). It is the authenticator's own word; STIT
+        asks for no attestation. `required` is `webauthn.hardwareKeys`.
+        404 `passkeys_off` when passkeys are not configured.
+      responses:
+        '200':
+          description: The keys.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [passkeys, required]
+                properties:
+                  required: {type: integer}
+                  passkeys:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, hardware]
+                      properties:
+                        id: {type: string}
+                        hardware: {type: boolean}
+                        created: {type: string, format: date-time}
+                        lastUsed: {type: string, format: date-time}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/passkeys/{id}:
+    delete:
+      tags: [admin]
+      operationId: removePasskey
+      summary: Remove one of the caller's own keys
+      description: |
+        Needs a step-up in this sign-in with **another** key of the caller
+        (403 `passkey_required`). Everything the removed key has confirmed ends
+        with it. Writes audit action `passkey.remove`.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The key was removed.
+          content: {application/json: {schema: {type: object}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /v1/subjects/{subject}/passkeys/reset:
+    post:
+      tags: [admin]
+      operationId: resetPasskeys
+      summary: Remove every key of a person who lost them all
+      description: |
+        Privileged. Role: `security-reviewer`, for somebody else (403
+        `self_reset`). The person registers new keys after a fresh sign-in.
+        Writes audit action `passkey.reset` with the reason.
+      parameters:
+        - {name: subject, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: {type: string}
+      responses:
+        '200':
+          description: How many keys were removed.
+          content: {application/json: {schema: {type: object}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PrivilegedForbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+
   /v1/passkeys/register/begin:
     post:
       tags: [admin]
@@ -1441,7 +1536,7 @@ paths:
         required: true
         content: {application/json: {schema: {type: object}}}
       responses:
-        '200':
+        '201':
           description: The passkey was registered.
           content: {application/json: {schema: {type: object}}}
         '400': {$ref: '#/components/responses/BadRequest'}
