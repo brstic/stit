@@ -3439,6 +3439,9 @@ components:
           description: Policy of the last bundle the instance confirmed.
         eventsAcked: {type: integer, format: int64, description: "Highest contiguous event sequence stored."}
         eventGaps: {type: integer, description: "Number of gaps seen in the instance's event sequence."}
+        answers: {type: integer, format: int64, description: "Answers of the applications behind a gateway under its active policy; 0 for other instances."}
+        answersFailed: {type: integer, format: int64, description: "How many of them were server errors or did not come."}
+        answerP99Ms: {type: number, description: "99th percentile of the time to the head of the answer, in milliseconds."}
         decisions: {type: integer, format: int64, description: "Decisions a gateway or broker took under its active policy; 0 for other instances."}
         clockSkewSeconds: {type: integer, format: int64, description: "How far the instance's clock is ahead of the control plane's."}
         decisionP99Ms: {type: number, description: "99th percentile of the time they took, in milliseconds."}

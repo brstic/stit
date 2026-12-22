@@ -296,6 +296,8 @@ type FakeInstance struct {
 	ClockOffset time.Duration
 	// Latency is reported as the decision times under the active policy.
 	Latency *timing.Histogram
+	// Answers are reported as the response times of the applications behind.
+	Answers Answers
 	Last    SyncResponse
 }
 
@@ -317,6 +319,14 @@ func (f *FakeInstance) Sync() Result {
 		json.Unmarshal(f.Manifest.Content, &m)
 		raw, _ := json.Marshal(map[string]any{"policy": m.Policy.Hash, "counts": f.Latency.Counts()})
 		json.Unmarshal(raw, &req.Latency)
+	}
+	if len(f.Answers.Counts) > 0 && f.Manifest != nil {
+		var m struct {
+			Policy PolicyRef `json:"policy"`
+		}
+		json.Unmarshal(f.Manifest.Content, &m)
+		raw, _ := json.Marshal(map[string]any{"policy": m.Policy.Hash, "counts": f.Answers.Counts, "failed": f.Answers.Failed})
+		json.Unmarshal(raw, &req.Answers)
 	}
 	res := f.H.AsPeer(f.ID, "POST", "/agent/v1/sync", req)
 	if res.Status != http.StatusOK {

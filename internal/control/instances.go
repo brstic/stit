@@ -44,6 +44,12 @@ type SyncRequest struct {
 		Policy string        `json:"policy"`
 		Counts timing.Counts `json:"counts"`
 	} `json:"latency"`
+	// Answers counts how long the applications behind took to answer.
+	Answers *struct {
+		Policy string        `json:"policy"`
+		Counts timing.Counts `json:"counts"`
+		Failed int64         `json:"failed"`
+	} `json:"answers"`
 }
 
 // MaxClockSkew is the difference, in seconds, that grants, proofs and leases
@@ -256,10 +262,14 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 		if inst.Outcomes.Policy != policyNow {
 			inst.OutcomesBefore, inst.Outcomes = inst.Outcomes, Outcomes{Policy: policyNow}
 			inst.LatencyBefore, inst.Latency = inst.Latency, nil
+			inst.AnswersBefore, inst.Answers = inst.Answers, Answers{}
 		}
 		// The counts are totals, so a repeated report changes nothing.
 		if l := req.Latency; l != nil && policyNow != "" && l.Policy == policyNow && l.Counts.Valid() {
 			inst.Latency = l.Counts
+		}
+		if a := req.Answers; a != nil && policyNow != "" && a.Policy == policyNow && a.Counts.Valid() && a.Failed >= 0 && a.Failed <= a.Counts.Total() {
+			inst.Answers = Answers{Counts: a.Counts, Failed: a.Failed}
 		}
 		for _, e := range fresh {
 			inst.Outcomes.Events++
@@ -631,6 +641,7 @@ func (s *Server) listInstances(c *reqCtx) (*response, error) {
 			"name": i.Name, "kind": i.Kind, "site": i.Site, "version": i.Version, "identity": i.Identity, "lastSeen": i.LastSeen, "firstSeen": i.FirstSeen,
 			"revision": i.Revision, "bundleHash": i.BundleHash, "revocationEpoch": i.RevocationEpoch, "issued": i.Issued, "ack": i.Ack, "active": i.Active,
 			"eventsAcked": i.Events.Contiguous, "eventGaps": i.EventGaps, "health": health, "clockSkewSeconds": i.ClockSkew, "hasInventory": len(i.Inventory) > 0,
+			"answers": i.Answers.Counts.Total(), "answersFailed": i.Answers.Failed, "answerP99Ms": float64(i.Answers.Counts.Quantile(0.99)) / float64(time.Millisecond),
 			"decisions": i.Latency.Total(), "decisionP99Ms": float64(i.Latency.Quantile(0.99)) / float64(time.Millisecond),
 		})
 	}

@@ -44,3 +44,16 @@ func TestExtremesAndHostileCounts(t *testing.T) {
 		}
 	}
 }
+
+func TestAbove(t *testing.T) {
+	var h Histogram
+	for _, d := range []time.Duration{time.Millisecond, 10 * time.Millisecond, 100 * time.Millisecond, time.Hour} {
+		h.Observe(d)
+	}
+	c := h.Counts()
+	for d, want := range map[time.Duration]int64{0: 4, 5 * time.Millisecond: 3, 100 * time.Millisecond: 1, 2 * time.Hour: 0} {
+		if got := c.Above(d); got != want {
+			t.Errorf("above %v: %d, want %d", d, got, want)
+		}
+	}
+}

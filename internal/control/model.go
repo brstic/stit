@@ -125,9 +125,24 @@ type Instance struct {
 	// LatencyBefore how long they took under the one before it.
 	Latency       timing.Counts `json:"latency,omitempty"`
 	LatencyBefore timing.Counts `json:"latencyBefore,omitempty"`
+	// Answers is how the applications behind a gateway answered under that
+	// policy, AnswersBefore under the one before it.
+	Answers       Answers `json:"answers"`
+	AnswersBefore Answers `json:"answersBefore"`
 
 	Inventory json.RawMessage `json:"inventory,omitempty"`
 	Order     uint32          `json:"order"`
+}
+
+// Answers are the response times of applications, and how many of the
+// responses were server errors or did not come.
+type Answers struct {
+	Counts timing.Counts `json:"counts,omitempty"`
+	Failed int64         `json:"failed,omitempty"`
+}
+
+func (a Answers) plus(o Answers) Answers {
+	return Answers{Counts: a.Counts.Plus(o.Counts), Failed: a.Failed + o.Failed}
 }
 
 // Outcomes are an instance's event counts under one policy.

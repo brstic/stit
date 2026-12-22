@@ -73,7 +73,8 @@ type Config struct {
 	// events, 10 %, 3x); MinEvents below zero turns the check off.
 	// Also a rise of the share by Rise (0.005: half a percentage point) stops
 	// it, once RiseMinEvents (2000) events on each side show it is no chance;
-	// Rise below zero turns this second rule off.
+	// Rise below zero turns this second rule off. It also holds for the
+	// applications' failures.
 	RefusalHalt struct {
 		MinEvents int64
 		Floor     float64
@@ -86,7 +87,8 @@ type Config struct {
 	// longer: with at least MinSamples decisions, a p99 above Floor and more
 	// than Growth above the p99 the same instances had before, and above that
 	// of instances still on the stable policy. Zero values take the defaults
-	// (2000 decisions, 5 ms, 20 %); MinSamples below zero turns it off.
+	// (2000 decisions, 5 ms, 20 %); MinSamples below zero turns it off. The
+	// same limits hold for the applications' response times.
 	LatencyHalt struct {
 		MinSamples int64
 		Floor      time.Duration

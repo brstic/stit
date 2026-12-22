@@ -486,6 +486,7 @@ HTTPS with mutual TLS to the control plane, separate from the data transport.
  "sentAt": 1797930000,
  "acks": [ … §4.1 … ], "events": [ … §8 … ],
  "latency": {"policy": "sha256:…", "counts": [0, 3, 12]},
+ "answers": {"policy": "sha256:…", "counts": [0, 0, 9], "failed": 1},
  "inventory": { … agent only, §9 … }, "evidence": [ … agent only, §7.2 … ]}
 ```
 
@@ -538,6 +539,11 @@ ignored. For the gateway a decision runs from the complete request head to the
 route decision, token check included; for the broker from the parsed request to
 the policy decision, its database reads included. The time of the application
 behind them is not part of it.
+
+`answers` (gateway; optional) counts in the same way how long the applications
+took from the forwarded request to the head of their answer, and in `failed` how
+many of those were server errors (5xx) or did not come. A request the visitor gave
+up is not counted.
 
 What the control plane derives from a sync besides storing the report:
 
@@ -975,6 +981,12 @@ has passed. It halts, and the candidate is withdrawn, when
 - decisions on the candidate take longer: with at least 2,000 of them, a p99
   above 5 ms and more than 20 % above both what the same instances had before
   and what the instances on the stable policy have (reason `latency_rose`), or
+- the applications behind the gateways suffer under the candidate: their failures
+  rise by half a percentage point (reason `answers_failing`, by the rule of
+  refusals), or their p99 is above 5 ms and more than 20 % higher and more answers
+  are beyond that limit than chance explains (four standard errors; reason
+  `answers_slower`). Both against what the same instances had before and what the
+  stable ones have, from 2,000 answers on each side, or
 - an operator calls `POST /v1/releases/{id}/halt`.
 
 After a halt, instances that received the candidate get the previous policy

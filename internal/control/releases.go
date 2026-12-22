@@ -486,6 +486,13 @@ func (s *Server) tick(ctx context.Context, tenant, env string) bool {
 			}
 			return tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: "rollout", Action: "release.halt", Resource: "release/" + rel.ID, Outcome: "ok", Reason: "latency_rose", Detail: mustJSON(why)})
 		}
+		if why := s.answersWorse(insts, rel.Policy.Hash, ro.Stable); why != nil {
+			changed = true
+			if err := s.halt(tx, &rel, ver, why.reason); err != nil {
+				return err
+			}
+			return tx.AppendAudit(&store.AuditEvent{Source: "control", Actor: "rollout", Action: "release.halt", Resource: "release/" + rel.ID, Outcome: "ok", Reason: why.code, Detail: mustJSON(why)})
+		}
 		if confirmed < len(tg) || now.Sub(rel.StageSince) < s.Config.Soak {
 			return nil
 		}
@@ -666,6 +673,92 @@ func (s *Server) latencyRose(insts []Instance, candidate string, stable *PolicyR
 	}
 	r.reason = fmt.Sprintf("decisions on the candidate take %.1f ms (p99 of %d), against %.1f ms before and %.1f ms on the stable policy (0: too few to tell)", r.CandidateMs, r.Decisions, r.BeforeMs, r.StableMs)
 	return &r
+}
+
+type answersReport struct {
+	code, reason    string
+	Answers         int64   `json:"answers"`
+	CandidateMs     float64 `json:"candidateP99Ms"`
+	BeforeMs        float64 `json:"beforeP99Ms,omitempty"`
+	StableMs        float64 `json:"stableP99Ms,omitempty"`
+	CandidateFailed float64 `json:"candidateFailedShare"`
+	BeforeFailed    float64 `json:"beforeFailedShare"`
+	StableFailed    float64 `json:"stableFailedShare"`
+}
+
+// answersWorse asks whether the applications behind the gateways fail more
+// or answer more slowly under the candidate: a policy that takes away a
+// header, a route or a destination shows there and not in the decisions. The
+// comparison is that of refusals and of decision times, both baselines
+// included. Applications vary far more than decisions, so the slower answers
+// also have to be more than chance would put beyond the limit.
+func (s *Server) answersWorse(insts []Instance, candidate string, stable *PolicyRef) *answersReport {
+	var now, before, other Answers
+	for _, i := range insts {
+		switch {
+		case i.Outcomes.Policy == candidate:
+			now, before = now.plus(i.Answers), before.plus(i.AnswersBefore)
+		case stable != nil && i.Outcomes.Policy == stable.Hash:
+			other = other.plus(i.Answers)
+		}
+	}
+	ms := func(c timing.Counts) float64 { return float64(c.Quantile(0.99)) / float64(time.Millisecond) }
+	part := func(a Answers) float64 { return float64(a.Failed) / float64(max(a.Counts.Total(), 1)) }
+	r := &answersReport{Answers: now.Counts.Total(), CandidateMs: ms(now.Counts), BeforeMs: ms(before.Counts), StableMs: ms(other.Counts),
+		CandidateFailed: part(now), BeforeFailed: part(before), StableFailed: part(other)}
+	// worse holds a test against every baseline that is large enough.
+	worse := func(minimum int64, test func(base Answers) bool) bool {
+		if now.Counts.Total() < minimum {
+			return false
+		}
+		compared := false
+		for _, base := range []Answers{before, other} {
+			if base.Counts.Total() < minimum {
+				continue
+			}
+			if compared = true; !test(base) {
+				return false
+			}
+		}
+		return compared
+	}
+
+	rise, enough := s.Config.RefusalHalt.Rise, s.Config.RefusalHalt.RiseMinEvents
+	if rise == 0 {
+		rise = 0.005
+	}
+	if enough == 0 {
+		enough = 2000
+	}
+	if rise > 0 && worse(enough, func(base Answers) bool {
+		return roseBy(rise, now.Failed, now.Counts.Total(), base.Failed, base.Counts.Total())
+	}) {
+		r.code = "answers_failing"
+		r.reason = fmt.Sprintf("applications behind the candidate failed %.1f%% of %d requests, against %.1f%% before and %.1f%% on the stable policy", 100*r.CandidateFailed, r.Answers, 100*r.BeforeFailed, 100*r.StableFailed)
+		return r
+	}
+
+	cfg := s.Config.LatencyHalt
+	minimum, floor, growth := cfg.MinSamples, cfg.Floor, cfg.Growth
+	if minimum == 0 {
+		minimum = 2000
+	}
+	if floor == 0 {
+		floor = 5 * time.Millisecond
+	}
+	if growth == 0 {
+		growth = 0.20
+	}
+	if minimum > 0 && now.Counts.Quantile(0.99) > floor && worse(minimum, func(base Answers) bool {
+		limit := time.Duration((1 + growth) * float64(base.Counts.Quantile(0.99)))
+		expected := 0.01 * float64(now.Counts.Total())
+		return now.Counts.Quantile(0.99) > limit && float64(now.Counts.Above(limit)) > expected+4*math.Sqrt(expected)
+	}) {
+		r.code = "answers_slower"
+		r.reason = fmt.Sprintf("applications behind the candidate take %.1f ms (p99 of %d), against %.1f ms before and %.1f ms on the stable policy (0: too few to tell)", r.CandidateMs, r.Answers, r.BeforeMs, r.StableMs)
+		return r
+	}
+	return nil
 }
 
 func mustJSON(v any) json.RawMessage {

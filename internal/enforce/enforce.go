@@ -47,6 +47,10 @@ type Active struct {
 	// Timing counts how long decisions under this policy take. It goes on
 	// over renewed bundles of the same policy and starts anew with another.
 	Timing *timing.Histogram
+	// Answers counts how long the application behind took to answer under
+	// this policy, Failed how many of them were server errors or none at all.
+	Answers *timing.Histogram
+	Failed  *atomic.Int64
 }
 
 // Source gives an enforcement point its current policy.
@@ -99,6 +103,14 @@ type SyncRequest struct {
 	Acks            []bundle.Ack  `json:"acks,omitempty"`
 	Events          []audit.Event `json:"events,omitempty"`
 	Latency         *Latency      `json:"latency,omitempty"`
+	Answers         *Answers      `json:"answers,omitempty"`
+}
+
+// Answers is how the applications behind answered since Policy became active.
+type Answers struct {
+	Policy string        `json:"policy"`
+	Counts timing.Counts `json:"counts"`
+	Failed int64         `json:"failed"`
 }
 
 // Latency is how long decisions took since Policy became active.
@@ -237,15 +249,27 @@ func (r *Runner) activate(m *bundle.Manifest) error {
 	a := &Active{
 		Engine: &decision.Engine{Set: set, Revision: content.Policy.Number, NotAfter: time.Unix(m.NotAfter, 0), Ledger: r.Ledger, Clock: r.Clock},
 		Set:    set, Content: content, Manifest: m, Timing: new(timing.Histogram),
+		Answers: new(timing.Histogram), Failed: new(atomic.Int64),
 	}
 	if was := r.active.Load(); was != nil && was.Content.Policy.Hash == content.Policy.Hash {
-		a.Timing = was.Timing
+		a.Timing, a.Answers, a.Failed = was.Timing, was.Answers, was.Failed
 	}
 	r.active.Store(a)
 	if r.OnActivate != nil {
 		r.OnActivate(a)
 	}
 	return nil
+}
+
+// Answered counts one answer of an application, or its absence.
+func (a *Active) Answered(took time.Duration, failed bool) {
+	if a.Answers == nil {
+		return
+	}
+	a.Answers.Observe(took)
+	if failed {
+		a.Failed.Add(1)
+	}
 }
 
 // Current implements Source. A bundle past its expiry is not current.
@@ -288,6 +312,11 @@ func (r *Runner) Once(ctx context.Context) error {
 	if a := r.active.Load(); a != nil {
 		if c := a.Timing.Counts(); len(c) > 0 {
 			req.Latency = &Latency{Policy: a.Content.Policy.Hash, Counts: c}
+		}
+		// Failures first: one counted in between must not exceed the total.
+		failed := a.Failed.Load()
+		if c := a.Answers.Counts(); len(c) > 0 {
+			req.Answers = &Answers{Policy: a.Content.Policy.Hash, Counts: c, Failed: failed}
 		}
 	}
 	r.mu.Unlock()

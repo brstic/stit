@@ -99,3 +99,12 @@ func (c Counts) Quantile(q float64) time.Duration {
 	}
 	return 0
 }
+
+// Above returns how many durations are certainly longer than d: those in
+// buckets that begin at d or later.
+func (c Counts) Above(d time.Duration) (n int64) {
+	for i := bucket(d) + 1; i < len(c); i++ {
+		n += c[i]
+	}
+	return n
+}

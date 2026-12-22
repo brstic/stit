@@ -93,3 +93,83 @@ func TestRolloutHaltsWhenTheCandidateIsSlower(t *testing.T) {
 		})
 	}
 }
+
+// A policy that takes something from the application shows in the
+// application's answers, while the decisions stay quick and few are refused.
+func TestRolloutHaltsWhenTheApplicationSuffers(t *testing.T) {
+	const ms = time.Millisecond
+	answers := func(n, slow, failed int, usual, tail time.Duration) Answers {
+		var h timing.Histogram
+		for i := range n {
+			if i < slow {
+				h.Observe(tail)
+			} else {
+				h.Observe(usual)
+			}
+		}
+		return Answers{Counts: h.Counts(), Failed: int64(failed)}
+	}
+	good := answers(3000, 60, 6, 20*ms, 100*ms)
+	for _, c := range []struct {
+		name                      string
+		before, candidate, stable Answers
+		reason                    string // empty: the release goes on
+	}{
+		{"nothing changed", good, good, good, ""},
+		{"more server errors", good, answers(3000, 60, 60, 20*ms, 100*ms), good, "failed 2.0% of 3000"},
+		{"errors everywhere", good, answers(3000, 60, 60, 20*ms, 100*ms), answers(3000, 60, 60, 20*ms, 100*ms), ""},
+		{"a few more errors", good, answers(3000, 60, 15, 20*ms, 100*ms), good, ""},
+		{"slower", good, answers(3000, 90, 6, 20*ms, 150*ms), good, "take 1"},
+		{"slower everywhere", good, answers(3000, 90, 6, 20*ms, 150*ms), answers(3000, 90, 6, 20*ms, 150*ms), ""},
+		{"slower, but it may be chance", good, answers(3000, 40, 6, 20*ms, 150*ms), good, ""},
+		{"too few to tell", good, answers(300, 90, 60, 20*ms, 150*ms), good, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := NewHarness(nil, start)
+			var fleet []*FakeInstance
+			for i := 0; i < 10; i++ {
+				f := h.NewInstance(connector(i))
+				f.Sync()
+				fleet = append(fleet, f)
+			}
+			h.Server.Config.Soak = 0
+			h.Release(examples.Workshop("target"), fleet...)
+			number, hash, _ := h.Propose([]byte(strings.Replace(string(examples.Workshop("target")), "maxSessionSeconds: 3600", "maxSessionSeconds: 3000", 1)))
+			for _, f := range fleet {
+				f.Answers = c.before
+				f.Sync()
+			}
+			h.Approve("vera", number, hash)
+			h.Server.Config.Soak = 10 * time.Minute
+			rel := h.Do("oto", "POST", "/v1/releases", map[string]any{"revision": number, "hash": hash})
+			want(t, rel, 202, "")
+			canaries := 0
+			for _, f := range fleet {
+				f.Answers = Answers{}
+				f.Sync()
+				f.Sync() // the ack makes the candidate its active policy
+				var m struct {
+					Policy PolicyRef `json:"policy"`
+				}
+				json.Unmarshal(f.Manifest.Content, &m)
+				if f.Answers = c.stable; m.Policy.Hash == hash {
+					f.Answers = c.candidate
+					canaries++
+				}
+				f.Sync()
+				f.Sync() // a repeated report is not counted twice
+			}
+			if canaries != 1 {
+				t.Fatalf("%d canaries", canaries)
+			}
+			h.Server.Tick(context.Background(), "workshop", "production")
+			view := h.Do("ana", "GET", "/v1/releases/"+rel.Body["id"].(string), nil).Body["release"].(map[string]any)
+			if halted := view["state"] == StateHalted; halted != (c.reason != "") {
+				t.Fatalf("halted=%v: %v", halted, view)
+			}
+			if c.reason != "" && !strings.Contains(view["reason"].(string), c.reason) {
+				t.Errorf("reason: %v", view["reason"])
+			}
+		})
+	}
+}

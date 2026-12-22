@@ -122,6 +122,7 @@ type exchange struct {
 	route    *policy.Route
 	rp       *policy.RoutePolicy
 	bodyRead bool
+	act      *enforce.Active
 }
 
 func (x *exchange) event(typ, reason string, detail map[string]any) {
@@ -310,7 +311,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		x.refuse(http.StatusServiceUnavailable, "policy_unavailable", "no verified policy is active")
 		return
 	}
-	x.tenant = act.Set.Tenant
+	x.tenant, x.act = act.Set.Tenant, act
 
 	// Identity. A token that is present must verify; a bad token is never
 	// downgraded to an anonymous request.
@@ -736,7 +737,11 @@ func (g *Gateway) serveProxy(x *exchange) {
 	if rt == nil {
 		rt = defaultBackend
 	}
-	resp, err := rt.RoundTrip(out) // RoundTrip never follows redirects
+	asked := time.Now()
+	resp, err := rt.RoundTrip(out)  // RoundTrip never follows redirects
+	if x.r.Context().Err() == nil { // not when the client left
+		x.act.Answered(time.Since(asked), err != nil || resp.StatusCode >= 500)
+	}
 	if err != nil {
 		x.refuse(http.StatusBadGateway, "backend_error", "the application did not answer")
 		return
