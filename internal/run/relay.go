@@ -47,7 +47,7 @@ func Relay(ctx context.Context, cfg *config.Relay, log *slog.Logger) error {
 	// picked up by a restart (connectors redial on their own).
 	r := &relay.Relay{
 		TrustDomain: cfg.TrustDomain, Zone: cfg.Zone, Cert: *leaf.Get(), Pool: pool, GrantKeys: gk,
-		MaxFlows: cfg.MaxFlows, MaxFlowsPerConnector: cfg.MaxFlowsPerConnector,
+		MaxFlows: cfg.MaxFlows, MaxFlowsPerConnector: cfg.MaxFlowsPerConnector, Weights: cfg.Weights,
 		HelloInterval: cfg.HelloInterval.D(), SetupTimeout: cfg.SetupTimeout.D(), Log: log,
 	}
 	tunnelLn, err := Listen(cfg.Tunnel.Listen)

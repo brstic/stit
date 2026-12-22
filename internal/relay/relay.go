@@ -88,6 +88,8 @@ type Relay struct {
 	// the last of them); MaxFlowsPerConnector bounds one connector's.
 	MaxFlows             int
 	MaxFlowsPerConnector int
+	// Weights gives organisations more shares of MaxFlows than one.
+	Weights map[string]int
 	// HelloInterval is how often connectors are asked for their state.
 	HelloInterval time.Duration
 	// SetupTimeout bounds handshakes and the wait for a connector's answer.

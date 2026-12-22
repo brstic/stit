@@ -33,6 +33,8 @@ trust: /etc/stit/trust.json
 # file limit allows (a flow takes a descriptor).
 # maxFlows: 0
 # maxFlowsPerConnector: 0
+# How many shares of maxFlows an organisation has; one that is not listed has 1.
+# weights: {workshop: 3}
 # How often connectors are asked for their state (default 10s).
 # helloInterval: 10s
 # Bound on handshakes and on the wait for a connector's answer (default 15s).

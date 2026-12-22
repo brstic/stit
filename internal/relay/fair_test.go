@@ -98,3 +98,30 @@ func TestFlowsAreCountedExactly(t *testing.T) {
 		t.Fatalf("no limit, %d of 1000", got)
 	}
 }
+
+func TestAnOrganisationCanHaveMoreShares(t *testing.T) {
+	// Of 80 places the first has 40, the others 20 each. It holds 30, which
+	// would be above an equal share, when the last quarter begins.
+	for _, c := range []struct {
+		weights map[string]int
+		more    int
+	}{{nil, 0}, {map[string]int{"a": 2}, 10}} {
+		r := serving(80, "a", "b", "c")
+		r.Weights = c.weights
+		fill := func(tenant string, n int) (got int) {
+			for i := range n {
+				got += take(r, tenant, fmt.Sprint(tenant, r.flows.Load(), i), 1)
+			}
+			return got
+		}
+		if fill("a", 30)+fill("b", 20)+fill("c", 10) != 60 {
+			t.Fatal("refused although there was room")
+		}
+		if got := fill("a", 40); got != c.more {
+			t.Errorf("weights %v: %d more, want %d", c.weights, got, c.more)
+		}
+		if got := fill("c", 40); got < 10 {
+			t.Errorf("weights %v: the smallest got only %d", c.weights, got)
+		}
+	}
+}

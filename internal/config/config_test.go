@@ -268,6 +268,7 @@ clients: {listen: "0.0.0.0:7443"}
 tls: {cert: r.crt, key: r.key, ca: ca.crt}
 trust: /etc/stit/trust.json
 maxFlows: 10000
+weights: {workshop: 3}
 helloInterval: 5s
 `
 	var c Relay
@@ -277,6 +278,16 @@ helloInterval: 5s
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	c.Weights["rival"] = 0
+	if err := c.Validate(); err == nil {
+		t.Fatal("an organisation without any share was accepted")
+	}
+	delete(c.Weights, "rival")
+	c.MaxFlows = 0
+	if err := c.Validate(); err == nil {
+		t.Fatal("shares of an unlimited relay were accepted")
+	}
+	c.MaxFlows = 10000
 	c.Zone = "Zone A"
 	if err := c.Validate(); err == nil {
 		t.Fatal("an invalid zone was accepted")

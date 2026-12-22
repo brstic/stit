@@ -800,12 +800,14 @@ type Relay struct {
 	TLS TLSFiles `yaml:"tls"`
 	// Trust is the trust file (`stit keys generate`); the relay uses the
 	// grant keys in it to refuse garbage before it reaches a connector.
-	Trust                string   `yaml:"trust"`
-	MaxFlows             int      `yaml:"maxFlows"`
-	MaxFlowsPerConnector int      `yaml:"maxFlowsPerConnector"`
-	HelloInterval        Duration `yaml:"helloInterval"`
-	SetupTimeout         Duration `yaml:"setupTimeout"`
-	Health               Health   `yaml:"health"`
+	Trust                string `yaml:"trust"`
+	MaxFlows             int    `yaml:"maxFlows"`
+	MaxFlowsPerConnector int    `yaml:"maxFlowsPerConnector"`
+	// Weights is how many shares of maxFlows an organisation has (default 1).
+	Weights       map[string]int `yaml:"weights"`
+	HelloInterval Duration       `yaml:"helloInterval"`
+	SetupTimeout  Duration       `yaml:"setupTimeout"`
+	Health        Health         `yaml:"health"`
 }
 
 // ApplyEnv applies the environment overrides (none).
@@ -822,6 +824,15 @@ func (c *Relay) Validate() error {
 	p.require("trust", c.Trust)
 	if c.MaxFlows < 0 || c.MaxFlowsPerConnector < 0 {
 		p.add("maxFlows and maxFlowsPerConnector cannot be negative")
+	}
+	for t, w := range c.Weights {
+		checkName(&p, "weights: "+t, t)
+		if w < 1 || w > 1000 {
+			p.add("weights.%s must be from 1 to 1000", t)
+		}
+	}
+	if len(c.Weights) > 0 && c.MaxFlows == 0 {
+		p.add("weights divide maxFlows, which is not set")
 	}
 	if c.Health.Listen != "" {
 		checkListen(&p, "health.listen", c.Health.Listen)

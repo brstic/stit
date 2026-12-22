@@ -21,7 +21,7 @@ func (r *Relay) admit(tenant, subject string) bool {
 		if total >= max-max/4 {
 			// Organisations are known by their connectors: one that has no
 			// flow yet has a share all the same.
-			if orgs := r.organisations(); orgs > 1 && r.byTenant[tenant]*orgs >= max {
+			if orgs, all := r.organisations(); orgs > 1 && r.byTenant[tenant]*all >= max*r.weight(tenant) {
 				return false
 			}
 			// People are known only when they come, so there is always a
@@ -53,14 +53,25 @@ func (r *Relay) release(tenant, subject string) {
 	}
 }
 
-// organisations counts those with a connector on this relay. The caller holds
-// the lock.
-func (r *Relay) organisations() int64 {
+// weight is how many shares an organisation has: one, unless set.
+func (r *Relay) weight(tenant string) int64 {
+	if w := r.Weights[tenant]; w > 0 {
+		return int64(w)
+	}
+	return 1
+}
+
+// organisations counts those with a connector on this relay, and the shares
+// they have together. The caller holds the lock.
+func (r *Relay) organisations() (n, shares int64) {
 	seen := map[string]bool{}
 	for _, cs := range r.conns {
 		for _, c := range cs {
-			seen[c.id.Tenant] = true
+			if t := c.id.Tenant; !seen[t] {
+				seen[t] = true
+				shares += r.weight(t)
+			}
 		}
 	}
-	return int64(len(seen))
+	return int64(len(seen)), shares
 }

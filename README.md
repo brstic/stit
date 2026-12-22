@@ -177,6 +177,10 @@ Resources: the test process (control plane, relays, gateway, application stand-i
 *and every load generator*) used 2.4 cores of 10 and at most 1.4 GiB; the connector
 used 0.2 cores and 71 MiB.
 
+A million decisions take 0.4 to 1.9 processor seconds, depending on the kind, and
+17 to 19 when a service has 5,000 access rules and none fits (Apple M5, the decision
+alone; `go test -run '^$' -bench DecisionCost ./internal/decision`).
+
 ¹ macOS loopback offers about 16,000 ephemeral ports and a flow takes two. The flow
 dimension at full size runs in the CI job *Reference load* on a 4-core Linux runner, with
 HTTP at 1,000/s and sessions at 50/s next to it: 19,871 flows opened within the 60 s

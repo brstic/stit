@@ -2,6 +2,7 @@ package decision
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -458,5 +459,26 @@ func BenchmarkAuthorizeRoute(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		e.AuthorizeRoute(ctx, RouteRequest{Host: "shop.workshop.example", Method: "GET", Path: "/products/MF-PRO", Client: "203.0.113.9"})
+	}
+}
+
+// What a decision costs may grow with the rules of a service only by a
+// comparison each: a refusal must not be a cheap way to keep the control
+// plane busy.
+func TestManyRulesDoNotMakeADecisionAllocate(t *testing.T) {
+	allocs := func(rules int) float64 {
+		e := engine(t)
+		for i := range rules {
+			a := *e.Set.Access[0]
+			a.Spec.Service, a.Spec.Principals = "orders-broker", []string{fmt.Sprintf("group:team-%d", i)}
+			e.Set.Access = append(e.Set.Access, &a)
+		}
+		id := dba()
+		return testing.AllocsPerRun(20, func() {
+			want(t, e.EvaluateAccess(AccessRequest{Identity: id, Service: "orders-broker", Purpose: "incident"}), false, ReasonNoPolicy, "")
+		})
+	}
+	if few, many := allocs(1), allocs(5000); many > few {
+		t.Errorf("%v allocations with 5,000 rules, %v with one", many, few)
 	}
 }

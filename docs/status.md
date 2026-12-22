@@ -148,7 +148,7 @@ given here.
 | 6. Revocation closes active flows | implemented | `a_revocation_notice_closes_the_live_flow`, `TestSessionsAndRevocation`, `TestT09RevokingAParentEndsEveryDescendant` |
 | 6. After an interruption only the transport is re-established, without replaying bytes | implemented | The connector does not replay bytes; the client pool retries only refusals before the flow is established (`TestOnlyStatesOfAZoneAreRetried`) |
 | TCP: half-close, backpressure, per-flow limits, timeouts | implemented | `tunnel_relays_bytes_and_preserves_half_close`, `a_slow_destination_slows_the_client_instead_of_filling_memory`, `concurrent_flows_per_session_are_limited`, `unreachable_destinations_and_idle_flows` |
-| Fair scheduling of flows | partial | Ceilings per session, connector and relay. With `maxFlows` set, the last quarter of a relay's places goes only to organisations and people below their share ([fair.go](../internal/relay/fair.go); `TestOneOrganisationCannotTakeEveryFlow`, `TestOnePersonCannotTakeEveryFlow`). Shares are equal, without weights, and bandwidth is not divided |
+| Fair scheduling of flows | partial | Ceilings per session, connector and relay. With `maxFlows` set, the last quarter of a relay's places goes only to organisations and people below their share ([fair.go](../internal/relay/fair.go); `TestOneOrganisationCannotTakeEveryFlow`, `TestOnePersonCannotTakeEveryFlow`). Shares are equal unless `weights` gives an organisation more (`TestAnOrganisationCanHaveMoreShares`). Bandwidth is not divided |
 | UDP, multicast, industrial protocols | not implemented | The connector opens only TCP |
 
 ### §4.2 Public HTTP and API
@@ -399,7 +399,7 @@ helper modules.
 | Warm-up, two hours of operation, 24 hours of stability | partial | Two hours were run (workflow `soak`, weekly and on demand): 500 HTTP requests/s, 5,063 flows held for the whole run, 20 sessions/s, 5,000 rules, 0 errors, every flow alive at the end, connector at 102 MiB. A 24-hour run has not been made |
 | Measurement of p50/p95 per scenario | partial | `TestT16NormalFlows` records p50, p95 and the maximum per step on one machine, with the limits in force. The test's comment says the numbers describe that machine and a debug build |
 | Repetition with loss of a zone | partial | `TestT15ZoneOutageAccess`: six clients on loopback, three zones |
-| CPU, RSS, descriptors, cost per million decisions | partial | `TestReferenceLoad` reports CPU seconds, peak RSS and open descriptors of the test process and of the connector, and CPU milliseconds per 1,000 operations (all operations together, not per decision) |
+| CPU, RSS, descriptors, cost per million decisions | implemented | `TestReferenceLoad` reports CPU seconds, peak RSS and open descriptors of the test process and of the connector, and CPU milliseconds per 1,000 operations. `BenchmarkDecisionCost` ([cost_test.go](../internal/decision/cost_test.go)) gives the processor seconds of a million decisions of each kind, with 5,000 rules: 0.4 to 1.9 on an Apple M5, and 17 to 19 for a refusal at a service that has all 5,000 rules. That is the decision alone, without signing, transport or the trail; the price of a processor second is the deployment's |
 
 ### §10.3 Failure matrix
 
@@ -479,7 +479,7 @@ listed.
 | 2 · Private access | implemented | Connector, relay, OIDC, mTLS, authorisation, revocation, audit trail; T01, T02, T10, T11 |
 | 3 · Isolation and public gateway | partial | The gateway and the "isolated" profile exist; T03 and T04. The egress proxy runs as `stit-egress`; the host agent applies the nftables chains; `stit policy unit` writes the systemd unit. T16 was not run on PHP, Node and a native service, but on stand-in services in the test |
 | 4 · Operations and budgets | implemented | Order and license broker, delegation, budgets, idempotency; T05–T09, T14 |
-| 5 · Resilience | partial | Several zones, organisation isolation, recovery after a database restore; T12, T13, T15. controlled upgrades and capacity measurement do not exist |
+| 5 · Resilience | partial | Several zones, organisation isolation, recovery after a database restore; T12, T13, T15; signed updates that go back by themselves ([update-systemd.sh](../scripts/update-systemd.sh)) and `TestReferenceLoad` for capacity. Nothing of it across real regions |
 | 6 · Independent validation | not implemented | No pilot environment and no review in the repository |
 | §13.2 Staged rollout 5%, 25%, 100% | implemented | `Stages` (5, 25, 100 by default), `Soak`; `TestStagedRolloutHaltsOnRejection` |
 | §13.2 Automatic halt: error rise of 0.5 p.p. or p99 growth over 20% | partial | Latency: gateway and broker report decision times, and a p99 growth over 20 % halts (from 2,000 decisions and 5 ms; `TestRolloutHaltsWhenTheCandidateIsSlower`); the application's own response time is not measured. Refusals: a rise of 0.5 p.p. halts when it is no chance and holds against both the same instances before and the stable ones (`TestASmallRiseOfRefusals`); a coarser rule needs only 200 events (`TestRolloutHaltsWhenTheCandidateRefusesMore`) |

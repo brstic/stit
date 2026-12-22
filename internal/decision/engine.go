@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -180,7 +181,8 @@ func (e *Engine) operation(ctx context.Context, r OperationRequest, mode int) De
 	if d, ok := e.identity(ev, id); !ok {
 		return d
 	}
-	if deny := e.Set.FirstDeny(policy.DenyQuery{Principals: id.Principals(), Workload: r.Workload, Operation: r.Operation, Resource: r.Resource.Type}); deny != nil {
+	principals := id.Principals()
+	if deny := e.Set.FirstDeny(policy.DenyQuery{Principals: principals, Workload: r.Workload, Operation: r.Operation, Resource: r.Resource.Type}); deny != nil {
 		ev.d.Policy = deny.Metadata.Name
 		return ev.deny(StageMandatory, ReasonMandatoryDeny, deny.Spec.Reason)
 	}
@@ -196,7 +198,7 @@ func (e *Engine) operation(ctx context.Context, r OperationRequest, mode int) De
 	}
 	var pol *policy.OperationPolicy
 	for _, o := range e.Set.Operations {
-		if o.Spec.Workload == r.Workload && o.Spec.Operation == r.Operation && o.Spec.Resource == r.Resource.Type && id.Has(o.Spec.Principal) {
+		if o.Spec.Workload == r.Workload && o.Spec.Operation == r.Operation && o.Spec.Resource == r.Resource.Type && slices.Contains(principals, o.Spec.Principal) {
 			pol = o
 			break
 		}
@@ -319,7 +321,9 @@ func (e *Engine) access(ctx context.Context, r AccessRequest, dryRun bool) Decis
 	if d, ok := e.identity(ev, id); !ok {
 		return d
 	}
-	if deny := e.Set.FirstDeny(policy.DenyQuery{Principals: id.Principals(), Service: r.Service, Operation: "connect"}); deny != nil {
+	// Built once: the rules below may be thousands.
+	principals := id.Principals()
+	if deny := e.Set.FirstDeny(policy.DenyQuery{Principals: principals, Service: r.Service, Operation: "connect"}); deny != nil {
 		ev.d.Policy = deny.Metadata.Name
 		return ev.deny(StageMandatory, ReasonMandatoryDeny, deny.Spec.Reason)
 	}
@@ -337,15 +341,8 @@ func (e *Engine) access(ctx context.Context, r AccessRequest, dryRun bool) Decis
 	// Among the rules naming this principal, remember the failure that got
 	// furthest so the operator sees the most specific reason.
 	bestReason, bestDetail, matched := ReasonNoPolicy, "no rule names this principal for "+r.Service, false
-	for _, a := range e.Set.AccessFor(r.Service) {
-		names := false
-		for _, p := range a.Spec.Principals {
-			if id.Has(p) {
-				names = true
-				break
-			}
-		}
-		if !names {
+	for _, a := range e.Set.Access {
+		if a.Spec.Service != r.Service || !slices.ContainsFunc(a.Spec.Principals, func(p string) bool { return slices.Contains(principals, p) }) {
 			continue
 		}
 		matched = true
