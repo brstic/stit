@@ -58,6 +58,14 @@ func TestOpenAPIMatchesTheRoutes(t *testing.T) {
 		if !strings.Contains(string(src), `h("`+r+`"`) {
 			t.Errorf("urgent work names no route: %s", r)
 		}
+		if calculations[r] {
+			t.Errorf("urgent work waits for its turn: %s", r)
+		}
+	}
+	for r := range calculations {
+		if !strings.Contains(string(src), `h("`+r+`"`) {
+			t.Errorf("a calculation names no route: %s", r)
+		}
 	}
 	// Every reference inside the document leads somewhere.
 	var whole map[string]any

@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -188,6 +189,7 @@ type Server struct {
 	hub       hub
 	engines   engineCache
 	anomalies detectors
+	calc      *turns // see calculations
 	statsMu   sync.Mutex
 	stats     map[string]int64
 	mintMu    sync.Mutex
@@ -657,7 +659,13 @@ func (c *engineCache) get(tenant, env string, rev *store.Revision) (*compile.Res
 // Handler returns the administrative API (bearer authenticated).
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	h := func(pattern string, fn handler) { mux.HandleFunc(pattern, s.user(fn)) }
+	s.calc = newTurns(runtime.GOMAXPROCS(0))
+	h := func(pattern string, fn handler) {
+		if calculations[pattern] {
+			fn = s.inTurn(fn)
+		}
+		mux.HandleFunc(pattern, s.user(fn))
+	}
 
 	if len(s.Config.SCIMTokens) > 0 {
 		mux.Handle("/scim/v2/", s.SCIMHandler())
