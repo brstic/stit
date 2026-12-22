@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::Value as Json;
+use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
 
@@ -38,6 +39,7 @@ use crate::netlayer;
 
 use crate::evidence::{self, Collected, Evidence, EvidenceMeta, ProbeRun};
 use crate::inventory;
+use crate::watch::{self, Listed, Probed};
 
 /// Directory under `stateDir` that holds the profile and probe files.
 pub const PROFILES_DIR: &str = "profiles";
@@ -96,6 +98,10 @@ pub struct Config {
     /// bundle (Linux). Off by default.
     #[serde(default)]
     pub network: NetworkConfig,
+    /// Socket of `stit-watcher`: the inventory then holds every connection
+    /// and program since the last one, not only what is there at the moment.
+    #[serde(rename = "watcher", default)]
+    pub watcher: Option<PathBuf>,
     #[serde(default)]
     pub tuning: Tuning,
 }
@@ -259,6 +265,7 @@ impl Agent {
             .sandbox_bin
             .clone()
             .unwrap_or_else(evidence::default_sandbox_bin);
+        let probed = Arc::new(Mutex::new(Probed::default()));
         let workers = vec![
             tokio::spawn(lease_watch(
                 node.clone(),
@@ -268,6 +275,7 @@ impl Agent {
             tokio::spawn(inventory_loop(
                 node.clone(),
                 cfg.inventory_root.clone(),
+                cfg.watcher.clone().map(|socket| (socket, probed.clone())),
                 Duration::from_secs(cfg.inventory_interval_seconds),
                 worker_shutdown.clone(),
             )),
@@ -284,6 +292,7 @@ impl Agent {
                     sandbox_bin: sandbox_bin.clone(),
                     timeout: Duration::from_secs(cfg.probe_timeout_seconds),
                     announced: HashMap::new(),
+                    probed,
                 },
                 Duration::from_secs(cfg.probe_interval_seconds),
                 worker_shutdown,
@@ -331,7 +340,14 @@ async fn lease_watch(node: Arc<Node>, every: Duration, mut shutdown: Shutdown) {
 }
 
 /// Collects the inventory now and then every `every`.
-async fn inventory_loop(node: Arc<Node>, root: PathBuf, every: Duration, mut shutdown: Shutdown) {
+async fn inventory_loop(
+    node: Arc<Node>,
+    root: PathBuf,
+    watcher: Option<(PathBuf, Arc<Mutex<Probed>>)>,
+    every: Duration,
+    mut shutdown: Shutdown,
+) {
+    let (mut watching, mut first) = (true, true);
     let mut tick = tokio::time::interval(every);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
@@ -340,9 +356,49 @@ async fn inventory_loop(node: Arc<Node>, root: PathBuf, every: Duration, mut shu
             () = shutdown.wait() => return,
         }
         let (root, now) = (root.clone(), node.now());
+        let (active, site) = (node.policy().ok(), node.config().site.clone());
+        let mut seen = None;
+        if let Some((socket, probed)) = &watcher {
+            let mut probed = probed.lock().await;
+            if std::mem::take(&mut first) {
+                // The watcher may have counted probes of the agent before
+                // this one; how many is not known.
+                for w in active.iter().flat_map(|a| &a.content.workloads) {
+                    probed.add(w, u32::MAX);
+                }
+            }
+            match watch::ask(socket).await {
+                Ok(mut s) => {
+                    probed.remove_from(&mut s);
+                    seen = Some(s);
+                }
+                Err(e) => warn!("the watcher does not answer", error = e.to_string()),
+            }
+        }
+        // Silence must not look like a host on which nothing happens.
+        let lost = seen.as_ref().map_or(0, |s| s.lost);
+        if watcher.is_some() && (lost > 0 || seen.is_some() != watching) {
+            watching = seen.is_some();
+            node.emit(Event {
+                kind: "agent.watch".into(),
+                reason: match (watching, lost) {
+                    (false, _) => "watcher_unreachable".into(),
+                    (_, 0) => String::new(),
+                    _ => "watch_incomplete".into(),
+                },
+                detail: [("lost".to_owned(), serde_json::json!(lost))].into(),
+                ..Default::default()
+            });
+        }
         // Reading /proc and /sys is blocking work.
         let collected = tokio::task::spawn_blocking(move || {
-            serde_json::to_value(inventory::collect(&root, now))
+            let mut inv = inventory::collect(&root, now);
+            if let Some(mut seen) = seen {
+                let workloads = active.iter().flat_map(|a| &a.content.workloads);
+                Listed::new(workloads.filter(|w| w.site == site), &root).remove_from(&mut seen);
+                seen.join(&mut inv);
+            }
+            serde_json::to_value(inv)
         })
         .await;
         match collected {
@@ -551,6 +607,7 @@ struct Prober {
     /// Per workload: the bundle hash and reason last put on the record, so a
     /// standing condition is one event, not one per probe run.
     announced: HashMap<String, (String, String)>,
+    probed: Arc<Mutex<Probed>>,
 }
 
 impl Prober {
@@ -582,6 +639,8 @@ impl Prober {
                     keep.extend([profile_path.clone(), probes_path.clone()]);
                     let (bin, timeout) = (self.sandbox_bin.clone(), self.timeout);
                     let run_meta = meta.clone();
+                    let mut probed = self.probed.lock().await;
+                    probed.add(w, 1);
                     let joined = tokio::task::spawn_blocking(move || {
                         evidence::collect(
                             run_meta,

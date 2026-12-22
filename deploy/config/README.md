@@ -36,6 +36,7 @@ with the schema owner's URL, one database of a cluster at a time; `seed`
 | `connector.json` | `stit-connector` (Rust) | generate it, see below |
 | `agent.json` | `stit-agent` (Rust) | generate it, see below |
 | `nethelper.json` | `stit-nethelper` (Rust) | by hand; `bundleSigners` and `revocationSigners` as in `agent.json` |
+| `watcher.json` | `stit-watcher` (Rust) | as it is; `allowUid` is the account of `stit-agent` |
 
 Validate a file before installing it:
 

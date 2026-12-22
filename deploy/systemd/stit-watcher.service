@@ -1,0 +1,60 @@
+# Counts in the kernel (eBPF) where the accounts of this host connect to and
+# which programs they start, for the host agent (Rust). It decides nothing and
+# stops nothing; on its UNIX socket one account gets the numbers.
+#
+#   /etc/stit/watcher.json      configuration (root:stit-watcher 0640)
+#   /run/stit-watcher/socket    given to the account in "allowUid"
+#
+# The agent uses it with "watcher": "/run/stit-watcher/socket" in agent.json.
+# Needs Linux 5.8 and the cgroup v2 tree.
+[Unit]
+Description=STIT watcher
+Before=stit-agent.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=stit-watcher
+Group=stit-watcher
+ExecStart=/usr/local/bin/stit-watcher --config /etc/stit/watcher.json
+Restart=always
+RestartSec=2s
+
+ConfigurationDirectory=stit
+RuntimeDirectory=stit-watcher
+RuntimeDirectoryMode=0755
+UMask=0077
+# Before Linux 5.11 the kernel's tables count as locked memory.
+LimitMEMLOCK=64M
+
+# CAP_BPF loads the programs, CAP_PERFMON attaches the one for execve and
+# CAP_NET_ADMIN those for connect and sendto. CAP_CHOWN gives the socket to the
+# agent's account.
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_NET_ADMIN CAP_CHOWN
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_NET_ADMIN CAP_CHOWN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @chown bpf
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -264,9 +264,14 @@ impl Helper {
 
 /// Binds the socket and leaves it to the allowed account.
 pub fn listen(cfg: &Config) -> io::Result<UnixListener> {
+    bind(&cfg.socket, cfg.allow_uid)
+}
+
+/// Binds `socket` for the account `uid` alone.
+pub fn bind(socket: &Path, uid: u32) -> io::Result<UnixListener> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
-    match std::fs::symlink_metadata(&cfg.socket) {
-        Ok(m) if m.file_type().is_socket() => std::fs::remove_file(&cfg.socket)?,
+    match std::fs::symlink_metadata(socket) {
+        Ok(m) if m.file_type().is_socket() => std::fs::remove_file(socket)?,
         Ok(_) => {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -276,10 +281,10 @@ pub fn listen(cfg: &Config) -> io::Result<UnixListener> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    let l = UnixListener::bind(&cfg.socket)?;
-    std::fs::set_permissions(&cfg.socket, std::fs::Permissions::from_mode(0o600))?;
-    if std::fs::metadata(&cfg.socket)?.uid() != cfg.allow_uid {
-        std::os::unix::fs::chown(&cfg.socket, Some(cfg.allow_uid), None)?;
+    let l = UnixListener::bind(socket)?;
+    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
+    if std::fs::metadata(socket)?.uid() != uid {
+        std::os::unix::fs::chown(socket, Some(uid), None)?;
     }
     Ok(l)
 }

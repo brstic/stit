@@ -82,6 +82,14 @@ jobs:
         run: sudo SANDBOX=agent/target/release/stit-sandbox scripts/jobs-systemd.sh
       - name: The network helper under its systemd unit
         run: sudo NETHELPER=agent/target/release/stit-nethelper FIXTURE=/tmp/nethelper-fixture scripts/nethelper-systemd.sh
+      - name: Connections and programs counted in the kernel (root, eBPF)
+        working-directory: agent
+        run: |
+          bin=$(cargo test -p stit-agent --test watch --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .target.name == "watch") | .executable')
+          sudo STIT_REQUIRE_BPF=1 "$bin" --nocapture
+      - name: The watcher under its systemd unit
+        run: sudo WATCHER=agent/target/release/stit-watcher scripts/watcher-systemd.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agent-linux-amd64
@@ -89,6 +97,7 @@ jobs:
             agent/target/release/stit-connector
             agent/target/release/stit-agent
             agent/target/release/stit-nethelper
+            agent/target/release/stit-watcher
             agent/target/release/stit-sandbox
           if-no-files-found: error
 

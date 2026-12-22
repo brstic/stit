@@ -3899,8 +3899,9 @@ components:
         workload: {type: string}
         address: {type: string}
         port: {type: integer}
+        proto: {type: string, enum: [udp, udp-connect], description: "Absent for TCP. `udp`: datagrams were sent; `udp-connect`: a UDP socket was given this address, which resolvers also do without sending anything. Only from hosts that run `stit-watcher`."}
         service: {type: string, description: "The registered service at this address, if there is one."}
-        state: {type: string, enum: [approved, unapproved, undetermined], description: "`undetermined`: the policy allows a host name on this port, and the agent sees addresses only."}
+        state: {type: string, enum: [approved, unapproved, undetermined], description: "`undetermined`: the policy allows a host name on this port, and the agent sees addresses only; or see `note`."}
         note: {type: string}
         firstSeen: {type: string, format: date-time}
         lastSeen: {type: string, format: date-time}
@@ -3917,7 +3918,8 @@ components:
               workload: {type: string}
               address: {type: string}
               port: {type: integer}
-              connections: {type: integer, description: "Open at the same time in the last report that had any."}
+              proto: {type: string, enum: [udp, udp-connect]}
+              connections: {type: integer, description: "In the last report that had any: open at the same time, or with `stit-watcher` all since the report before."}
               firstSeen: {type: string, format: date-time}
               lastSeen: {type: string, format: date-time}
               expiresAt: {type: string, format: date-time}
@@ -3927,7 +3929,7 @@ components:
       required: [id, kind, subject, detail, severity, seenAt]
       properties:
         id: {type: string}
-        kind: {type: string, description: "`direct-listener`, `network-opening`, `unapproved-dependency` or `unverified-segment`."}
+        kind: {type: string, description: "`direct-listener`, `network-opening`, `unapproved-dependency`, `unexpected-program` or `unverified-segment`."}
         subject: {type: string, description: "Service or workload name."}
         detail: {type: string}
         severity: {type: string}

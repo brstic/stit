@@ -13,7 +13,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 mod caps;
 mod host;
@@ -35,6 +35,10 @@ pub struct Inventory {
     pub unix_sockets: Vec<UnixSocket>,
     pub interfaces: Vec<Interface>,
     pub connections: Vec<Connection>,
+    /// Programs that workloads started since the last inventory and that are
+    /// not on their list; only with `stit-watcher`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<Program>,
 }
 
 /// Identity of the host.
@@ -101,11 +105,25 @@ pub struct Interface {
     pub addresses: Vec<String>,
 }
 
-/// Open outbound TCP connections to one destination by one account.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+/// Outbound connections to one destination by one account: those open at the
+/// moment, or with `stit-watcher` all since the last inventory.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Connection {
     pub address: String,
     pub port: u16,
+    pub uid: u32,
+    pub count: u32,
+    /// `udp` for datagrams sent; `udp-connect` for a UDP socket given an
+    /// address, with or without a datagram after it; absent for TCP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proto: Option<String>,
+}
+
+/// A program started by one account.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Program {
+    /// Name of the file, cut to fifteen bytes.
+    pub name: String,
     pub uid: u32,
     pub count: u32,
 }
@@ -125,6 +143,7 @@ pub fn collect(root: &Path, now_unix: i64) -> Inventory {
         unix_sockets: unixsock::collect(root),
         interfaces: ifaces::collect(root, live),
         connections: net::collect_connections(root),
+        programs: Vec::new(),
     }
 }
 
@@ -271,7 +290,9 @@ mod tests {
                 port: 8443,
                 uid: 2001,
                 count: 3,
+                proto: None,
             }],
+            programs: vec![],
         };
         let got = serde_json::to_value(&inv).unwrap();
         let want = serde_json::json!({

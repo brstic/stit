@@ -1,0 +1,4 @@
+{
+  "socket": "/run/stit-watcher/socket",
+  "allowUid": 0
+}

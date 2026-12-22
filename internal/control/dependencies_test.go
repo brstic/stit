@@ -124,3 +124,79 @@ func TestAScanDoesNotFillTheStore(t *testing.T) {
 		t.Error("the limit is reached in silence")
 	}
 }
+
+// What stit-watcher adds: UDP, and programs outside the sandbox profile.
+func TestDatagramsAndUnexpectedProgramsAreFindings(t *testing.T) {
+	h, c := released(t)
+	agent := h.NewInstance(identity.Agent("stit.test", "workshop", "production", "belgrade-dc", "agent-web-1"))
+	agent.Sync()
+	udp := func(address string, port int, proto string) string {
+		return strings.TrimSuffix(to(address, port, 2001, 1), "}") + fmt.Sprintf(`,"proto":%q}`, proto)
+	}
+	report := func(programs string) {
+		agent.Inventory = json.RawMessage(strings.TrimSuffix(string(connections("web-1",
+			to("10.0.5.10", 8443, 2001, 1), udp("10.0.5.10", 8443, "udp"), udp("10.0.0.2", 53, "udp"),
+			udp("203.0.113.9", 443, "udp-connect"), udp("10.0.5.11", 1, "sctp"))), "}") + `,"programs":[` + programs + `]}`)
+		agent.Sync()
+	}
+	report(`{"name":"sh","uid":2001,"count":2},{"name":"sh","uid":0,"count":9},{"name":"a\u0007b","uid":2001,"count":1},{"name":"","uid":2001,"count":1}`)
+	got := dependenciesOf(t, h)
+	if len(got) != 3 { // the key of the helper leaves the protocol out
+		t.Fatalf("%+v", got)
+	}
+	r := h.Do("ana", "GET", "/v1/dependencies", nil)
+	var body struct{ Dependencies []Dependency }
+	if err := json.Unmarshal(r.Raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]string{}
+	for _, d := range body.Dependencies {
+		states[destinationKey(d.Proto, d.Address, d.Port)] = d.State
+	}
+	for k, state := range map[string]string{
+		"10.0.5.10:8443":              DependencyApproved,
+		"10.0.5.10:8443/udp":          DependencyUnapproved, // allowed over TCP only
+		"10.0.0.2:53/udp":             DependencyUndetermined,
+		"203.0.113.9:443/udp-connect": DependencyUndetermined,
+	} {
+		if states[k] != state {
+			t.Errorf("%s: %q, want %q", k, states[k], state)
+		}
+	}
+	if len(states) != 4 {
+		t.Errorf("%v", states)
+	}
+	programs := func() int {
+		return strings.Count(string(h.Do("ana", "GET", "/v1/findings", nil).Raw), `"unexpected-program"`)
+	}
+	if n := programs(); n != 1 {
+		t.Errorf("%d findings about programs: %s", n, h.Do("ana", "GET", "/v1/findings", nil).Raw)
+	}
+	if r := h.Do("ana", "GET", "/v1/exposure/shop-public", nil); !strings.Contains(string(r.Raw), "outside the sandbox profile") {
+		t.Errorf("the exposure of the shop does not mention it: %s", r.Raw)
+	}
+
+	// No more than fifty are kept.
+	var many []string
+	for i := range 2 * maxStarted {
+		many = append(many, fmt.Sprintf(`{"name":"x%d","uid":2001,"count":1}`, i))
+	}
+	report(strings.Join(many, ","))
+	if n := programs(); n != maxStarted {
+		t.Errorf("%d findings about programs, want %d", n, maxStarted)
+	}
+
+	// The owner puts one on the list; the others are forgotten in time.
+	agent.Inventory = nil
+	src := strings.Replace(string(examples.Workshop("target")), "execute: [/usr/sbin/php-fpm, /usr/bin/php]", "execute: [/usr/sbin/php-fpm, /usr/bin/php, /bin/sh]", 1)
+	if n, r := h.Release([]byte(src), c, agent); n == 0 {
+		t.Fatalf("release: %s", r.Raw)
+	}
+	if n := programs(); n != maxStarted-1 {
+		t.Errorf("after the release: %d findings", n)
+	}
+	h.Advance(dependencyTTL + time.Hour)
+	if n := programs(); n != 0 {
+		t.Errorf("after a week: %d findings", n)
+	}
+}

@@ -225,6 +225,7 @@ pub(crate) fn outbound(rows: &[SocketRow]) -> Vec<Connection> {
             port,
             uid,
             count,
+            proto: None,
         })
         .collect()
 }

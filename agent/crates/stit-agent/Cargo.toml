@@ -21,6 +21,10 @@ path = "src/main.rs"
 name = "stit-nethelper"
 path = "src/bin/stit-nethelper.rs"
 
+[[bin]]
+name = "stit-watcher"
+path = "src/bin/stit-watcher.rs"
+
 [dependencies]
 stit-core = { path = "../stit-core" }
 stit-runtime = { path = "../stit-runtime" }

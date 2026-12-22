@@ -146,6 +146,7 @@ const findingKinds: Record<string, string> = {
   'direct-listener': 'Direct listener',
   'network-opening': 'Open network path',
   'unapproved-dependency': 'Unapproved dependency',
+  'unexpected-program': 'Unexpected program',
   'unverified-segment': 'Unverified segment',
 }
 export const findingKindLabel = (s: string) => lookup(findingKinds, s)

@@ -454,3 +454,99 @@ async fn the_network_layer_goes_through_the_helper() {
     agent.shutdown().await;
     let _ = std::fs::remove_file(&socket);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_watcher_counted_is_in_the_inventory_without_the_probes() {
+    use stit_agent::inventory::{Connection, Program};
+    use stit_agent::{nethelper, watch};
+    let w = World::new().await;
+    let mut shop = workload("shop-web", SITE);
+    shop["sandbox"]["user"] = json!({"uid": 2001, "gid": 2001});
+    shop["sandbox"]["fs"]["execute"] = json!(["/usr/sbin/php-fpm"]);
+    shop["probes"].as_array_mut().unwrap().push(
+        json!({"id": "net.db", "kind": "connect_tcp", "address": "192.0.2.7:5432", "expect": "denied"}),
+    );
+    w.offer(7, json!([shop]));
+    // The path of a socket has to be short.
+    let socket = std::env::temp_dir().join(format!("stit-w{}", std::process::id()));
+    let me = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(w.state.path()).unwrap());
+    let mut cfg = w.config(3600, &w.script());
+    cfg.watcher = Some(socket.clone());
+    let agent = Agent::start(cfg, w.clock.clone()).await.unwrap();
+    // One event for a watcher that is not there, however often it is asked.
+    eventually("three inventories", || {
+        w.control.with(|s| s.inventories.len() >= 3)
+    })
+    .await;
+    let events = w.control.with(|s| s.events_of("agent.watch"));
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["reason"], "watcher_unreachable");
+    eventually("the probes", || !w.evidence("shop-web").is_empty()).await;
+
+    let tcp = |address: &str, count| Connection {
+        address: address.into(),
+        port: 5432,
+        uid: 2001,
+        count,
+        proto: None,
+    };
+    let program = |name: &str| Program {
+        name: name.into(),
+        uid: 2001,
+        count: 1,
+    };
+    let mut rounds = 0;
+    let l = nethelper::bind(&socket, me).unwrap();
+    let server = tokio::spawn(watch::serve(l, me, move || {
+        rounds += 1;
+        watch::Seen {
+            // The probe ran once; what is beyond it is the workload's.
+            connections: vec![tcp("192.0.2.7", 2), tcp("192.0.2.8", 1)],
+            programs: vec![program("php-fpm"), program("sh")],
+            lost: u64::from(rounds == 2),
+        }
+    }));
+    eventually("what the watcher counted", || {
+        w.control
+            .with(|s| s.inventories.last().unwrap()["programs"].is_array())
+    })
+    .await;
+    let inv = w.control.with(|s| {
+        s.inventories
+            .iter()
+            .find(|i| i["programs"].is_array())
+            .unwrap()
+            .clone()
+    });
+    assert_eq!(
+        inv["programs"],
+        json!([{"name": "sh", "uid": 2001, "count": 1}])
+    );
+    let of = |inv: &Json, address: &str| {
+        inv["connections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["address"] == address)
+            .map(|c| c["count"].clone())
+    };
+    assert_eq!(of(&inv, "192.0.2.8"), Some(json!(1)));
+    assert_ne!(of(&inv, "192.0.2.7"), Some(json!(2)), "a probe was counted");
+    eventually("the lost call", || {
+        w.control.with(|s| s.events_of("agent.watch").len() >= 3)
+    })
+    .await;
+    let events = w.control.with(|s| s.events_of("agent.watch"));
+    assert!(events[1].get("reason").is_none(), "{events:?}");
+    assert_eq!(events[2]["reason"], "watch_incomplete");
+    assert_eq!(events[2]["detail"]["lost"], 1);
+    // Without a probe in between all of it is the workload's.
+    eventually("both", || {
+        let last = w.control.with(|s| s.inventories.last().unwrap().clone());
+        of(&last, "192.0.2.7") == Some(json!(2))
+    })
+    .await;
+    server.abort();
+    agent.shutdown().await;
+    let _ = std::fs::remove_file(&socket);
+}

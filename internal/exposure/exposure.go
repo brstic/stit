@@ -61,7 +61,7 @@ type Evidence struct {
 // Finding is something discovered that contradicts or is missing from policy.
 type Finding struct {
 	ID       string    `json:"id"`
-	Kind     string    `json:"kind"` // direct-listener, network-opening, unapproved-dependency, unverified-segment
+	Kind     string    `json:"kind"` // direct-listener, network-opening, unapproved-dependency, unexpected-program, unverified-segment
 	Subject  string    `json:"subject"`
 	Detail   string    `json:"detail"`
 	Severity string    `json:"severity"`
@@ -464,6 +464,8 @@ func unknowns(in Input, r *Report, service, workload string) {
 		switch f.Kind {
 		case "unapproved-dependency":
 			r.Unknown = append(r.Unknown, Unknown{What: f.Detail, Why: "the dependency was seen in traffic but is not approved; a learned dependency is not allowed automatically", Resolve: "the owner approves it through an EgressPolicy or removes it"})
+		case "unexpected-program":
+			r.Unknown = append(r.Unknown, Unknown{What: f.Detail, Why: "a program outside the sandbox profile ran under the workload's account; what else it did is not known", Resolve: "find out who started it; if it belongs to the workload, the owner adds it to sandbox.execute"})
 		case "direct-listener":
 			r.Paths = append(r.Paths, Path{
 				Target: "service:" + service, Kind: "service", Access: []string{"connect"}, Scope: "all",

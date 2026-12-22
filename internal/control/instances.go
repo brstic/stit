@@ -111,13 +111,25 @@ type Inventory struct {
 		Name      string   `json:"name"`
 		Addresses []string `json:"addresses"`
 	} `json:"interfaces"`
-	// Connections are the outbound TCP connections open at that moment.
+	// Connections are the outbound connections open at that moment, or all
+	// since the last report when stit-watcher runs on the host.
 	Connections []struct {
 		Address string `json:"address"`
 		Port    int    `json:"port"`
 		UID     int    `json:"uid"`
 		Count   int    `json:"count"`
+		// Proto is empty for TCP, "udp" for datagrams that were sent and
+		// "udp-connect" for a UDP socket that was given an address.
+		Proto string `json:"proto"`
 	} `json:"connections"`
+	// Programs are those that accounts with a list of programs started and
+	// that are not on it, since the last report; a host reports them only
+	// when stit-watcher runs there.
+	Programs []struct {
+		Name  string `json:"name"`
+		UID   int    `json:"uid"`
+		Count int    `json:"count"`
+	} `json:"programs"`
 }
 
 func instanceError(w http.ResponseWriter, status int, code string) {
@@ -529,7 +541,11 @@ func (s *Server) absorbInventory(tx store.Tx, env string, inst *Instance, raw js
 	if err != nil || res == nil {
 		return err
 	}
-	if err := s.absorbConnections(tx, env, inst, res, &inv); err != nil {
+	owner := accounts(inst, res)
+	if err := s.absorbConnections(tx, env, inst, owner, &inv); err != nil {
+		return err
+	}
+	if err := s.absorbPrograms(tx, env, inst, owner, &inv); err != nil {
 		return err
 	}
 	local := map[string]bool{}

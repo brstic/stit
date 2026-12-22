@@ -810,6 +810,30 @@ does not name is an `unapproved-dependency` finding. Seeing a dependency never
 allows it. A connection shorter than the interval between two reports can be
 missed.
 
+With `"watcher": "<socket>"` in the agent's configuration `stit-watcher` counts
+in the kernel and misses none of those: `count` is then the number of attempts
+since the last report, and two things are added.
+
+- A connection may have `"proto"`: `udp` when datagrams were sent and
+  `udp-connect` when a UDP socket was only given the address, which a resolver
+  also does to compare routes. An EgressPolicy allows TCP only, so `udp` is
+  `unapproved` except on port 53, which is `undetermined` like `udp-connect`.
+- `"programs": [{"name": "sh", "uid": 2001, "count": 1}]` are the programs
+  started under a workload's account that are not in its `sandbox.execute`; an
+  account without that list is not compared. `name` is the first fifteen bytes of
+  the file's name. The agent accepts every name a listed file has on the host,
+  and every file below a listed directory. Each is an `unexpected-program`
+  finding for seven days, at most fifty per workload and host. It is a name, not
+  a proof: a program copied under a listed name is not noticed here, and it is
+  the sandbox that keeps it from running.
+
+The connections of the agent's own probes are taken out. A connection attempt
+that the sandbox refuses does not get as far as the counter. Event `agent.watch`:
+reason `watcher_unreachable` when the watcher stops answering, without a reason
+when it answers again, and `watch_incomplete` with the number of calls in
+`detail.lost` when there were more different destinations or programs than it
+has room for (`room` in `watcher.json`, 16384).
+
 The agent only reads (`/proc`, `/sys`); discovery never opens connections to
 other hosts.
 

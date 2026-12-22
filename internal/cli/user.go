@@ -976,7 +976,11 @@ func instancesDependencies(e *Env, args []string) error {
 		if service == "" {
 			service = "-"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\n", str(x, "workload"), net.JoinHostPort(str(x, "address"), strconv.FormatInt(int64(num(x, "port")), 10)), service, str(x, "state"), len(arr(x, "sources")), shortTime(x["lastSeen"]))
+		to := net.JoinHostPort(str(x, "address"), strconv.FormatInt(int64(num(x, "port")), 10))
+		if proto := str(x, "proto"); proto != "" {
+			to += "/" + proto
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\n", str(x, "workload"), to, service, str(x, "state"), len(arr(x, "sources")), shortTime(x["lastSeen"]))
 	}
 	return w.Flush()
 }

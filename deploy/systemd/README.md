@@ -19,6 +19,7 @@ written for systemd 247 or newer (Debian 11+, Ubuntu 22.04+, RHEL 9+).
 | `stit-connector.service` | `stit-connector` (Rust) | `stit-connector` | `/var/lib/stit/connector` |
 | `stit-agent.service` | `stit-agent run` (Rust) | `root`, four capabilities | `/var/lib/stit/agent` |
 | `stit-nethelper.service` | `stit-nethelper` (Rust) | `stit-nethelper`, `CAP_NET_ADMIN` and `CAP_CHOWN` | `/var/lib/stit/nethelper` |
+| `stit-watcher.service` | `stit-watcher` (Rust) | `stit-watcher`, `CAP_BPF`, `CAP_PERFMON`, `CAP_NET_ADMIN` and `CAP_CHOWN` | none |
 
 Which of them share a host is a security decision, not a convenience:
 
@@ -37,6 +38,13 @@ has verified, never an older one. While the agent runs as `root` with
 unsigned input away from the packet filter, not somebody who has taken the
 agent over. It does that too where the agent runs under an account of its own
 without those capabilities, with `allowUid` set to it.
+
+`stit-watcher` is optional. Without it the agent reports the TCP connections
+that are open when it looks. With it (`"watcher": "/run/stit-watcher/socket"` in
+`agent.json`) it reports every connection attempt since the last look, UDP too,
+and the programs a workload started that are not in its `sandbox.execute`.
+Whoever takes over this process can load kernel programs: put it on hosts where
+that information is worth it.
 
 ## Units for your own applications
 
@@ -121,7 +129,7 @@ All paths below match the examples in `../config/`.
 # 1. Binaries
 install -m 0755 stit stit-control stit-signer stit-relay stit-gateway \
         stit-broker stit-license-signer /usr/local/bin/        # Go
-install -m 0755 stit-connector stit-agent stit-nethelper stit-sandbox /usr/local/bin/   # Rust
+install -m 0755 stit-connector stit-agent stit-nethelper stit-watcher stit-sandbox /usr/local/bin/   # Rust
 
 # 2. Users (keep only the lines for this host in the file first)
 install -m 0644 stit.sysusers.conf /usr/lib/sysusers.d/stit.conf

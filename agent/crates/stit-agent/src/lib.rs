@@ -8,6 +8,8 @@
 //! * [`nethelper`] — the separate privileged process that does so for an
 //!   agent without `CAP_NET_ADMIN`.
 //! * [`run`] — the long-running control sync loop (`stit-agent run`).
+//! * [`watch`] — connections and programs between two inventories, counted in
+//!   the kernel by a separate process.
 //!
 //! The agent never opens a connection to another host for discovery: every
 //! fact comes from `/proc`, `/sys` and a handful of local system calls.
@@ -20,3 +22,4 @@ pub mod netlayer;
 pub mod run;
 
 mod sys;
+pub mod watch;

@@ -35,7 +35,8 @@ type Observed struct {
 	Workload    string    `json:"workload"`
 	Address     string    `json:"address"`
 	Port        int       `json:"port"`
-	Connections int       `json:"connections"` // in the last report that had any
+	Proto       string    `json:"proto,omitempty"` // empty for TCP
+	Connections int       `json:"connections"`     // in the last report that had any
 	FirstSeen   time.Time `json:"firstSeen"`
 	LastSeen    time.Time `json:"lastSeen"`
 	ExpiresAt   time.Time `json:"expiresAt"`
@@ -56,6 +57,7 @@ type Dependency struct {
 	Workload  string     `json:"workload"`
 	Address   string     `json:"address"`
 	Port      int        `json:"port"`
+	Proto     string     `json:"proto,omitempty"`
 	Service   string     `json:"service,omitempty"`
 	State     string     `json:"state"`
 	Note      string     `json:"note,omitempty"`
@@ -65,10 +67,26 @@ type Dependency struct {
 	Sources   []Observed `json:"sources"`
 }
 
-// absorbConnections records where the workloads of a site connect to. The
-// workload is known by its account, as in the host's network rules; a
-// connection of any other account is not about a workload.
-func (s *Server) absorbConnections(tx store.Tx, env string, inst *Instance, res *compile.Result, inv *Inventory) error {
+// The two ways a destination over UDP is seen. Resolvers give a socket an
+// address only to learn which route it would take.
+const (
+	protoUDP        = "udp"
+	protoUDPConnect = "udp-connect"
+)
+
+// key names a destination among those of one workload.
+func destinationKey(proto, address string, port int) string {
+	k := net.JoinHostPort(address, strconv.Itoa(port))
+	if proto != "" {
+		k += "/" + proto
+	}
+	return k
+}
+
+// accounts maps the accounts of a site's workloads to their names. The
+// workload is known by its account, as in the host's network rules; what any
+// other account does is not about a workload.
+func accounts(inst *Instance, res *compile.Result) map[int]string {
 	owner := map[int]string{}
 	for name, w := range res.Set.Workloads {
 		if w.Spec.Site != inst.Site || w.Spec.Sandbox.User == nil {
@@ -81,13 +99,18 @@ func (s *Server) absorbConnections(tx store.Tx, env string, inst *Instance, res 
 		}
 		owner[uid] = name
 	}
+	return owner
+}
+
+// absorbConnections records where the workloads of a site connect to.
+func (s *Server) absorbConnections(tx store.Tx, env string, inst *Instance, owner map[int]string, inv *Inventory) error {
 	now := s.now()
 	old, err := listEnv[Observed](tx, kindObserved, env)
 	if err != nil {
 		return err
 	}
 	id := func(o *Observed) string {
-		return envID(env, o.Instance+"/"+o.Workload+"/"+net.JoinHostPort(o.Address, strconv.Itoa(o.Port)))
+		return envID(env, o.Instance+"/"+o.Workload+"/"+destinationKey(o.Proto, o.Address, o.Port))
 	}
 	known, kept := map[string]Observed{}, map[string]int{}
 	for _, o := range old {
@@ -110,13 +133,13 @@ func (s *Server) absorbConnections(tx store.Tx, env string, inst *Instance, res 
 		}
 		a, err := netip.ParseAddr(c.Address)
 		name := owner[c.UID]
-		if err != nil || a.Zone() != "" || name == "" || c.Port < 1 || c.Port > 65535 || c.Count < 1 {
+		if err != nil || a.Zone() != "" || name == "" || c.Port < 1 || c.Port > 65535 || c.Count < 1 || (c.Proto != "" && c.Proto != protoUDP && c.Proto != protoUDPConnect) {
 			continue
 		}
 		if a = a.Unmap(); a.IsLoopback() || a.IsUnspecified() {
 			continue
 		}
-		o := &Observed{Instance: inst.Name, Host: inv.Host.Hostname, Workload: name, Address: a.String(), Port: c.Port, Connections: c.Count, FirstSeen: now, LastSeen: now, ExpiresAt: now.Add(dependencyTTL)}
+		o := &Observed{Instance: inst.Name, Host: inv.Host.Hostname, Workload: name, Address: a.String(), Port: c.Port, Proto: c.Proto, Connections: c.Count, FirstSeen: now, LastSeen: now, ExpiresAt: now.Add(dependencyTTL)}
 		k := id(o)
 		if before := seen[k]; before != nil {
 			before.Connections += c.Count
@@ -156,11 +179,11 @@ func (s *Server) dependencies(tx store.Tx, env string, res *compile.Result) ([]D
 		if !now.Before(o.ExpiresAt) {
 			continue
 		}
-		k := o.Workload + "/" + net.JoinHostPort(o.Address, strconv.Itoa(o.Port))
+		k := o.Workload + "/" + destinationKey(o.Proto, o.Address, o.Port)
 		d := by[k]
 		if d == nil {
-			d = &Dependency{Workload: o.Workload, Address: o.Address, Port: o.Port, FirstSeen: o.FirstSeen, LastSeen: o.LastSeen, ExpiresAt: o.ExpiresAt}
-			d.State, d.Service, d.Note = judgeDependency(res.Set, o.Workload, o.Address, o.Port)
+			d = &Dependency{Workload: o.Workload, Address: o.Address, Port: o.Port, Proto: o.Proto, FirstSeen: o.FirstSeen, LastSeen: o.LastSeen, ExpiresAt: o.ExpiresAt}
+			d.State, d.Service, d.Note = judgeDependency(res.Set, o.Workload, o.Proto, o.Address, o.Port)
 			by[k] = d
 		}
 		if o.FirstSeen.Before(d.FirstSeen) {
@@ -183,7 +206,10 @@ func (s *Server) dependencies(tx store.Tx, env string, res *compile.Result) ([]D
 		if a.Address != b.Address {
 			return a.Address < b.Address
 		}
-		return a.Port < b.Port
+		if a.Port != b.Port {
+			return a.Port < b.Port
+		}
+		return a.Proto < b.Proto
 	})
 	return out, nil
 }
@@ -191,7 +217,15 @@ func (s *Server) dependencies(tx store.Tx, env string, res *compile.Result) ([]D
 // judgeDependency compares one destination with the workload's EgressPolicy.
 // The host sees addresses; a rule that names a host cannot be compared with
 // them here, and saying "approved" would be a guess.
-func judgeDependency(set *policy.Set, workload, address string, port int) (state, service, note string) {
+func judgeDependency(set *policy.Set, workload, proto, address string, port int) (state, service, note string) {
+	switch {
+	case proto == protoUDP && port == 53:
+		return DependencyUndetermined, "", "a name server; whether it is the one of this host is not known here"
+	case proto == protoUDP:
+		return DependencyUnapproved, "", "a policy allows TCP only"
+	case proto == protoUDPConnect:
+		return DependencyUndetermined, "", "a UDP socket was given this address; whether anything was sent is not known here"
+	}
 	same := func(host string) bool {
 		a, err := netip.ParseAddr(host)
 		return err == nil && a.Unmap().String() == address
@@ -253,7 +287,7 @@ func (s *Server) findings(tx store.Tx, env string, res *compile.Result) ([]expos
 		return nil, err
 	}
 	for _, d := range deps {
-		to := net.JoinHostPort(d.Address, strconv.Itoa(d.Port))
+		to := destinationKey(d.Proto, d.Address, d.Port)
 		if d.State == DependencyUnapproved {
 			detail := d.Workload + " → " + to
 			if d.Service != "" {
@@ -269,7 +303,8 @@ func (s *Server) findings(tx store.Tx, env string, res *compile.Result) ([]expos
 			}
 		}
 	}
-	return out, nil
+	started, err := s.programFindings(tx, env, res)
+	return append(out, started...), err
 }
 
 func (s *Server) listDependencies(c *reqCtx) (*response, error) {
