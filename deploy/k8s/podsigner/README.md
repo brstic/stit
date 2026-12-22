@@ -54,5 +54,4 @@ the pod: `Revoked` (the workload was revoked after the pod was made; delete the
 pod, the new one starts clean) and `UnsupportedKeyType` (use `ECDSAP256`,
 `ECDSAP384` or `ED25519`).
 
-[k8s-podcert.sh](../../../scripts/k8s-podcert.sh) tries all of it on a kind cluster,
-with the signer outside the cluster.
+[k8s-podcert.sh](../../../scripts/k8s-podcert.sh) tries all of it on a kind cluster.

@@ -100,6 +100,16 @@ func newPoint(cfg *config.Point, id identity.ID, sync bool, ledger budget.Ledger
 			defer cancel()
 			return transport(ctx, req)
 		},
+		OnReject: func(revision int64, err error) {
+			log.Error("policy bundle refused", "revision", revision, "error", err.Error())
+		},
+		OnContact: func(err error) {
+			if err != nil {
+				log.Warn("no exchange with the control plane", "url", cfg.Control.URL, "error", err.Error())
+				return
+			}
+			log.Info("the control plane answers again", "url", cfg.Control.URL)
+		},
 		OnActivate: func(a *enforce.Active) {
 			log.Info("policy bundle activated", "revision", a.Manifest.Revision, "policy", a.Content.Policy.Number, "notAfter", time.Unix(a.Manifest.NotAfter, 0).UTC().Format(time.RFC3339))
 		},

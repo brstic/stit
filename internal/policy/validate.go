@@ -543,7 +543,7 @@ func (c *compiler) access(ref string, a *AccessPolicy) {
 		if !clockRE.MatchString(w.From) || !clockRE.MatchString(w.To) {
 			c.err("invalid_value", ref, "window.from and window.to must be HH:MM")
 		}
-		if _, err := time.LoadLocation(w.Timezone); err != nil || w.Timezone == "" {
+		if _, err := time.LoadLocation(w.Timezone); err != nil || w.Timezone == "" || w.Timezone == "Local" {
 			c.err("invalid_value", ref, "window.timezone %q is unknown", w.Timezone)
 		}
 		for _, d := range w.Days {

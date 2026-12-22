@@ -7,6 +7,7 @@ package compile
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"sort"
 	"strconv"
@@ -184,6 +185,14 @@ func FromContent(tenant, environment string, raw json.RawMessage) (*policy.Set, 
 	}
 	res, err := Source(tenant, environment, []byte(c.Source))
 	if err != nil {
+		if res != nil {
+			for _, i := range res.Issues {
+				if i.Severity == policy.SeverityError {
+					err = fmt.Errorf("%w: %s", err, i)
+					break
+				}
+			}
+		}
 		return nil, nil, err
 	}
 	return res.Set, &c, nil

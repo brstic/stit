@@ -163,6 +163,12 @@ type Runner struct {
 	Wait int
 	// OnActivate is called after a bundle becomes active.
 	OnActivate func(*Active)
+	// OnReject is called when a bundle was not taken; the one in force
+	// stays. The control plane is told as well.
+	OnReject func(revision int64, err error)
+	// OnContact is called by Run when the control plane stops answering or
+	// fails in another way than before, and with nil when it answers again.
+	OnContact func(error)
 
 	mu       sync.Mutex
 	verifier *bundle.Verifier
@@ -336,6 +342,9 @@ func (r *Runner) Once(ctx context.Context) error {
 					ack.Revision = pm.Revision
 				}
 			}
+			if r.OnReject != nil {
+				r.OnReject(ack.Revision, err)
+			}
 		} else {
 			if r.Dir != nil {
 				if err := r.Dir.Activate(env); err != nil {
@@ -387,8 +396,17 @@ func (r *Runner) mergeNotice(raw []byte) bool {
 // Run syncs until ctx ends, backing off after failures.
 func (r *Runner) Run(ctx context.Context) {
 	delay := 500 * time.Millisecond
+	last := ""
 	for ctx.Err() == nil {
 		err := r.Once(ctx)
+		now := ""
+		if err != nil {
+			now = err.Error()
+		}
+		if now != last && ctx.Err() == nil && r.OnContact != nil {
+			r.OnContact(err)
+		}
+		last = now
 		wait := 2 * time.Second
 		if r.Wait > 0 {
 			wait = 50 * time.Millisecond
