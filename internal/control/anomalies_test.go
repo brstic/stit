@@ -9,6 +9,8 @@ import (
 
 	"github.com/brstic/stit/examples"
 	"github.com/brstic/stit/internal/anomaly"
+	"github.com/brstic/stit/internal/audit"
+	"github.com/brstic/stit/internal/identity"
 	"github.com/brstic/stit/internal/store"
 )
 
@@ -239,5 +241,44 @@ func TestAnomalyProfileIsLearnedFromEveryReplica(t *testing.T) {
 	f := da.Observe(now.Add(2*time.Minute), anomaly.Identity, "sava", "cost", 1500)
 	if len(f) != 1 || f[0].Baseline > 105 {
 		t.Fatalf("the spike was learned as normal on the other replica: %+v", f)
+	}
+}
+
+// The brokers report what operations cost and gave away. Somebody who reads
+// far more in a minute than ever before is noticed although every single
+// read was allowed.
+func TestReadingFarMoreThanUsualIsNoticed(t *testing.T) {
+	h, _ := released(t)
+	b := h.NewInstance(identity.Broker("stit.test", "workshop", "production", "orders-broker-1"))
+	other := h.NewInstance(connector(2))
+	b.Sync()
+	other.Sync()
+	seq := map[*FakeInstance]int64{}
+	read := func(f *FakeInstance, user string, times, objects int) {
+		t.Helper()
+		for i := 0; i < times; i++ {
+			seq[f]++
+			f.Events = append(f.Events, audit.Event{Seq: seq[f], ID: fmt.Sprintf("%s-%d", f.ID.Name, seq[f]), Time: h.Now().Unix(), Type: "broker.operation", Subject: user, Reason: "ok",
+				Detail: map[string]any{"operation": "order.search", "cost": 1, "objects": objects}})
+		}
+		want(t, f.Sync(), 200, "")
+	}
+	restricted := func() []any {
+		return h.Do("ana", "GET", "/v1/anomalies", nil).Body["restrictions"].([]any)
+	}
+	for i := 0; i < 65; i++ {
+		read(b, "sava", 2, 5)
+		read(b, "lena", 1, 5)
+		h.Advance(time.Minute)
+	}
+	// Only a broker's word counts: a connector knows nothing of operations.
+	read(other, "lena", 20, 100)
+	if r := restricted(); len(r) != 0 {
+		t.Fatalf("restricted without a reason: %v", r)
+	}
+	read(b, "sava", 20, 25)
+	r := restricted()
+	if len(r) != 1 || r[0].(map[string]any)["key"] != "sava" || r[0].(map[string]any)["percent"] != float64(25) {
+		t.Fatalf("500 records in a minute instead of 10: %v", r)
 	}
 }

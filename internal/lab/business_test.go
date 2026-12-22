@@ -128,6 +128,16 @@ func TestT05ForeignDataNeverLeaves(t *testing.T) {
 	if r.Status != 200 || len(r.Rows()) != 2 {
 		t.Fatalf("search: %d %s", r.Status, r.Raw)
 	}
+	// What it cost and gave away is on the record, for the anomaly detector.
+	noted := false
+	for _, q := range b.Queues {
+		for _, e := range q.Pending(1000) {
+			noted = noted || e.Type == "broker.operation" && e.Detail["operation"] == "order.search" && e.Detail["objects"] == 2 && e.Detail["cost"] == 10
+		}
+	}
+	if !noted {
+		t.Error("no event says that the search returned two orders at a cost of ten")
+	}
 	search.Params = map[string]any{"owner": "c-88", "tenant": "rival", "status": ""}
 	r = b.Do(search)
 	if r.Status != 200 || len(r.Rows()) != 3 {

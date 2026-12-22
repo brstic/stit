@@ -567,8 +567,9 @@ profile of the same identity. The only automatic reaction is a time-limited
 budget reduction for one identity or one process: at most 60 minutes, never
 below 10 %. Broader measures have no path in the code. Learning stops while an
 incident is open. A rule change is a proposal until another person confirms
-it. The control plane currently feeds the detector one metric: the number of
-refusals. Counts, profiles, the state of learning, proposals, rules and
+it. Three things are counted per identity: refusals (from the control plane and
+every enforcement point), and from the brokers the budget cost of operations and
+the number of records they gave away. Counts, profiles, the state of learning, proposals, rules and
 restrictions are in the database, so replicas count together and learn each
 closed minute once ([ADR 0010](adr/0010-deterministic-anomaly-detection.md),
 `TestAnomalyCountsAreSharedBetweenReplicas`).

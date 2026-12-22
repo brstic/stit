@@ -258,7 +258,7 @@ given here.
 
 | Specification item | Status | Evidence or reason |
 |---|---|---|
-| Deterministic thresholds and deviation from a profile | partial | [internal/anomaly](../internal/anomaly/); `TestAbsoluteThresholdRestrictsOneIdentityForAWhile`, `TestDeviationFromTheIdentitysOwnProfile`. The control plane sends the detector only the `refused` metric (`s.observe`). The default rules `cost-unusual` and `objects-unusual` have no measurement source |
+| Deterministic thresholds and deviation from a profile | implemented | [internal/anomaly](../internal/anomaly/); `TestAbsoluteThresholdRestrictsOneIdentityForAWhile`, `TestDeviationFromTheIdentitysOwnProfile`. Measured per identity: refusals everywhere, and at the brokers the cost of operations and the records they returned (`TestReadingFarMoreThanUsualIsNoticed`). Public routes and tunnel traffic are not measured |
 | Learning stops during an incident | implemented | `TestLearningStopsDuringAnIncident` |
 | A rule change requires confirmation | implemented | `TestRulesChangeOnlyWithASecondPerson` |
 | The automatic reaction is only a time-limited quota reduction | implemented | `TestTheAutomaticReactionCannotBeWide`, `TestAnomalyReactionIsNarrowBoundedAndRecorded` |

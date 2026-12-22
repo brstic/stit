@@ -422,11 +422,14 @@ func (b *Broker) execute(r *http.Request, opName string) (*Response, *Failure) {
 		}
 	}
 	// A binding effect is recorded before it happens. If the record cannot
-	// be kept, the effect does not happen.
+	// be kept, the effect does not happen. A read is recorded after it, when
+	// it is known how much it returned.
 	ev := audit.Event{Type: "broker.operation", Tenant: claims.Tenant, Service: b.Audience, Subject: claims.Subject, Grant: claims.ID, Session: claims.Session, Reason: "ok",
-		Detail: map[string]any{"operation": opName, "resource": req.Resource.ID, "workload": peer.Name, "policy": claims.Policy, "intent": claims.Intent, "amount": req.Amount}}
-	if f := b.record(binding, ev); f != nil {
-		return deny(f, claims)
+		Detail: map[string]any{"operation": opName, "resource": req.Resource.ID, "workload": peer.Name, "policy": claims.Policy, "intent": claims.Intent, "amount": req.Amount, "cost": max(pol.Spec.Budgets.Cost, 1), "objects": 1}}
+	if binding {
+		if f := b.record(true, ev); f != nil {
+			return deny(f, claims)
+		}
 	}
 	result, f := op.Run(call)
 	if f != nil {
@@ -435,6 +438,12 @@ func (b *Broker) execute(r *http.Request, opName string) (*Response, *Failure) {
 	result, f = limitResult(result, pol.Spec.Result)
 	if f != nil {
 		return deny(f, claims)
+	}
+	if !binding {
+		ev.Detail["objects"] = objects(result)
+		if f := b.record(false, ev); f != nil {
+			return deny(f, claims)
+		}
 	}
 	if f := b.fault("before_reply"); f != nil {
 		return nil, f
@@ -549,6 +558,17 @@ func limitResult(result any, spec policy.ResultSpec) (any, *Failure) {
 		}
 	}
 	return result, nil
+}
+
+// objects is how many records a result gives away.
+func objects(result any) int {
+	switch v := result.(type) {
+	case nil:
+		return 0
+	case []map[string]any:
+		return len(v)
+	}
+	return 1
 }
 
 // recordCache keeps authoritative records for a short time. The key always

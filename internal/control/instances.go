@@ -123,7 +123,7 @@ func instanceError(w http.ResponseWriter, status int, code string) {
 // claim to be somebody else.
 func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(store.Urgent(r.Context()))
-	var refusals [][2]string // subject, workload
+	var measured measures
 	peer, err := s.Peer(r)
 	if err != nil {
 		instanceError(w, http.StatusUnauthorized, "identity_required")
@@ -237,7 +237,7 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		refusals = refusals[:0]
+		measured = measures{}
 		policyNow := ""
 		if inst.Active != nil {
 			policyNow = inst.Active.Hash
@@ -252,13 +252,21 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, e := range fresh {
 			inst.Outcomes.Events++
+			// Only a broker knows what an operation cost and returned.
+			if peer.Role == identity.RoleBroker && e.Type == "broker.operation" {
+				for _, metric := range []string{"cost", "objects"} {
+					n, _ := e.Detail[metric].(float64)
+					measured.add(anomaly.Identity, e.Subject, metric, int64(min(max(n, 0), maxMeasure)))
+				}
+			}
 			outcome := "ok"
 			if strings.HasSuffix(e.Type, ".deny") || strings.HasSuffix(e.Type, ".refused") || e.Type == "lease.lost" || e.Type == "sandbox.inactive" {
 				outcome = "deny"
 				inst.Outcomes.Denied++
 				if e.Subject != "" {
 					w, _ := e.Detail["workload"].(string)
-					refusals = append(refusals, [2]string{e.Subject, w})
+					measured.add(anomaly.Identity, e.Subject, "refused", 1)
+					measured.add(anomaly.Process, w, "refused", 1)
 				}
 			}
 			if err := tx.AppendAudit(&store.AuditEvent{
@@ -302,11 +310,8 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Tick(ctx, tenant, env)
-	for _, r := range refusals {
-		s.observe(ctx, tenant, env, anomaly.Identity, r[0], "refused", 1)
-		if r[1] != "" {
-			s.observe(ctx, tenant, env, anomaly.Process, r[1], "refused", 1)
-		}
+	for _, m := range measured.sorted() {
+		s.observe(ctx, tenant, env, m.scope, m.key, m.metric, measured[m])
 	}
 
 	fill := func() bool {

@@ -1,10 +1,13 @@
 package control
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -108,6 +111,30 @@ func (s *Server) detector(ctx context.Context, tenant, env string) *anomaly.Dete
 	s.anomalies.m[key] = d
 	s.anomalies.loaded[key] = time.Now()
 	return d
+}
+
+// maxMeasure bounds what one event can add to a count.
+const maxMeasure = 1 << 20
+
+type measure struct {
+	scope       anomaly.Scope
+	key, metric string
+}
+
+// measures are the counts of one report, added up so that a report costs one
+// step per identity and not one per event.
+type measures map[measure]int64
+
+func (m measures) add(scope anomaly.Scope, key, metric string, n int64) {
+	if key != "" && n > 0 {
+		m[measure{scope, key, metric}] += n
+	}
+}
+
+func (m measures) sorted() []measure {
+	return slices.SortedFunc(maps.Keys(m), func(a, b measure) int {
+		return cmp.Or(cmp.Compare(a.scope, b.scope), cmp.Compare(a.key, b.key), cmp.Compare(a.metric, b.metric))
+	})
 }
 
 // observe feeds one count to the detector and carries out what it found: the

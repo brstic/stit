@@ -290,7 +290,7 @@ func (b *Broker) runDeferred(ctx context.Context, j *Deferred) (f *Failure, agai
 		return refuse(http.StatusForbidden, CodeApprovalNeed, ""), 0
 	}
 	if f := b.record(true, audit.Event{Type: "broker.operation", Tenant: c.Tenant, Service: b.Audience, Subject: c.Subject, Grant: c.ID, Session: c.Session, Reason: "ok",
-		Detail: map[string]any{"operation": c.Operation, "resource": c.Resource, "workload": j.Workload, "policy": c.Policy, "intent": c.Intent, "amount": c.Amount, "deferred": true}}); f != nil {
+		Detail: map[string]any{"operation": c.Operation, "resource": c.Resource, "workload": j.Workload, "policy": c.Policy, "intent": c.Intent, "amount": c.Amount, "deferred": true, "cost": max(pol.Spec.Budgets.Cost, 1), "objects": 1}}); f != nil {
 		return f, deferredRetry
 	}
 	if _, f := op.Run(call); f != nil {
