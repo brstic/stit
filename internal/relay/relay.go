@@ -88,7 +88,12 @@ type Relay struct {
 	// the last of them); MaxFlowsPerConnector bounds one connector's.
 	MaxFlows             int
 	MaxFlowsPerConnector int
-	// Weights gives organisations more shares of MaxFlows than one.
+	// Capacity is what this relay may pass on, in bytes per second, both
+	// directions together. When it is set and more is wanted, the bandwidth is
+	// divided (see line). Zero leaves it to the network.
+	Capacity int64
+	// Weights gives organisations more shares of MaxFlows and Capacity than
+	// one.
 	Weights map[string]int
 	// HelloInterval is how often connectors are asked for their state.
 	HelloInterval time.Duration
@@ -108,6 +113,7 @@ type Relay struct {
 	// Flows held now, by organisation and by person.
 	byTenant map[string]int64
 	byPerson map[person]int64
+	line     *line // divides Capacity; made with the first flow
 }
 
 type connector struct {
@@ -162,6 +168,9 @@ func (r *Relay) Stats() map[string]int64 {
 		n += len(cs)
 	}
 	out["connectors"] = int64(n)
+	if r.line != nil {
+		out["bandwidth_waits"] = r.line.waited()
+	}
 	return out
 }
 
@@ -574,7 +583,8 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	pr, pw := io.Pipe()
-	up, _ := http.NewRequestWithContext(ctx, http.MethodConnect, "https://"+service+".stit.invalid:443", pr)
+	sent := &watched{ReadCloser: pr, ended: make(chan struct{})}
+	up, _ := http.NewRequestWithContext(ctx, http.MethodConnect, "https://"+service+".stit.invalid:443", sent)
 	up.Header.Set("stit-service", service)
 	up.Header.Set("stit-grant", compact)
 	up.Header.Set("stit-proof", proof)
@@ -623,11 +633,15 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 	r.count("flows")
 	r.log().Info("flow opened", "flow", flow, "service", service, "tenant", claims.Tenant, "subject", claims.Subject, "connector", c.id.Name)
 
+	turns := r.joinLine(claims.Tenant, claims.Subject)
+	if turns != nil {
+		defer turns.leave()
+	}
 	done := make(chan struct{})
 	go func() {
 		// User to service. The end of the user's stream becomes the end of
 		// the request body (END_STREAM), which the connector turns into FIN.
-		_, err := io.Copy(pw, rw.Reader)
+		err := turns.copy(ctx, pw, rw.Reader)
 		if err != nil {
 			pw.CloseWithError(err)
 		} else {
@@ -638,7 +652,19 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 	// Service to user. A clean end is passed on as a TLS close_notify; a
 	// reset (revocation, expiry, lost lease) ends the connection abruptly,
 	// so the user's side can tell the two apart.
-	_, err = io.Copy(conn, resp.Body)
+	received := &rest{body: resp.Body}
+	go func() {
+		select {
+		case <-sent.ended:
+			if received.take() != nil {
+				// Cut: also for a user who does not read.
+				cancel()
+				conn.Close()
+			}
+		case <-ctx.Done():
+		}
+	}()
+	err = turns.copy(ctx, conn, received)
 	if err == nil {
 		if tc, ok := conn.(*tls.Conn); ok {
 			tc.CloseWrite()

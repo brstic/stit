@@ -107,8 +107,15 @@ valid. Sessions are automated. Agents can delegate tasks to sub-agents.
 - The connector limits the number of concurrent flows per session:
   `flow_limit`, 429 (`concurrent_flows_per_session_are_limited`).
 - The relay has a flow ceiling and answers `relay_overloaded`, 429
-  ([`internal/relay`](../internal/relay/relay.go)). There is no test for the
-  ceiling itself.
+  ([`internal/relay`](../internal/relay/relay.go)); `TestFlowsAreCountedExactly`.
+  With `maxMegabitsPerSecond` set, the people on a full relay get the same
+  bandwidth whatever number of flows each has open
+  (`TestAFullRelayIsSharedByPeopleNotByFlows`).
+- A flow the connector cuts ends at the relay at once, also for a user who does
+  not read, and what the relay still held is dropped
+  (`TestARevokedFlowEndsForWhoeverDoesNotRead`). The exception is a user who had
+  closed their own direction before: up to 4 MiB that left the service before the
+  revocation can still be read, and the flow keeps its place until then.
 - A delegated task gets the intersection of the parent's tools, consumes the
   parent's budget, cannot outlive the parent and cannot go deeper than three
   levels (`MaxDelegationDepth`). Proof: `TestDelegation` (`tool_not_delegated`,

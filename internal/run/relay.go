@@ -48,6 +48,7 @@ func Relay(ctx context.Context, cfg *config.Relay, log *slog.Logger) error {
 	r := &relay.Relay{
 		TrustDomain: cfg.TrustDomain, Zone: cfg.Zone, Cert: *leaf.Get(), Pool: pool, GrantKeys: gk,
 		MaxFlows: cfg.MaxFlows, MaxFlowsPerConnector: cfg.MaxFlowsPerConnector, Weights: cfg.Weights,
+		Capacity:      int64(cfg.MaxMegabitsPerSecond) * 1_000_000 / 8,
 		HelloInterval: cfg.HelloInterval.D(), SetupTimeout: cfg.SetupTimeout.D(), Log: log,
 	}
 	tunnelLn, err := Listen(cfg.Tunnel.Listen)

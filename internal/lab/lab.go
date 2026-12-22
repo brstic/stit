@@ -61,6 +61,8 @@ type Options struct {
 	// RelaySetupTimeout bounds handshakes and connector answers at the
 	// relays (zero keeps the product default).
 	RelaySetupTimeout time.Duration
+	// RelayCapacity makes the relays divide this many bytes per second.
+	RelayCapacity int64
 }
 
 // Dest is a stand-in for a private service. It echoes what it receives and
@@ -165,6 +167,7 @@ type Lab struct {
 	Relays       []*Node
 	Dests        map[string]*Dest
 	setupTimeout time.Duration
+	capacity     int64
 	Log          *slog.Logger
 
 	mu      sync.Mutex
@@ -375,7 +378,7 @@ func New(o Options) (*Lab, error) {
 	if o.Log == nil {
 		o.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	l := &Lab{Dir: o.Dir, Dests: map[string]*Dest{}, Log: o.Log, setupTimeout: o.RelaySetupTimeout}
+	l := &Lab{Dir: o.Dir, Dests: map[string]*Dest{}, Log: o.Log, setupTimeout: o.RelaySetupTimeout, capacity: o.RelayCapacity}
 	ok := false
 	defer func() {
 		if !ok {
@@ -467,7 +470,7 @@ func (l *Lab) startRelay(zone, tunnelAddr, clientAddr string) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &relay.Relay{TrustDomain: TrustDomain, Zone: zone, Cert: leaf.TLS, Pool: l.CA.Pool(), GrantKeys: gk, HelloInterval: 300 * time.Millisecond, SetupTimeout: l.setupTimeout, Log: l.Log.With("relay", zone)}
+	r := &relay.Relay{TrustDomain: TrustDomain, Zone: zone, Cert: leaf.TLS, Pool: l.CA.Pool(), GrantKeys: gk, HelloInterval: 300 * time.Millisecond, SetupTimeout: l.setupTimeout, Capacity: l.capacity, Log: l.Log.With("relay", zone)}
 	n := &Node{Relay: r, TunnelAddr: tln.Addr().String(), ClientAddr: raw.Addr().String(), tunnelLn: tln}
 	n.clientLn = tlsListener(raw, r)
 	go r.ServeTunnel(tln)

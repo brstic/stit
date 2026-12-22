@@ -387,6 +387,8 @@ The client never supplies a destination. Once established:
 
 - bytes are relayed transparently with HTTP/2 flow control as backpressure;
 - half-close is preserved in both directions (END_STREAM ⇄ TCP FIN);
+- a reset from the connector ends the user's connection at once and drops what
+  the relay still held; after a clean end everything is delivered;
 - the flow is closed when the grant `exp` passes (`grant_expired`), when its
   grant, session, parent, key or subject is revoked (`grant_revoked`), when a
   critical service loses its lease (`lease_expired` / `revocations_behind`),

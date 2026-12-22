@@ -811,7 +811,11 @@ type Relay struct {
 	Trust                string `yaml:"trust"`
 	MaxFlows             int    `yaml:"maxFlows"`
 	MaxFlowsPerConnector int    `yaml:"maxFlowsPerConnector"`
-	// Weights is how many shares of maxFlows an organisation has (default 1).
+	// MaxMegabitsPerSecond is what the relay may pass on, both directions
+	// together; zero leaves it to the network.
+	MaxMegabitsPerSecond int `yaml:"maxMegabitsPerSecond"`
+	// Weights is how many shares of maxFlows and maxMegabitsPerSecond an
+	// organisation has (default 1).
 	Weights       map[string]int `yaml:"weights"`
 	HelloInterval Duration       `yaml:"helloInterval"`
 	SetupTimeout  Duration       `yaml:"setupTimeout"`
@@ -833,14 +837,17 @@ func (c *Relay) Validate() error {
 	if c.MaxFlows < 0 || c.MaxFlowsPerConnector < 0 {
 		p.add("maxFlows and maxFlowsPerConnector cannot be negative")
 	}
+	if c.MaxMegabitsPerSecond < 0 || c.MaxMegabitsPerSecond > 1_000_000 {
+		p.add("maxMegabitsPerSecond must be from 0 to 1000000")
+	}
 	for t, w := range c.Weights {
 		checkName(&p, "weights: "+t, t)
 		if w < 1 || w > 1000 {
 			p.add("weights.%s must be from 1 to 1000", t)
 		}
 	}
-	if len(c.Weights) > 0 && c.MaxFlows == 0 {
-		p.add("weights divide maxFlows, which is not set")
+	if len(c.Weights) > 0 && c.MaxFlows == 0 && c.MaxMegabitsPerSecond == 0 {
+		p.add("weights divide maxFlows and maxMegabitsPerSecond, and neither is set")
 	}
 	if c.Health.Listen != "" {
 		checkListen(&p, "health.listen", c.Health.Listen)

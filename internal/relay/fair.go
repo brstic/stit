@@ -75,3 +75,17 @@ func (r *Relay) organisations() (n, shares int64) {
 	}
 	return int64(len(seen)), shares
 }
+
+// joinLine gives a flow its place where bandwidth is divided; nil if it is
+// not.
+func (r *Relay) joinLine(tenant, subject string) *member {
+	if r.Capacity <= 0 {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.line == nil {
+		r.line = newLine(float64(r.Capacity))
+	}
+	return r.line.join(tenant, subject, r.weight(tenant))
+}

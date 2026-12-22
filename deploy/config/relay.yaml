@@ -33,7 +33,12 @@ trust: /etc/stit/trust.json
 # file limit allows (a flow takes a descriptor).
 # maxFlows: 0
 # maxFlowsPerConnector: 0
-# How many shares of maxFlows an organisation has; one that is not listed has 1.
+# What the relay may pass on, both directions together. Set it a little below
+# what the network carries. When more is wanted, organisations get it by their
+# weights and the people of one equally, however many connections each has;
+# whoever wants less than that does not wait. 0 or absent: not divided.
+# maxMegabitsPerSecond: 0
+# How many shares of both an organisation has; one that is not listed has 1.
 # weights: {workshop: 3}
 # How often connectors are asked for their state (default 10s).
 # helloInterval: 10s
