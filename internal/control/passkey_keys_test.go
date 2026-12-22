@@ -180,3 +180,36 @@ func TestPolicyNeedsPeopleWithASpareKey(t *testing.T) {
 	want(t, release(), 403, "spare_key_required")
 	want(t, h.Do("oto", "POST", "/v1/releases", map[string]any{"revision": 1, "rollbackOf": 2}), 202, "")
 }
+
+// With Required the provider's word is worth nothing for administrators:
+// oto and hana sign in with a hardware key, and that is only a claim.
+func TestTheProvidersClaimCanBeMadeNotEnough(t *testing.T) {
+	h := withKeys(t, 0)
+	revoke := map[string]string{"reason": "test"}
+	want(t, h.Do("oto", "POST", "/v1/subjects/mila/revoke", revoke), 202, "")
+	h.Server.Config.WebAuthn.Required = true
+	want(t, h.Do("oto", "POST", "/v1/subjects/mila/revoke", revoke), 403, "strong_authentication_required")
+	glass := func() Result {
+		return h.Do("hana", "POST", "/v1/break-glass", map[string]any{"service": "admin-ssh", "reason": "nothing else works", "minutes": 5}, h.WithProof("hana"))
+	}
+	want(t, glass(), 403, "strong_authentication_required")
+	if h.Do("oto", "GET", "/v1/me", nil).Body["strongAuth"] != false {
+		t.Error("the console is told that the sign-in is strong")
+	}
+	// Ordinary people keep registering their devices.
+	want(t, h.RegisterDevice("mila"), 401, "subject_revoked")
+	want(t, h.RegisterDevice("luka"), 201, "")
+	for _, name := range []string{"oto", "hana"} {
+		k, x := keyring{t, h, "token-" + name}, newKey(false)
+		want(t, k.register(x), 201, "")
+		want(t, k.stepUp(x), 200, "")
+	}
+	want(t, h.Do("oto", "POST", "/v1/subjects/kosta/revoke", revoke), 202, "")
+	if r := glass(); r.Code() == "strong_authentication_required" {
+		t.Errorf("emergency access after the passkey: %s", r.Raw)
+	}
+	// For emergency access the proof is five minutes old at most.
+	h.Advance(6 * time.Minute)
+	want(t, glass(), 403, "strong_authentication_required")
+	want(t, h.Do("oto", "POST", "/v1/subjects/kosta/revoke", revoke), 202, "")
+}

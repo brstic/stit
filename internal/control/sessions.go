@@ -73,11 +73,8 @@ func (s *Server) checkProof(ctx context.Context, proof, boundTo string) (string,
 // passkey sign-in that just happened and a proof that the caller holds the
 // key being registered.
 func (s *Server) registerDevice(c *reqCtx) (*response, error) {
-	if !c.p.StrongAuth() {
-		return nil, fail(http.StatusForbidden, "strong_authentication_required", "registering a device requires a passkey or hardware key sign-in")
-	}
-	if !c.p.Fresh(s.now(), 5*time.Minute) {
-		return nil, fail(http.StatusForbidden, "fresh_authentication_required", "sign in again to register a device")
+	if err := s.strong(c, 5*time.Minute, false, "registering a device"); err != nil {
+		return nil, err
 	}
 	var b struct {
 		Name string `json:"name"`
@@ -490,8 +487,8 @@ func (s *Server) breakGlass(c *reqCtx) (*response, error) {
 	if err := c.need(authn.RoleBreakGlass); err != nil {
 		return nil, err
 	}
-	if !c.p.StrongAuth() || !c.p.Fresh(s.now(), 5*time.Minute) {
-		return nil, fail(http.StatusForbidden, "fresh_authentication_required", "emergency access requires a passkey sign-in within the last five minutes")
+	if err := s.strong(c, 5*time.Minute, true, "emergency access"); err != nil {
+		return nil, err
 	}
 	var b struct {
 		Environment string `json:"environment"`

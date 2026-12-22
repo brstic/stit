@@ -479,6 +479,9 @@ type Control struct {
 		// HardwareKeys is how many hardware keys a person must have
 		// registered to approve and release policy (0: no rule).
 		HardwareKeys int `yaml:"hardwareKeys"`
+		// Required: administrators confirm changes and emergency access
+		// with a passkey in STIT; the provider's amr claim is not enough.
+		Required bool `yaml:"required"`
 	} `yaml:"webauthn"`
 	// Approvals serves the page on which operations are approved, on a
 	// listener and an origin of its own. With it operations are approved

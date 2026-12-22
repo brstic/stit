@@ -188,6 +188,11 @@ rollout:
 #   # a lost one locks nobody out. Revoking, halting, rolling back and emergency
 #   # access never wait for it. Let people register theirs before you set it.
 #   hardwareKeys: 2
+#   # Administrators confirm every change, and emergency access, with a passkey
+#   # registered here; what the identity provider says about the sign-in (amr) is
+#   # not enough. The CLI cannot ask for a passkey, so those changes, revoking
+#   # included, are then made in the console only.
+#   required: true
 
 # The page on which large business operations are approved, on an origin of its
 # own: it shows the exact operation and the approver's passkey signs that. With

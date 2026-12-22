@@ -303,7 +303,7 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 
 	var webAuthn *control.WebAuthnConfig
 	if w := cfg.WebAuthn; w != nil && w.RPID != "" {
-		webAuthn = &control.WebAuthnConfig{RPID: w.RPID, RPDisplayName: w.RPDisplayName, RPOrigins: w.RPOrigins, HardwareKeys: w.HardwareKeys}
+		webAuthn = &control.WebAuthnConfig{RPID: w.RPID, RPDisplayName: w.RPDisplayName, RPOrigins: w.RPOrigins, HardwareKeys: w.HardwareKeys, Required: w.Required}
 	}
 	scimTokens, tenantEnvs, orgs := map[string]string{}, map[string][]string{}, map[string]control.Organisation{}
 	for _, t := range cfg.Tenants {

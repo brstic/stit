@@ -48,11 +48,8 @@ func (s *Server) approveOperation(c *reqCtx) (*response, error) {
 	// On the approval page the key signs the operation itself, which is more
 	// than a strong sign-in some minutes ago.
 	if !s.hasSurface() {
-		if !c.p.StrongAuth() {
-			return nil, fail(http.StatusForbidden, "strong_authentication_required", "approving requires a passkey or hardware key sign-in")
-		}
-		if !c.p.Fresh(s.now(), s.Config.PrivilegedFreshness) {
-			return nil, fail(http.StatusForbidden, "fresh_authentication_required", "sign in again to approve")
+		if err := s.strong(c, s.Config.PrivilegedFreshness, false, "approving"); err != nil {
+			return nil, err
 		}
 	}
 	if b.Requester == c.p.Subject {

@@ -132,6 +132,9 @@ keeps **two hardware keys**: one in daily use, one in a safe place elsewhere.
   approves or releases policy without a spare. Revoking, halting, returning to a
   policy that was in force and emergency access never wait for the second key, so
   check by hand that those with `break-glass` have theirs.
+- With `webauthn.required: true` administrators confirm in the console only. The
+  commands in this document that revoke or halt are then refused; use the same
+  action in the console, and rehearse it.
 - **Every six months** each person signs in and confirms once with the spare. *My
   keys* shows when a key was last used here; "never tried" is not a spare.
 - **One lost.** Sign in with the spare, remove the lost key (*Remove*, confirmed

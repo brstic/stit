@@ -43,6 +43,9 @@ type WebAuthnConfig struct {
 	// HardwareKeys is how many device-bound keys a person must have to
 	// approve and release policy (see spareKey). Zero: no such rule.
 	HardwareKeys int
+	// Required: the identity provider's claim about how somebody signed in
+	// is not enough for administrators' changes and emergency access.
+	Required bool
 }
 
 type passkeyUser struct {
@@ -123,18 +126,23 @@ func credKey(subject string, id []byte) string {
 }
 
 // steppedUp reports whether this sign-in proved a passkey recently enough.
-func (s *Server) steppedUp(c *reqCtx) bool { return s.steppedUpWith(c) != "" }
+func (s *Server) steppedUp(c *reqCtx) bool {
+	return s.steppedUpWith(c, s.Config.PrivilegedFreshness) != ""
+}
 
-// steppedUpWith returns the passkey this sign-in proved. A key that has been
+// passkeysOnly: administrators' changes rest on STIT's own ceremony alone.
+func (s *Server) passkeysOnly() bool { return s.Config.WebAuthn != nil && s.Config.WebAuthn.Required }
+
+// steppedUpWith returns the passkey this sign-in proved within window. A key that has been
 // removed since proves nothing any more.
-func (s *Server) steppedUpWith(c *reqCtx) (credential string) {
+func (s *Server) steppedUpWith(c *reqCtx, window time.Duration) (credential string) {
 	_ = s.tx(c, func(tx store.Tx) error {
 		credential = ""
 		var su stepUp
 		if _, err := tx.GetDoc(kindStepUp, tokenHash(c.r), &su); err != nil {
 			return nil
 		}
-		if su.Subject != c.p.Subject || s.now().After(su.At.Add(s.Config.PrivilegedFreshness)) {
+		if su.Subject != c.p.Subject || s.now().After(su.At.Add(window)) {
 			return nil
 		}
 		var p storedPasskey

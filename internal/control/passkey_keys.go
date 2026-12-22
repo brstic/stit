@@ -113,7 +113,7 @@ func (s *Server) removePasskey(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, fail(http.StatusBadRequest, "invalid_value", "the key id cannot be read")
 	}
-	if with := s.steppedUpWith(c); with == "" || with == id {
+	if with := s.steppedUpWith(c, s.Config.PrivilegedFreshness); with == "" || with == id {
 		return nil, auditRefusal(s, c, fail(http.StatusForbidden, "passkey_required", "removing a key needs a step-up with another one of yours"), "passkey.remove")
 	}
 	err = s.tx(c, func(tx store.Tx) error {

@@ -522,15 +522,27 @@ func (s *Server) privileged(c *reqCtx, roles ...string) error {
 	if err := c.need(roles...); err != nil {
 		return err
 	}
-	// A passkey proved in this sign-in counts as a strong, fresh one.
-	if s.Config.WebAuthn != nil && s.steppedUp(c) {
-		return nil
+	return s.strong(c, s.Config.PrivilegedFreshness, true, "this change")
+}
+
+// strong requires that the person proved a phishing resistant key within
+// window: to STIT itself, or to the identity provider if its word is good
+// enough. Administrators' changes can be set not to rely on that word
+// (WebAuthnConfig.Required).
+func (s *Server) strong(c *reqCtx, window time.Duration, administrative bool, what string) error {
+	if w := s.Config.WebAuthn; w != nil {
+		if s.steppedUpWith(c, window) != "" {
+			return nil
+		}
+		if w.Required && administrative {
+			return fail(http.StatusForbidden, "strong_authentication_required", "%s requires confirmation with a passkey registered in STIT", what)
+		}
 	}
 	if !c.p.StrongAuth() {
-		return fail(http.StatusForbidden, "strong_authentication_required", "this change requires a passkey or hardware key sign-in")
+		return fail(http.StatusForbidden, "strong_authentication_required", "%s requires a passkey or hardware key sign-in", what)
 	}
-	if !c.p.Fresh(s.now(), s.Config.PrivilegedFreshness) {
-		return fail(http.StatusForbidden, "fresh_authentication_required", "sign in again to make this change")
+	if !c.p.Fresh(s.now(), window) {
+		return fail(http.StatusForbidden, "fresh_authentication_required", "sign in again: %s requires a recent sign-in", what)
 	}
 	return nil
 }
@@ -770,7 +782,7 @@ func (s *Server) me(c *reqCtx) (*response, error) {
 	return ok(map[string]any{
 		"organisation": org,
 		"tenant":       c.p.Tenant, "subject": c.p.Subject, "name": c.p.Name, "groups": c.p.Groups, "roles": c.p.Roles,
-		"stitRoles": c.p.StitRoles, "strongAuth": c.p.StrongAuth(), "authTime": c.p.AuthTime, "environment": c.env,
+		"stitRoles": c.p.StitRoles, "strongAuth": s.strong(c, s.Config.PrivilegedFreshness, true, "") == nil || !s.passkeysOnly() && c.p.StrongAuth(), "authTime": c.p.AuthTime, "environment": c.env,
 	})
 }
 

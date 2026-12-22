@@ -1706,9 +1706,8 @@ paths:
       operationId: breakGlass
       summary: Emergency access to one private service
       description: |
-        Role: `break-glass`. Requires a passkey or hardware-key sign-in within
-        the last 5 minutes (both failures answer
-        `fresh_authentication_required`), `Stit-Proof` bound to the bearer
+        Role: `break-glass`. Requires a passkey or hardware-key sign-in, or
+        a passkey step-up, within the last 5 minutes, `Stit-Proof` bound to the bearer
         token, and a registered device. Grants time-limited access (at most
         30 minutes) to one private service without a matching access rule.
         Mandatory denies still apply. The grant carries the reserved rule
