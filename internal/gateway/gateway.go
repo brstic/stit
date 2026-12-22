@@ -298,6 +298,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p, err := g.Auth.Verify(r.Context(), tok)
+		if errors.Is(err, authn.ErrUnavailable) {
+			x.w.Header().Set("Retry-After", "10")
+			x.refuse(http.StatusServiceUnavailable, "identity_provider_unavailable", "the sign-in cannot be checked right now")
+			return
+		}
 		if err != nil {
 			x.refuse(http.StatusUnauthorized, "invalid_token", "the token was not accepted")
 			return

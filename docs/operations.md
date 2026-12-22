@@ -19,6 +19,8 @@ who can reach the hosts when STIT is down, and where the keys are.
 | `audit.gap`, `bundle.foreign`, `instance.regressed` | audit trail | treat as an incident until explained |
 | "audit export failed" | control plane log | the SIEM does not take the trail; nothing is lost, but the database grows |
 | "audit checkpoint failed" | control plane log | the trail is no longer anchored outside the database |
+| "the identity provider does not answer" | control plane and gateway log | nobody new can sign in; sessions, revocations already made and policy go on. Restarting STIT does not help and does no harm |
+| `busy` (503) | user API | ordinary requests have filled the database connections; revocations have their own. Raise `pool_max_conns` in the database URL if it stays |
 | failed `stit-update.service` | systemd | no new version, an expired manifest, or a release that did not stay up |
 
 | Health | First step |

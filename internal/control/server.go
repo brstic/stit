@@ -226,8 +226,12 @@ func mapError(err error) *apiError {
 		return fail(http.StatusConflict, "conflict", "the resource changed or already exists")
 	case errors.Is(err, store.ErrSelfApproval):
 		return fail(http.StatusForbidden, "self_approval", "the author of a change cannot approve it")
+	case errors.Is(err, store.ErrBusy):
+		return &apiError{Status: http.StatusServiceUnavailable, Code: "busy", Message: "the control plane is busy; try again", Retry: 5 * time.Second}
 	case errors.Is(err, authn.ErrNoToken):
 		return fail(http.StatusUnauthorized, "authentication_required", "a bearer token is required")
+	case errors.Is(err, authn.ErrUnavailable):
+		return &apiError{Status: http.StatusServiceUnavailable, Code: "identity_provider_unavailable", Message: "the identity provider cannot be reached; nobody can be signed in now", Retry: 10 * time.Second}
 	case errors.Is(err, authn.ErrInvalidToken):
 		return fail(http.StatusUnauthorized, "token_rejected", "the token was not accepted")
 	}
@@ -298,6 +302,20 @@ func writeJSON(w http.ResponseWriter, status int, header map[string]string, body
 	return raw
 }
 
+// urgentWork are the requests that take rights away or stop something. They
+// get through when other requests occupy the database (store.Urgent), like
+// the sync that carries their effect to the enforcement points.
+var urgentWork = map[string]bool{
+	"POST /v1/sessions/{id}/revoke":      true,
+	"POST /v1/subjects/{subject}/revoke": true,
+	"POST /v1/keys/{kid}/revoke":         true,
+	"POST /v1/delegations/{id}/revoke":   true,
+	"POST /v1/incidents/{id}/contain":    true,
+	"POST /v1/releases/{id}/halt":        true,
+	"POST /v1/recovery/reconcile":        true,
+	"GET /v1/revocations":                true,
+}
+
 // user wraps a handler of the administrative API: request id, bearer
 // authentication, body limit and - for requests that change something -
 // idempotency keyed by organisation, subject, method and path.
@@ -319,6 +337,10 @@ func (s *Server) user(h handler) http.HandlerFunc {
 			return
 		}
 		c.p = p
+		if urgentWork[r.Pattern] {
+			r = r.WithContext(store.Urgent(r.Context()))
+			c.r = r
+		}
 		c.env = r.URL.Query().Get("environment")
 		if c.env == "" {
 			c.env = "production"

@@ -1,6 +1,12 @@
 package control
 
-import "testing"
+import (
+	"context"
+	"sync"
+	"testing"
+
+	"github.com/brstic/stit/internal/store"
+)
 
 // Half a percentage point is enough to halt when it cannot be chance, and
 // only against both the same instances before and the stable ones now.
@@ -33,5 +39,38 @@ func TestASmallRiseOfRefusals(t *testing.T) {
 	s.Config.RefusalHalt.Rise = -1
 	if got := s.refusalsRose(fleet(100_000, 2_600, 2_000, 2_000), "new", stable); got != nil {
 		t.Errorf("turned off, yet %+v", got)
+	}
+}
+
+// spyStore notes which transactions were allowed the kept connections.
+type spyStore struct {
+	store.Store
+	mu     sync.Mutex
+	urgent map[bool]int
+}
+
+func (s *spyStore) Tx(ctx context.Context, tenant string, fn func(store.Tx) error) error {
+	s.mu.Lock()
+	s.urgent[store.IsUrgent(ctx)]++
+	s.mu.Unlock()
+	return s.Store.Tx(ctx, tenant, fn)
+}
+
+func TestRevocationIsUrgentWork(t *testing.T) {
+	h, _ := released(t)
+	spy := &spyStore{Store: h.Server.Store}
+	h.Server.Store = spy
+	during := func(f func()) (urgent, ordinary int) {
+		spy.urgent = map[bool]int{}
+		f()
+		return spy.urgent[true], spy.urgent[false]
+	}
+	if u, o := during(func() { h.Do("oto", "GET", "/v1/services", nil) }); u != 0 || o == 0 {
+		t.Errorf("a list: %d urgent, %d ordinary", u, o)
+	}
+	if u, o := during(func() {
+		want(t, h.Do("oto", "POST", "/v1/subjects/mila/revoke", map[string]any{"reason": "check"}), 202, "")
+	}); u == 0 || o != 0 {
+		t.Errorf("a revocation: %d urgent, %d ordinary", u, o)
 	}
 }

@@ -178,3 +178,40 @@ func TestBearer(t *testing.T) {
 		t.Fatal("basic accepted")
 	}
 }
+
+func TestIdentityProviderUnavailable(t *testing.T) {
+	ctx := context.Background()
+	p, srv := idp(t)
+	e := &Eventual{}
+	tok, _ := p.Token("mila", "stit-console", "", time.Time{})
+	if _, err := e.Verify(ctx, tok); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("before the provider was ever reached: %v", err)
+	}
+	if _, err := e.Verify(ctx, ""); !errors.Is(err, ErrNoToken) {
+		t.Fatalf("no token: %v", err)
+	}
+	known, err := NewOIDC(ctx, srv.URL, "stit-console", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := NewOIDC(ctx, srv.URL, "stit-console", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Set(known)
+	if _, err := e.Verify(ctx, tok); err != nil {
+		t.Fatal(err)
+	}
+	srv.Close()
+	// The key is known: who signed in before goes on working.
+	if pr, err := e.Verify(ctx, tok); err != nil || pr.Subject != "mila" {
+		t.Fatalf("a token of a known key: %v", err)
+	}
+	// The key was never fetched: not a verdict on the token.
+	if _, err := fresh.Verify(ctx, tok); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("keys out of reach: %v", err)
+	}
+	if _, err := e.Verify(ctx, "not-a-token"); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("garbage: %v", err)
+	}
+}

@@ -30,6 +30,9 @@ var (
 	ErrNotFound = errors.New("store: not found")
 	// ErrConflict is a failed optimistic check or a uniqueness violation.
 	ErrConflict = errors.New("store: conflict")
+	// ErrBusy means that no connection became free in time. The connections
+	// kept for urgent work are not given to anybody else.
+	ErrBusy = errors.New("store: busy")
 	// ErrSelfApproval is returned when the author of a revision tries to
 	// approve it.
 	ErrSelfApproval = errors.New("store: the author of a revision cannot approve it")
@@ -252,4 +255,19 @@ func marshalBody(body any) (json.RawMessage, error) {
 		return raw, nil
 	}
 	return json.Marshal(body)
+}
+
+type urgentKey struct{}
+
+// Urgent marks work that must get through when everything else is waiting:
+// revocations, their delivery to the enforcement points, stopping a release.
+// It may use the connections other work is kept away from (KeepForUrgent).
+func Urgent(ctx context.Context) context.Context {
+	return context.WithValue(ctx, urgentKey{}, true)
+}
+
+// IsUrgent reports whether ctx was marked by Urgent.
+func IsUrgent(ctx context.Context) bool {
+	v, _ := ctx.Value(urgentKey{}).(bool)
+	return v
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -77,6 +78,10 @@ func (p *Principal) Identity(environment string) decision.Identity {
 var (
 	ErrNoToken      = errors.New("authn: bearer token required")
 	ErrInvalidToken = errors.New("authn: token rejected")
+	// ErrUnavailable means that nobody can say now whether the token is good:
+	// the identity provider, or its key set, cannot be reached. Tokens signed
+	// with a key that is already known are not affected.
+	ErrUnavailable = errors.New("authn: identity provider unavailable")
 )
 
 // Authenticator verifies a raw token.
@@ -127,6 +132,10 @@ func (o *OIDC) Verify(ctx context.Context, raw string) (*Principal, error) {
 	}
 	tok, err := o.verifier.Verify(ctx, raw)
 	if err != nil {
+		// The library offers this case only as text.
+		if strings.Contains(err.Error(), "fetching keys") {
+			return nil, ErrUnavailable
+		}
 		return nil, ErrInvalidToken
 	}
 	var c tokenClaims
@@ -144,6 +153,29 @@ func (o *OIDC) Verify(ctx context.Context, raw string) (*Principal, error) {
 		p.Risk = o.DefaultRisk
 	}
 	return p, nil
+}
+
+// Eventual verifies nobody until the identity provider has been reached once,
+// so that a service can start, and do all its work that needs no sign-in,
+// while the provider is down.
+type Eventual struct{ v atomic.Pointer[OIDC] }
+
+// Set provides the verifier.
+func (e *Eventual) Set(v *OIDC) { e.v.Store(v) }
+
+// Ready reports whether the provider has been reached.
+func (e *Eventual) Ready() bool { return e.v.Load() != nil }
+
+// Verify implements Authenticator.
+func (e *Eventual) Verify(ctx context.Context, raw string) (*Principal, error) {
+	if raw == "" {
+		return nil, ErrNoToken
+	}
+	v := e.v.Load()
+	if v == nil {
+		return nil, ErrUnavailable
+	}
+	return v.Verify(ctx, raw)
 }
 
 // Bearer extracts the token from an Authorization header. Tokens are never

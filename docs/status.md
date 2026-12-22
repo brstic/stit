@@ -82,7 +82,7 @@ given here.
 | Specification item | Status | Evidence or reason |
 |---|---|---|
 | Budgets per organisation, resource and operation | implemented | [internal/budget](../internal/budget/), [internal/decision](../internal/decision/); `TestT08SharedCeilingsHoldForAThousandClients` |
-| Reserved capacity for revocation and recovery | partial | The relay has flow ceilings (`MaxFlows`, `MaxFlowsPerConnector`) and a separate control channel. Specifically reserved capacity for revocation is not set aside in the code |
+| Reserved capacity for revocation and recovery | partial | A quarter of the control plane's database connections, at least one, is kept for revocations, containment, halting a release and the sync that carries their effect (`store.Urgent`); `TestConnectionsAreKeptForUrgentWork`, `TestRevocationIsUrgentWork`. CPU and network are not divided, and recovery has nothing of its own |
 | Device confirmation, short session, independent confirmation of a risky action | implemented | Registered device key and proof of possession ([internal/control/sessions.go](../internal/control/sessions.go)), `maxSessionSeconds`, operation approval ([internal/approval](../internal/approval/)); `TestT07ApprovalIsBoundToWhatWasApproved` |
 | OS isolation, network rules, external broker | partial | Process isolation, the broker and the nftables layer applied by the host agent exist. The Kubernetes NetworkPolicy is only generated |
 | Organisation separation and immutable prohibitions | implemented | RLS in [internal/store/migrations](../internal/store/migrations/0001_init.sql), `MandatoryDeny` in [internal/policy](../internal/policy/types.go); `TestRowLevelSecurity`, `TestOrganisationsAreIsolated`, `TestMandatoryDenyMatching` |
@@ -240,7 +240,7 @@ given here.
 | An aggregate service ceiling regardless of the number of identities | implemented | `TestT08SharedCeilingsHoldForAThousandClients`, `TestConcurrentSharedCeiling`, `TestWeightedSharedPool` |
 | One consistent ledger for several zones | implemented | `budget_windows` table; `TestBudgetLedger`, `TestT06OneGrantOneBindingResult` |
 | With the ledger unavailable there are no new critical quotas | implemented | `TestUnavailableFailsClosed` |
-| Separate capacity for revocation, telemetry and recovery | partial | Revocation goes over the control channel (`/agent/v1/sync`), separate from the data path. Reserved capacity is not set aside |
+| Separate capacity for revocation, telemetry and recovery | partial | Revocation goes over the control channel (`/agent/v1/sync`), separate from the data path, and has database connections of its own (§2). Telemetry and recovery have none |
 
 ### §6.1 AI acting on behalf of a user
 
@@ -303,7 +303,7 @@ given here.
 | Signing only after the tests pass | implemented | `PolicyTest` documents say what the policy must decide. The control plane runs them before it stores a revision, and the independent signer once more before it signs ([tested.go](../internal/compile/tested.go)); `requireTests` makes it refuse a policy without any; `TestPolicyTestsDecide`, `TestCosignRunsThePolicysTests` |
 | Monotonic revision, atomic replacement, confirmation with the hash or a refusal reason | implemented | `TestRejections`, `a_stale_bundle_is_rejected_and_acknowledged_as_rejected`, `TestT10OldAndUnsignedPoliciesAreNotTaken` |
 | Rollback as a new revision that preserves revocations | implemented | `TestRollbackKeepsRevocations`, `TestRollback`, `TestCosignIsMonotonicAcrossRestarts` |
-| A priority channel for urgent revocations | partial | A revocation wakes instances waiting in a long `/agent/v1/sync` poll (`TestRevocationWakesWaitingInstances`, `revocations_from_the_control_plane_close_flows_too`). The connector also accepts `POST /stit/v1/revocations` through the tunnel (`a_revocation_notice_closes_the_live_flow`), but nobody calls `Relay.Broadcast`, so that second channel does not work in practice |
+| A priority channel for urgent revocations | implemented | A revocation wakes instances waiting in a long `/agent/v1/sync` poll (`TestRevocationWakesWaitingInstances`, `revocations_from_the_control_plane_close_flows_too`), on database connections kept for it. The connector could also take a notice through the tunnel (`POST /stit/v1/revocations`, `Relay.Broadcast`); nothing uses that, because a relay would have to read the revocations of every organisation, and the relay is the part that is trusted with nothing |
 | The operator sees instances that have not confirmed | implemented | `GET /v1/revocations`, `GET /v1/releases/{id}` (statuses `confirmed`, `pending`, `rejected`, `silent`) |
 
 ## §8 Data, API and organisation isolation
@@ -409,7 +409,7 @@ Behaviour per enforcement point, reason codes and tests are in
 | Specification item | Status | Evidence or reason |
 |---|---|---|
 | Control API unavailable | implemented | `TestT10ControlLinkLost`, `TestStillValid` |
-| IdP unavailable | partial | A new login is not possible without the IdP; existing tokens are valid until they expire. There is no dedicated test |
+| IdP unavailable | implemented | Nobody new can sign in (`identity_provider_unavailable`); tokens signed with a key already known work until they expire. The control plane and the gateway also start without it, so revocations, leases and policy keep flowing; `TestIdentityProviderUnavailable`, and in CI with Keycloak switched off ([k8s-kind.sh](../scripts/k8s-kind.sh)) |
 | Agent reports a weaker profile | partial | The `sandbox-isolation` evidence fails and the protection level is removed; a `sandbox.inactive` event goes to the trail. Isolating the service is a manual action in an incident |
 | Broker or quota store unavailable | implemented | `TestUnavailableFailsClosed`, `TestT13NoBindingEffectWithoutARecord` |
 | Audit destination unavailable, local queue full | implemented | `TestQueueFailsClosedWhenFull`, `TestT13NoPrivilegedChangeWithoutARecord`, `a_full_event_queue_refuses_new_flows`. The Go queue is encrypted on disk (`TestQueuePersistenceIsEncryptedAndGapFree`); the connector's queue is in memory, only the counter is persistent |

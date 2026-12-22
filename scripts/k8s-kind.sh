@@ -269,6 +269,22 @@ as oto revoke session "$session" --reason check --wait 20s
 if echoed; then echo "the port still works after the session was revoked"; exit 1; fi
 as oto audit verify
 
+say "the control plane restarts while the identity provider is down"
+kubectl -n idp scale deploy/keycloak --replicas=0
+kubectl -n idp wait --for=delete pod -l app=keycloak --timeout=60s
+k rollout restart deploy/stit-control
+k rollout status deploy/stit-control --timeout=120s
+refused() { as oto instances list 2>&1 | grep -q "identity provider"; }
+eventually "a sign-in refused for the right reason" refused
+# Instances need no identity provider: they go on synchronising.
+sleep 5
+if k logs deploy/stit-connector --since=4s | grep "sync failed"; then echo "the connector lost the control plane"; exit 1; fi
+kubectl -n idp scale deploy/keycloak --replicas=1
+kubectl -n idp rollout status deploy/keycloak --timeout=180s
+back() { signin oto > /dev/null && as oto instances list; }
+eventually "sign-in works again" back
+as oto instances list
+
 say "network policies"
 # A pod that looks like nothing in particular must not reach the signer, and
 # the signer must reach nothing. A pod with the control plane's label can: so

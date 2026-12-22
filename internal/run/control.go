@@ -172,10 +172,11 @@ func devAuth(ctx context.Context, cfg *config.Control, issuer string) (*devidp.P
 	return idp, v, nil
 }
 
-// oidcAuth discovers the organisation's identity provider. The provider may
-// be starting at the same time as we are, so discovery is retried for a
-// while before giving up.
-func oidcAuth(ctx context.Context, c config.OIDC, log *slog.Logger) (*authn.OIDC, error) {
+// oidcAuth discovers the organisation's identity provider. When it does not
+// answer, the process starts all the same and goes on trying until ctx ends:
+// a control plane that waited for it would leave the enforcement points
+// without revocations and leases for as long as the provider is down.
+func oidcAuth(ctx context.Context, c config.OIDC, log *slog.Logger) (*authn.Eventual, error) {
 	var client *http.Client
 	if c.CA != "" {
 		pool, err := LoadPool(c.CA)
@@ -184,24 +185,36 @@ func oidcAuth(ctx context.Context, c config.OIDC, log *slog.Logger) (*authn.OIDC
 		}
 		client = &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
 	}
-	var lastErr error
-	for attempt := 0; attempt < 30; attempt++ {
-		dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	e := &authn.Eventual{}
+	try := func(wait time.Duration) bool {
+		dctx, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
 		v, err := authn.NewOIDC(dctx, c.Issuer, c.Audience, client, nil)
-		cancel()
-		if err == nil {
-			v.DefaultRisk = c.DefaultRisk
-			return v, nil
+		if err != nil {
+			log.Warn("the identity provider does not answer; nobody can sign in until it does", "issuer", c.Issuer, "error", err.Error())
+			return false
 		}
-		lastErr = err
-		log.Warn("identity provider discovery failed; retrying", "issuer", c.Issuer, "error", err.Error())
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(2 * time.Second):
-		}
+		v.DefaultRisk = c.DefaultRisk
+		e.Set(v)
+		return true
 	}
-	return nil, fmt.Errorf("identity provider %s: %w", c.Issuer, lastErr)
+	if try(5 * time.Second) {
+		return e, nil
+	}
+	go func() {
+		for pause := 2 * time.Second; ; pause = min(2*pause, 30*time.Second) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(pause):
+			}
+			if try(15 * time.Second) {
+				log.Info("the identity provider answers", "issuer", c.Issuer)
+				return
+			}
+		}
+	}()
+	return e, nil
 }
 
 // Control runs the control plane until ctx ends.
@@ -229,6 +242,13 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 	st, err := OpenStore(ctx, cfg.Store, log)
 	if err != nil {
 		return err
+	}
+	if pg, ok := st.(*store.Postgres); ok {
+		if n := pg.KeepForUrgent(); n > 0 {
+			log.Info("database connections are kept for revocation", "connections", n)
+		} else {
+			log.Warn("the database pool has one connection: nothing is kept for revocation")
+		}
 	}
 	g := NewGroup(ctx, log)
 	g.OnStop(func() { st.Close() })

@@ -54,6 +54,11 @@ func TestOpenAPIMatchesTheRoutes(t *testing.T) {
 	for _, p := range problems {
 		t.Error(p)
 	}
+	for r := range urgentWork {
+		if !strings.Contains(string(src), `h("`+r+`"`) {
+			t.Errorf("urgent work names no route: %s", r)
+		}
+	}
 	// Every reference inside the document leads somewhere.
 	var whole map[string]any
 	yaml.Unmarshal(raw, &whole)

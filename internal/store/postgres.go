@@ -29,6 +29,46 @@ type Postgres struct {
 	// it empty when the connection already logs in as that role.
 	AppRole string
 	Clock   func() time.Time
+	// ordinary holds one token per connection that work which is not Urgent
+	// may use at a time. Nil sets no bound.
+	ordinary chan struct{}
+}
+
+// busyAfter is how long ordinary work waits for a connection.
+const busyAfter = 5 * time.Second
+
+// KeepForUrgent keeps a quarter of the connections, at least one, for Urgent
+// work and returns how many. Call it before the store is used. A pool of one
+// connection has nothing to keep.
+func (p *Postgres) KeepForUrgent() int {
+	max := int(p.pool.Config().MaxConns)
+	keep := max / 4
+	if keep < 1 {
+		keep = 1
+	}
+	if max < 2 {
+		return 0
+	}
+	p.ordinary = make(chan struct{}, max-keep)
+	return keep
+}
+
+// slot waits until ctx's work may take a connection and returns the function
+// that gives the place back.
+func (p *Postgres) slot(ctx context.Context) (func(), error) {
+	if p.ordinary == nil || IsUrgent(ctx) {
+		return func() {}, nil
+	}
+	t := time.NewTimer(busyAfter)
+	defer t.Stop()
+	select {
+	case p.ordinary <- struct{}{}:
+		return func() { <-p.ordinary }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-t.C:
+		return nil, ErrBusy
+	}
 }
 
 // OpenPostgres connects and verifies the connection.
@@ -136,6 +176,11 @@ type pgTx struct {
 // Both settings are transaction local, so a pooled connection carries no
 // tenant context into its next use.
 func (p *Postgres) begin(ctx context.Context, tenant string, fn func(pgx.Tx) error) error {
+	done, err := p.slot(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		if p.AppRole != "" {
 			if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{p.AppRole}.Sanitize()); err != nil {
@@ -576,6 +621,11 @@ func (p *Postgres) Outbox(ctx context.Context, limit int) ([]OutboxItem, error) 
 	if limit <= 0 {
 		limit = 1000
 	}
+	done, err := p.slot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	rows, err := p.pool.Query(ctx, `SELECT id, tenant_id, topic, payload FROM stit_outbox_pending($1)`, limit)
 	if err != nil {
 		return nil, err
@@ -599,7 +649,12 @@ func (p *Postgres) OutboxDone(ctx context.Context, ids []int64) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	_, err := p.pool.Exec(ctx, `SELECT stit_outbox_done($1)`, ids)
+	done, err := p.slot(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	_, err = p.pool.Exec(ctx, `SELECT stit_outbox_done($1)`, ids)
 	return err
 }
 
@@ -662,6 +717,11 @@ func (p *Postgres) Reserve(ctx context.Context, now time.Time, rs []budget.Reser
 	}
 	res := budget.Result{OK: true}
 	errExceeded := errors.New("exceeded")
+	done, err := p.slot(ctx)
+	if err != nil {
+		return budget.Result{}, err
+	}
+	defer done()
 	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		for _, r := range norm {
 			start := budget.WindowStart(now, r.Window)
@@ -695,7 +755,12 @@ func (p *Postgres) Reserve(ctx context.Context, now time.Time, rs []budget.Reser
 // Usage implements budget.Ledger.
 func (p *Postgres) Usage(ctx context.Context, now time.Time, key string, window time.Duration) (int64, error) {
 	var used int64
-	err := p.pool.QueryRow(ctx, `SELECT used FROM budget_windows WHERE key = $1 AND window_ns = $2 AND window_start = $3`,
+	done, err := p.slot(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer done()
+	err = p.pool.QueryRow(ctx, `SELECT used FROM budget_windows WHERE key = $1 AND window_ns = $2 AND window_start = $3`,
 		key, int64(window), budget.WindowStart(now, window).UnixNano()).Scan(&used)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
@@ -710,7 +775,12 @@ func (p *Postgres) Consume(ctx context.Context, key string, maxUses int, expires
 		return 0, false, nil
 	}
 	var uses int
-	err := p.pool.QueryRow(ctx, `INSERT INTO replay_uses (key, uses, max_uses, expires_at) VALUES ($1, 1, $2, $3)
+	done, err := p.slot(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	defer done()
+	err = p.pool.QueryRow(ctx, `INSERT INTO replay_uses (key, uses, max_uses, expires_at) VALUES ($1, 1, $2, $3)
 		ON CONFLICT (key) DO UPDATE SET uses = replay_uses.uses + 1 WHERE replay_uses.uses < replay_uses.max_uses
 		RETURNING uses`, key, maxUses, expires).Scan(&uses)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -725,10 +795,15 @@ func (p *Postgres) Consume(ctx context.Context, key string, maxUses int, expires
 // Sweep removes expired single-use records and old budget windows.
 func (p *Postgres) Sweep(ctx context.Context) error {
 	now := p.now()
+	done, err := p.slot(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 	if _, err := p.pool.Exec(ctx, `DELETE FROM replay_uses WHERE expires_at < $1`, now); err != nil {
 		return err
 	}
-	_, err := p.pool.Exec(ctx, `DELETE FROM budget_windows WHERE window_start + 2 * window_ns < $1`, now.UnixNano())
+	_, err = p.pool.Exec(ctx, `DELETE FROM budget_windows WHERE window_start + 2 * window_ns < $1`, now.UnixNano())
 	return err
 }
 
