@@ -20,6 +20,7 @@ import (
 
 	"github.com/brstic/stit/internal/grant"
 	"github.com/brstic/stit/internal/keys"
+	"github.com/brstic/stit/internal/private"
 )
 
 // The proof of possession the control plane expects (internal/control
@@ -147,7 +148,7 @@ func open(e *Env, u *userFlags) (*session, error) {
 	if tok := e.Getenv("STIT_TOKEN"); tok != "" {
 		s.token = tok
 	} else {
-		if err := privateFile(s.path("token")); err != nil {
+		if err := private.Check(s.path("token")); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return nil, errors.New("not signed in; run `stit login` first")
 			}

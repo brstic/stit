@@ -17,6 +17,7 @@ import (
 	"github.com/brstic/stit/internal/dsse"
 	"github.com/brstic/stit/internal/grant"
 	"github.com/brstic/stit/internal/jose"
+	"github.com/brstic/stit/internal/private"
 )
 
 // Purposes.
@@ -75,18 +76,14 @@ func (k *Key) Save(dir string) error {
 		return err
 	}
 	raw, _ := json.MarshalIndent(keyFile{ID: k.ID, Purpose: k.Purpose, Seed: jose.B64(k.Private.Seed())}, "", "  ")
-	return os.WriteFile(filepath.Join(dir, k.Purpose+".key"), append(raw, '\n'), 0o600)
+	return private.Write(filepath.Join(dir, k.Purpose+".key"), append(raw, '\n'), os.O_TRUNC)
 }
 
 // Load reads dir/<purpose>.key. A key file that others can read is refused.
 func Load(dir, purpose string) (*Key, error) {
 	p := filepath.Join(dir, purpose+".key")
-	st, err := os.Stat(p)
-	if err != nil {
-		return nil, err
-	}
-	if st.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("keys: %s is readable by others (mode %o)", p, st.Mode().Perm())
+	if err := private.Check(p); err != nil {
+		return nil, fmt.Errorf("keys: %w", err)
 	}
 	raw, err := os.ReadFile(p)
 	if err != nil {

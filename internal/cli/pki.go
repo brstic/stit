@@ -14,6 +14,7 @@ import (
 	"github.com/brstic/stit/internal/identity"
 	"github.com/brstic/stit/internal/jose"
 	"github.com/brstic/stit/internal/keys"
+	"github.com/brstic/stit/internal/private"
 )
 
 // PaymentKey is the purpose of the payment ledger's key.
@@ -72,7 +73,7 @@ func loadCA(dir string) (*identity.CA, error) {
 		return nil, err
 	}
 	keyPath := filepath.Join(dir, "ca.key")
-	if err := privateFile(keyPath); err != nil {
+	if err := private.Check(keyPath); err != nil {
 		return nil, err
 	}
 	keyPEM, err := os.ReadFile(keyPath)

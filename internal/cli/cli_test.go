@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/brstic/stit/internal/identity"
 	"github.com/brstic/stit/internal/jose"
 	"github.com/brstic/stit/internal/keys"
+	"github.com/brstic/stit/internal/private"
 )
 
 // run executes the command line in process.
@@ -47,6 +49,9 @@ func perm(t *testing.T, path string) os.FileMode {
 	st, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" && private.Check(path) == nil {
+		return 0o600 // Windows has access lists instead of modes
 	}
 	return st.Mode().Perm()
 }

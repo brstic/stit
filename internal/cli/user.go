@@ -19,6 +19,7 @@ import (
 	"github.com/brstic/stit/internal/compile"
 	"github.com/brstic/stit/internal/jose"
 	"github.com/brstic/stit/internal/keys"
+	"github.com/brstic/stit/internal/private"
 	"github.com/brstic/stit/internal/sandbox"
 	"github.com/brstic/stit/internal/signer"
 	"github.com/brstic/stit/internal/store"
@@ -799,7 +800,7 @@ func instancesOfflinePackage(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(*out, raw, 0o600); err != nil {
+	if err := private.Write(*out, raw, os.O_TRUNC); err != nil {
 		return err
 	}
 	e.outf("offline package for %s written to %s\n", pos[0], *out)

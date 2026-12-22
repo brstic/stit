@@ -63,7 +63,7 @@ receives only the `refused` metric. The egress proxy runs as
 | An answer to "what can the attacker still do" per service and scenario | implemented | [internal/exposure](../internal/exposure/exposure.go) (`Compute`, scenarios `process-takeover` and `stolen-account`); `TestTargetTakeover`, `TestStolenAccount` |
 | Unknown paths stay visible | implemented | `unknowns` in [internal/exposure](../internal/exposure/exposure.go); `TestFindingsAndUnverifiedSites` |
 | Linux x86-64 as the initial agent platform | implemented | [agent/](../agent/README.md); sandbox enforcement is under `cfg(target_os = "linux")`, elsewhere the launcher reports all mechanisms as missing |
-| Access from macOS, Windows and Linux clients | partial | The CLI ([internal/cli](../internal/cli/)) is portable Go code; there is no test or release for Windows |
+| Access from macOS, Windows and Linux clients | partial | The CLI ([internal/cli](../internal/cli/)) is portable Go code. Secrets are closed to others by mode on Unix and by access list on Windows ([internal/private](../internal/private/)). A CI job for Windows exists and has not run yet; releases contain Linux binaries only |
 | Devices without an agent via a separate connector | implemented | The connector opens TCP to the destination from the bundle; the destination does not need an agent ([stit-connector](../agent/crates/stit-connector/)) |
 | Level 0 · Inventoried | implemented | `CoverageOf` in [internal/exposure](../internal/exposure/exposure.go); `TestCoverageLevels` |
 | Level 1 · Private access | implemented | Three separate pieces of evidence `path-closed:ipv4`, `path-closed:ipv6`, `path-closed:segment`, an access rule and a limited duration; `TestCoverageLevels`, `TestT02DirectPathsAreClosedOrUnverified` |

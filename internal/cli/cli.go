@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/brstic/stit/internal/private"
 )
 
 // Env is the outside world of a command.
@@ -283,6 +285,13 @@ func writeNew(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
+	if mode == 0o600 {
+		err := private.Write(path, data, os.O_EXCL)
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("%s exists already; it is not overwritten", path)
+		}
+		return err
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
@@ -303,25 +312,10 @@ func writeSecret(path string, data []byte) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
+	if err := private.Write(tmp, data, os.O_TRUNC); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
-}
-
-// privateFile refuses a secret that others can read.
-func privateFile(path string) error {
-	st, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if st.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("%s is readable by others (mode %o); make it 0600", path, st.Mode().Perm())
-	}
-	return nil
 }
 
 // readSources reads policy files. A directory contributes its *.yaml and
