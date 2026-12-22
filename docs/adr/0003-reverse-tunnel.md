@@ -50,10 +50,10 @@ describes the state of one relay or one connector, never when it is a decision.
 - Only TCP is carried. There is no UDP path.
 - The connector consumes a grant use before it dials the destination. A
   destination that is down costs one use.
-- Deviation from the specification (§3.1): the client leg is HTTP/1.1 CONNECT
-  over TLS without a client certificate, not HTTP/2 with mTLS. The client is
-  authenticated by the grant and the proof. mTLS and HTTP/2 are used between
-  relay and connector.
+- Deviation from the specification (§3.1): the client leg is HTTP/1.1 CONNECT,
+  not HTTP/2. TLS is mutual, but the client's certificate is self-signed: it
+  shows the key of the grant, which the relay compares with `cnf.jkt`. Who the
+  client is follows from the grant. HTTP/2 is used between relay and connector.
 
 ## Alternatives rejected
 

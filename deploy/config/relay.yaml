@@ -16,6 +16,9 @@ tunnel:
 # listed under "relays" in control.yaml.
 clients:
   listen: 0.0.0.0:7443
+  # A client proves the key of its grant in the TLS handshake too. true admits
+  # older `stit` clients that show no key there; remove it once all are updated.
+  # allowKeyless: false
 
 tls:
   cert: /etc/stit/tls/relay.crt

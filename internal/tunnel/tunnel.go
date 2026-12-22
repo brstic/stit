@@ -6,10 +6,12 @@ import (
 	"bufio"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"time"
@@ -48,6 +50,19 @@ type Conn struct {
 
 func (c *Conn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
+// keyCertificate wraps the key of the grant for the TLS handshake. Nobody
+// vouches for the certificate and nothing in it is believed but the key: the
+// relay compares that with the one the grant is bound to.
+func keyCertificate(key ed25519.PrivateKey, now time.Time) (*tls.Certificate, error) {
+	t := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, t, t, key.Public(), key)
+	if err != nil {
+		return nil, err
+	}
+	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+}
+
 // Dial opens a flow to service using a grant and the key it is bound to. A
 // fresh proof is made for every flow.
 func (d *Dialer) Dial(ctx context.Context, service, grantCompact, audience string, key ed25519.PrivateKey) (*Conn, error) {
@@ -70,7 +85,12 @@ func (d *Dialer) Dial(ctx context.Context, service, grantCompact, audience strin
 	if err != nil {
 		return nil, err
 	}
-	tc := tls.Client(raw, identity.ClientTLS(nil, d.Pool, d.TrustDomain, identity.RoleRelay, "", "http/1.1"))
+	cert, err := keyCertificate(key, now)
+	if err != nil {
+		raw.Close()
+		return nil, err
+	}
+	tc := tls.Client(raw, identity.ClientTLS(cert, d.Pool, d.TrustDomain, identity.RoleRelay, "", "http/1.1"))
 	if err := tc.HandshakeContext(ctx); err != nil {
 		raw.Close()
 		return nil, err

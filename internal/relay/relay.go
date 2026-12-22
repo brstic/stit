@@ -17,6 +17,7 @@ package relay
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -49,6 +50,8 @@ const (
 	ReasonNoConnector = "relay_no_connector"
 	ReasonOverloaded  = "relay_overloaded"
 	ReasonBadRequest  = "relay_bad_request"
+	ReasonNoClientKey = "client_certificate_required"
+	ReasonClientKey   = "client_key_mismatch"
 )
 
 // Hello is what a connector reports about itself.
@@ -86,7 +89,10 @@ type Relay struct {
 	GrantKeys map[string]grant.TrustedKey
 	// MaxFlows bounds the flows through this relay (see admit for who gets
 	// the last of them); MaxFlowsPerConnector bounds one connector's.
-	MaxFlows             int
+	MaxFlows int
+	// KeylessClients admits users whose TLS client shows no certificate, as
+	// older ones do. One that shows another key is refused anyway.
+	KeylessClients       bool
 	MaxFlowsPerConnector int
 	// Capacity is what this relay may pass on, in bytes per second, both
 	// directions together. When it is set and more is wanted, the bandwidth is
@@ -448,7 +454,11 @@ var serviceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // ClientTLS is the configuration of the listener users connect to.
 func (r *Relay) ClientTLS() *tls.Config {
-	return identity.ServerTLS(r.Cert, r.Pool, false, "http/1.1")
+	cfg := identity.ServerTLS(r.Cert, r.Pool, false, "http/1.1")
+	// Asked for here and judged in serveClient, against the grant: no
+	// authority issues certificates to users.
+	cfg.ClientAuth = tls.RequestClientCert
+	return cfg
 }
 
 // ServeClients serves user connections on a TLS listener until it is closed.
@@ -524,6 +534,20 @@ func (r *Relay) refuse(w http.ResponseWriter, status int, reason string) {
 	w.WriteHeader(status)
 }
 
+// checkClientKey compares the key proved in the TLS handshake with jkt.
+func (r *Relay) checkClientKey(cs *tls.ConnectionState, jkt string) string {
+	if cs == nil || len(cs.PeerCertificates) == 0 {
+		if r.KeylessClients {
+			return ""
+		}
+		return ReasonNoClientKey
+	}
+	if key, ok := cs.PeerCertificates[0].PublicKey.(ed25519.PublicKey); !ok || jose.Thumbprint(key) != jkt {
+		return ReasonClientKey
+	}
+	return ""
+}
+
 func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 	if req.Method == http.MethodGet && req.URL.Path == "/healthz" {
 		w.Header().Set("Content-Type", "application/json")
@@ -561,6 +585,12 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 	}
 	if err != nil {
 		r.refuse(w, http.StatusForbidden, string(grant.ReasonOf(err)))
+		return
+	}
+	// The connection itself has to be that of the key the grant is bound to:
+	// a grant and a proof caught on the way are of no use on another one.
+	if reason := r.checkClientKey(req.TLS, claims.Confirm.JKT); reason != "" {
+		r.refuse(w, http.StatusForbidden, reason)
 		return
 	}
 	if !r.admit(claims.Tenant, claims.Subject) {

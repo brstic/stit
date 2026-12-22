@@ -207,9 +207,10 @@ sequenceDiagram
    application bytes.
 
 Deviation from specification §3.1: client to relay uses HTTP/1.1 CONNECT over
-TLS 1.3 without a client certificate, not HTTP/2 with mTLS. HTTP/2 and mTLS are
-between relay and connector. The client's identity is carried by the grant with
-proof of key possession.
+TLS 1.3, not HTTP/2, which is used between relay and connector. The client shows
+the key of its grant in the TLS handshake (a self-signed certificate) and the
+relay compares it with the grant; the identity itself is carried by the grant
+with proof of key possession.
 
 Tests: `TestPrivatePathEndToEnd`, `TestT01NoIdentityNoConnection`,
 `TestT16NormalFlows` in [internal/lab](../internal/lab);

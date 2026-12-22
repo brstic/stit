@@ -856,6 +856,9 @@ type Relay struct {
 	// Clients is where users connect (TLS, the relay's certificate).
 	Clients struct {
 		Listen string `yaml:"listen"`
+		// AllowKeyless admits clients that do not show the grant's key in
+		// the TLS handshake, while old ones are being replaced.
+		AllowKeyless bool `yaml:"allowKeyless"`
 	} `yaml:"clients"`
 	// TLS.Cert carries spiffe://<trustDomain>/relay/<zone>.
 	TLS TLSFiles `yaml:"tls"`

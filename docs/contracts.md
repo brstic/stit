@@ -406,7 +406,12 @@ The client never supplies a destination. Once established:
 
 ### 6.3 Client → relay
 
-TLS 1.3, ALPN `http/1.1`. The client presents no certificate; it verifies the
+TLS 1.3, ALPN `http/1.1`. The client presents a self-signed
+certificate of the Ed25519 key its grant is bound to. Nothing in it is believed
+but the key: the relay requires its thumbprint to equal `cnf.jkt` (after the
+checks of the grant and the proof), so a grant and a proof caught on the way
+open nothing on another connection. `clients.allowKeyless: true` admits clients
+without a certificate while old ones are replaced. The client verifies the
 relay's chain to the pinned CA and a `spiffe://<trust-domain>/relay/…` URI
 SAN. One TLS connection carries one flow:
 
@@ -444,6 +449,8 @@ Refusal: a status, `Stit-Reason`, `Connection: close`, no body.
 | 400 | `relay_bad_request` | relay: bad authority, port, service name or header count |
 | 403 | `grant_malformed` | relay: grant unparsable or `aud` not `connector:<site>` |
 | 403 | a grant or proof code of §3.3 | relay (steps 1–9) or connector |
+| 403 | `client_certificate_required` | relay: the client showed no key in the TLS handshake |
+| 403 | `client_key_mismatch` | relay: the key shown is not the one the grant is bound to |
 | 429 | `relay_overloaded` | relay: flow limit of the relay or of every eligible connector reached |
 | 503 | `relay_no_connector` | relay: no connector of that site attached, or the connector did not answer within the setup timeout (15 s) |
 | any | the connector's code | connector (§6.2), passed on unchanged; `connector_refused` if the connector gave none |
