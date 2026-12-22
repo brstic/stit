@@ -121,6 +121,15 @@ func TestSandboxArtefacts(t *testing.T) {
 		t.Error("a journal without limits.logMiB")
 	}
 
+	alone := *shop
+	alone.Spec.Sandbox.Require = []string{"no_new_privs", "private_network"}
+	if u := sandbox.SystemdUnit(&alone, "", nil); !strings.Contains(u, "\nPrivateNetwork=yes\n") || strings.Contains(u, "BPF_FRAMEWORK") || !strings.Contains(u, "unshare --net") {
+		t.Errorf("the private network is not in the unit:\n%s", u)
+	}
+	if strings.Contains(unit, "PrivateNetwork") {
+		t.Error("a private network nobody asked for")
+	}
+
 	if strings.Contains(unit, "setquota") {
 		t.Error("a quota without limits.diskMiB")
 	}

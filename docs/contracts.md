@@ -571,7 +571,7 @@ Produced by the control plane from a `Workload` policy; consumed by
 ```
 
 `stit-sandbox run --profile <file> -- <command> [args…]` applies, in order:
-optional uid/gid switch (only when started as root), environment filtering,
+the private network (when required), optional uid/gid switch (only when started as root), environment filtering,
 resource limits, `no_new_privs`, the ban on executable memory, Landlock file
 system and TCP port rules, the seccomp deny list (`EPERM`), then `execve`. If a mechanism listed in `require`
 is not available on this kernel the launcher **does not start the workload**:
@@ -588,6 +588,17 @@ execute can then be writable and executable at once, or become executable later
 (`PR_SET_MDWE`, Linux 6.3). On an older kernel the workload starts, but the
 profile reports `no_exec_memory` as missing and does not count as active; with
 `no_exec_memory` in `require` it does not start.
+
+**`private_network`** in `require` starts the workload in a network of its own in
+which only a loopback interface exists. Landlock filters TCP alone; this also ends
+UDP (DNS included), services on the host's loopback and abstract Unix sockets. Unix
+sockets with a path still work and are the way in and out. A profile that also
+lists ports is refused, as is a policy with destinations for that workload (policy
+error `private_network_no_ports`). Started without root the launcher needs user
+namespaces; where the distribution refuses them (Ubuntu 24.04 does by default) the
+mechanism is missing and nothing starts. The systemd unit sets `PrivateNetwork=yes`.
+In Kubernetes the pod's network and its NetworkPolicy take this place; the
+generated objects do not change.
 
 **`microvm`.** The command runs in a Firecracker machine of its own, without a
 network device, whose disk holds the paths in `fs` and nothing else; the rest of

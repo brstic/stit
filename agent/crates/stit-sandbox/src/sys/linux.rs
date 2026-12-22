@@ -397,3 +397,102 @@ pub fn restart() -> ! {
     }
     std::process::exit(1)
 }
+
+/// Moves this process into a network of its own, in which only a loopback
+/// interface exists. Root needs nothing else for it; anybody else gets a user
+/// namespace that maps their own account to itself, whose powers end with the
+/// next `execve`. Unix sockets with a path still lead out, abstract ones do
+/// not.
+pub fn own_network() -> io::Result<()> {
+    // SAFETY: no arguments, cannot fail.
+    let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+    // Made before anything else: own_network_supported runs this after fork.
+    enter_network(
+        uid == 0,
+        format!("{uid} {uid} 1").as_bytes(),
+        format!("{gid} {gid} 1").as_bytes(),
+    )
+}
+
+/// Tries [`own_network`] in a child: whether it works depends on the
+/// capabilities of root and on the distribution's rules for user namespaces.
+pub fn own_network_supported() -> bool {
+    // SAFETY: no arguments, cannot fail.
+    let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+    let (uids, gids) = (format!("{uid} {uid} 1"), format!("{gid} {gid} 1"));
+    // SAFETY: the child only makes system calls and leaves with _exit, so
+    // locks held by other threads at the fork do not matter.
+    unsafe {
+        let pid = libc::fork();
+        if pid == 0 {
+            let ok = enter_network(uid == 0, uids.as_bytes(), gids.as_bytes()).is_ok();
+            libc::_exit(i32::from(!ok));
+        }
+        if pid < 0 {
+            return false;
+        }
+        let mut status = 0;
+        loop {
+            match libc::waitpid(pid, &mut status, 0) {
+                -1 if *libc::__errno_location() == libc::EINTR => {}
+                got => return got == pid && status == 0,
+            }
+        }
+    }
+}
+
+/// Allocates nothing, so that it may run between fork and exit.
+fn enter_network(root: bool, uids: &[u8], gids: &[u8]) -> io::Result<()> {
+    let spaces = if root {
+        libc::CLONE_NEWNET
+    } else {
+        libc::CLONE_NEWNET | libc::CLONE_NEWUSER
+    };
+    // SAFETY: integer argument.
+    if unsafe { libc::unshare(spaces) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if !root {
+        put(c"/proc/self/setgroups", b"deny")?;
+        put(c"/proc/self/uid_map", uids)?;
+        put(c"/proc/self/gid_map", gids)?;
+    }
+    // SAFETY: ifreq is plain data for which all zeroes is valid; the kernel
+    // reads and writes it for the duration of the calls. The descriptor is
+    // closed on every path.
+    unsafe {
+        let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0);
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut lo: libc::ifreq = std::mem::zeroed();
+        lo.ifr_name[0] = b'l' as libc::c_char;
+        lo.ifr_name[1] = b'o' as libc::c_char;
+        lo.ifr_ifru.ifru_flags = libc::IFF_UP as libc::c_short;
+        let rc = libc::ioctl(fd, libc::SIOCSIFFLAGS as _, &raw mut lo);
+        let e = io::Error::last_os_error();
+        libc::close(fd);
+        if rc != 0 {
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+fn put(path: &std::ffi::CStr, data: &[u8]) -> io::Result<()> {
+    // SAFETY: a valid C string and a buffer of the given length; the
+    // descriptor is closed on every path.
+    unsafe {
+        let fd = libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let n = libc::write(fd, data.as_ptr().cast(), data.len());
+        let e = io::Error::last_os_error();
+        libc::close(fd);
+        if n != data.len() as isize {
+            return Err(e);
+        }
+    }
+    Ok(())
+}

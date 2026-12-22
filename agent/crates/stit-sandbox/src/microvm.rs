@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::errno::Actual;
 use crate::probe::ProbeResult;
-use crate::profile::{Env, Probe, Profile, User, REQ_LANDLOCK_NET};
+use crate::profile::{Env, Probe, Profile, User, REQ_LANDLOCK_NET, REQ_PRIVATE_NETWORK};
 use crate::strict;
 
 pub const REQ_MICROVM: &str = "microvm";
@@ -123,7 +123,7 @@ pub fn inner_profile(
 ) -> Profile {
     let mut p = profile.clone();
     p.require
-        .retain(|r| r != REQ_MICROVM && r != REQ_LANDLOCK_NET);
+        .retain(|r| r != REQ_MICROVM && r != REQ_LANDLOCK_NET && r != REQ_PRIVATE_NETWORK);
     p.net = None;
     p.user = p.user.or(fallback);
     p.env = Some(Env {

@@ -545,6 +545,82 @@ fn a_net_only_profile_runs_the_workload_and_denies_unlisted_connects() {
     assert_eq!(result(&r.json(), "connect")["errno"], "EACCES");
 }
 
+/// Landlock filters TCP only. A network of its own also ends UDP, services on
+/// the host's loopback and abstract Unix sockets; a socket with a path stays
+/// the one way in and out.
+#[test]
+fn a_private_network_leads_nowhere() {
+    require!(detect().private_network, "a network namespace");
+    let python = "/usr/bin/python3";
+    require!(std::path::Path::new(python).exists(), "python3");
+    let dir = Scratch::new("private-net");
+    let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+    let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    udp.set_read_timeout(Some(std::time::Duration::from_millis(300)))
+        .unwrap();
+    let path = dir.str("door.sock");
+    let _door = UnixListener::bind(&path).unwrap();
+    let name = format!("stit-test-{}", std::process::id());
+    let hidden =
+        <std::os::unix::net::SocketAddr as std::os::linux::net::SocketAddrExt>::from_abstract_name(
+            &name,
+        )
+        .unwrap();
+    let _hidden = UnixListener::bind_addr(&hidden).unwrap();
+    let script = dir.write(
+        "try.py",
+        &format!(
+            r#"
+import os, socket
+def attempt(name, f):
+    try: f(); print(name, "yes")
+    except OSError: print(name, "no")
+def tcp(a): return lambda: socket.create_connection(a, 2).close()
+def unix(a): return lambda: socket.socket(socket.AF_UNIX).connect(a)
+def udp(a): return lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"secret", a)
+def own():
+    s = socket.create_server(("127.0.0.1", 0)); socket.create_connection(s.getsockname(), 2).close()
+print([n for _, n in socket.if_nameindex()])
+attempt("host tcp", tcp(("127.0.0.1", {tcp})))
+udp(("127.0.0.1", {udp}))()
+attempt("outside udp", udp(("192.0.2.1", 53)))
+attempt("abstract", unix("\0{name}"))
+attempt("door", unix("{path}"))
+attempt("own loopback", own)
+status = dict(l.split(":\t", 1) for l in open("/proc/self/status").read().splitlines() if ":\t" in l)
+print("account", os.getuid(), "capabilities", int(status["CapEff"], 16) if os.getuid() else 0)
+"#,
+            tcp = tcp.local_addr().unwrap().port(),
+            udp = udp.local_addr().unwrap().port(),
+        ),
+    );
+    let command = [python, script.to_str().unwrap()];
+    let open = dir.write(
+        "open.json",
+        r#"{"workload":"w","require":["no_new_privs"]}"#,
+    );
+    let r = run(&open, &command, &[]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    for line in ["host tcp yes", "abstract yes", "door yes"] {
+        assert!(r.stdout.contains(line), "control: {}", r.stdout);
+    }
+    let mut buf = [0u8; 16];
+    assert_eq!(udp.recv(&mut buf).unwrap(), 6, "control: UDP arrives");
+
+    let closed = dir.write(
+        "closed.json",
+        r#"{"workload":"w","require":["no_new_privs","private_network"]}"#,
+    );
+    let r = run(&closed, &command, &[]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    let uid = detect().euid.unwrap();
+    assert_eq!(
+        r.stdout,
+        format!("['lo']\nhost tcp no\noutside udp no\nabstract no\ndoor yes\nown loopback yes\naccount {uid} capabilities 0\n")
+    );
+    assert!(udp.recv(&mut buf).is_err(), "UDP left the network");
+}
+
 #[test]
 fn pathname_unix_sockets_are_reported_truthfully() {
     // Landlock before ABI 9 does not mediate connect(2) to pathname sockets,

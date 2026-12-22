@@ -56,6 +56,15 @@ jobs:
             | jq -r 'select(.executable != null and .target.name == "jobs") | .executable')
           sudo "$bin" --nocapture --test-threads=1 2>&1 | tee jobs.log
           if grep -q SKIP jobs.log; then echo "the job queue was not tested"; exit 1; fi
+      # An ordinary account may not make one on this distribution.
+      - name: A network of the workload's own (root)
+        working-directory: agent
+        run: |
+          set -o pipefail
+          bin=$(cargo test -p stit-sandbox --test linux_enforcement --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .target.name == "linux_enforcement") | .executable')
+          sudo "$bin" --nocapture a_private_network 2>&1 | tee network.log
+          if grep -q SKIP network.log; then echo "the private network was not tested"; exit 1; fi
       # The independent network layer: real nftables, as root.
       - name: Network layer (root, nftables)
         working-directory: agent

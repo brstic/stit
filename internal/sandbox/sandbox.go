@@ -165,7 +165,11 @@ func SystemdUnit(w *policy.Workload, execStart string, targets []EgressTarget) s
 	line("Description=STIT contained workload %s", w.Metadata.Name)
 	line("")
 	line("[Service]")
-	if w.Spec.Profile != "compatible" {
+	if w.PrivateNetwork() {
+		// systemd goes on without a network namespace where the kernel or a
+		// container denies it one.
+		line("ExecStartPre=+/usr/bin/unshare --net /bin/true")
+	} else if w.Spec.Profile != "compatible" {
 		// Such a systemd (Ubuntu 24.04 has one) accepts SocketBindDeny= and
 		// does nothing with it. A profile that is not in force must not look
 		// as if it were.
@@ -209,6 +213,10 @@ func SystemdUnit(w *policy.Workload, execStart string, targets []EgressTarget) s
 		line("PrivateTmp=yes")
 	}
 	line("PrivateDevices=yes")
+	if w.PrivateNetwork() {
+		line("# Loopback only; reached over Unix sockets in the writable directories.")
+		line("PrivateNetwork=yes")
+	}
 	line("ProtectKernelTunables=yes")
 	line("ProtectKernelModules=yes")
 	line("ProtectKernelLogs=yes")

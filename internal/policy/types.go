@@ -9,6 +9,8 @@
 package policy
 
 import (
+	"slices"
+
 	"github.com/brstic/stit/internal/schema"
 )
 
@@ -132,6 +134,12 @@ type Sandbox struct {
 	AllowJIT    bool          `yaml:"allowJit,omitempty" json:"allowJit,omitempty"`
 	EnvAllow    []string      `yaml:"envAllow,omitempty" json:"envAllow,omitempty"`
 	Require     []string      `yaml:"require,omitempty" json:"require,omitempty"`
+}
+
+// PrivateNetwork reports whether the workload gets a network of its own that
+// has nothing but a loopback interface. It is reached over Unix sockets.
+func (w *Workload) PrivateNetwork() bool {
+	return slices.Contains(w.Spec.Sandbox.Require, "private_network")
 }
 
 // SandboxUser is the dedicated account the workload runs as.

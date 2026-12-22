@@ -13,7 +13,7 @@
 
 use crate::profile::{
     Fs, Limits, Net, Profile, REQ_LANDLOCK, REQ_LANDLOCK_NET, REQ_NO_EXEC_MEMORY, REQ_NO_NEW_PRIVS,
-    REQ_RLIMITS, REQ_SECCOMP, REQ_USER, REQ_USER_ALIAS,
+    REQ_PRIVATE_NETWORK, REQ_RLIMITS, REQ_SECCOMP, REQ_USER, REQ_USER_ALIAS,
 };
 use crate::syscalls::{Arch, Lookup};
 
@@ -37,6 +37,8 @@ pub struct HostCaps {
     pub rlimits: bool,
     /// Identity switching (`setresuid`/`setresgid`/`setgroups`) is available.
     pub user_switch: bool,
+    /// This process can make a network namespace.
+    pub private_network: bool,
     /// Effective ids of the launcher, when known.
     pub euid: Option<u32>,
     pub egid: Option<u32>,
@@ -53,6 +55,7 @@ impl HostCaps {
             arch: None,
             rlimits: false,
             user_switch: false,
+            private_network: false,
             euid: None,
             egid: None,
         }
@@ -71,6 +74,8 @@ pub struct LandlockPlan {
 /// reported, so a weaker sandbox is never silent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Plan {
+    /// Start in a network with nothing but its own loopback.
+    pub private_network: bool,
     /// Switch to this uid/gid (launcher is root).
     pub switch_user: Option<(u32, u32)>,
     pub rlimits: Option<Limits>,
@@ -109,6 +114,9 @@ impl Plan {
     /// Names of the mechanisms that will be applied, in application order.
     pub fn applied(&self) -> Vec<&'static str> {
         let mut out = Vec::new();
+        if self.private_network {
+            out.push(REQ_PRIVATE_NETWORK);
+        }
         if self.switch_user.is_some() {
             out.push(REQ_USER);
         }
@@ -136,7 +144,8 @@ impl Plan {
     }
 }
 
-const KNOWN_TOKENS: [&str; 8] = [
+const KNOWN_TOKENS: [&str; 9] = [
+    REQ_PRIVATE_NETWORK,
     REQ_USER,
     REQ_USER_ALIAS,
     REQ_RLIMITS,
@@ -157,6 +166,16 @@ pub fn resolve(profile: &Profile, caps: &HostCaps) -> Plan {
         }
     }
     let mut plan = Plan::default();
+
+    // 0. the network, while the launcher may still make one. It is only ever
+    // asked for by requiring it.
+    if profile.requires(REQ_PRIVATE_NETWORK) {
+        if caps.private_network {
+            plan.private_network = true;
+        } else {
+            plan.missing.push(REQ_PRIVATE_NETWORK.into());
+        }
+    }
 
     // 1. identity
     if let Some(user) = profile.user {
@@ -275,6 +294,7 @@ mod tests {
             arch: Some(&X86_64),
             rlimits: true,
             user_switch: true,
+            private_network: true,
             euid: Some(euid),
             egid: Some(euid),
         }
@@ -313,6 +333,17 @@ mod tests {
             ]
         );
         assert!(plan.report().is_empty());
+    }
+
+    #[test]
+    fn a_private_network_is_made_or_nothing_starts() {
+        let p = profile(r#"{"require":["private_network"]}"#);
+        let mut caps = linux(4, 1000);
+        assert_eq!(resolve(&p, &caps).applied()[0], "private_network");
+        assert!(!resolve(&profile("{}"), &caps).private_network);
+        caps.private_network = false;
+        assert_eq!(resolve(&p, &caps).missing, ["private_network"]);
+        assert!(resolve(&profile("{}"), &caps).active());
     }
 
     #[test]

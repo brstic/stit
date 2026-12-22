@@ -1,5 +1,5 @@
 //! Applies a resolved [`Plan`] to the current process, in the order fixed by
-//! contracts §7.1: identity, resource limits, `no_new_privs`, executable
+//! contracts §7.1: network, identity, resource limits, `no_new_privs`, executable
 //! memory, Landlock, seccomp. (Environment filtering happens at `execve`.)
 //!
 //! Every step either takes full effect or returns an error naming the
@@ -25,7 +25,8 @@ pub fn apply(plan: &Plan, exec_targets: &[PathBuf]) -> Result<Vec<String>, Apply
     use crate::bpf;
     use crate::elf;
     use crate::profile::{
-        REQ_LANDLOCK, REQ_NO_EXEC_MEMORY, REQ_NO_NEW_PRIVS, REQ_RLIMITS, REQ_SECCOMP, REQ_USER,
+        REQ_LANDLOCK, REQ_NO_EXEC_MEMORY, REQ_NO_NEW_PRIVS, REQ_PRIVATE_NETWORK, REQ_RLIMITS,
+        REQ_SECCOMP, REQ_USER,
     };
     use crate::sys::linux::{self, Resource};
     use crate::syscalls;
@@ -33,6 +34,10 @@ pub fn apply(plan: &Plan, exec_targets: &[PathBuf]) -> Result<Vec<String>, Apply
 
     let fail = |mechanism: &'static str, detail: String| ApplyError { mechanism, detail };
     let mut notes = Vec::new();
+
+    if plan.private_network {
+        linux::own_network().map_err(|e| fail(REQ_PRIVATE_NETWORK, e.to_string()))?;
+    }
 
     if let Some((uid, gid)) = plan.switch_user {
         linux::switch_user(uid, gid)
@@ -138,6 +143,7 @@ pub fn detect() -> crate::plan::HostCaps {
             arch: crate::syscalls::native(),
             rlimits: true,
             user_switch: true,
+            private_network: linux::own_network_supported(),
             euid: Some(euid),
             egid: Some(egid),
         }

@@ -38,6 +38,7 @@ var KnownChecks = map[string]bool{
 var KnownMechanisms = map[string]bool{
 	"no_new_privs": true, "no_exec_memory": true, "rlimits": true, "landlock": true, "landlock_net": true,
 	"seccomp": true, "dedicated_user": true, "microvm": true,
+	"private_network": true,
 }
 
 // DefaultRequire lists the mechanisms each profile needs when the workload
@@ -461,6 +462,9 @@ func (c *compiler) workload(ref string, w *Workload) {
 	for _, m := range require {
 		if m == "microvm" && len(sb.ConnectTCP)+len(sb.BindTCP) > 0 {
 			c.err("microvm_no_network", ref, "a workload in its own virtual machine has no network; remove the TCP ports or choose the isolated profile")
+		}
+		if m == "private_network" && len(sb.ConnectTCP)+len(sb.BindTCP) > 0 {
+			c.err("private_network_no_ports", ref, "a private network leads nowhere; remove the TCP ports and use Unix sockets, or leave out private_network")
 		}
 	}
 	seenProbe := map[string]bool{}
@@ -946,6 +950,8 @@ func (c *compiler) cross() {
 	for _, name := range s.WorkloadNames() {
 		if _, ok := s.Egress[name]; !ok {
 			c.warn("no_egress_policy", KindWorkload+"/"+name, "no EgressPolicy: every new outbound connection is refused")
+		} else if s.Workloads[name].PrivateNetwork() && len(s.Egress[name].Spec.Allow) > 0 {
+			c.err("private_network_no_ports", KindEgressPolicy+"/"+s.Egress[name].Metadata.Name, "workload %s has a private network and reaches no destination", name)
 		}
 	}
 	for _, name := range s.ServiceNames() {

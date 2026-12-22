@@ -49,6 +49,12 @@ stit policy unit --tenant workshop --env production \
   > /etc/systemd/system/shop-web.service
 ```
 
+A workload that needs no network can say so with `private_network` in
+`sandbox.require`: it then has only a loopback of its own and is reached over a
+Unix socket in one of its writable directories (`--php-fpm --socket PATH` for
+PHP-FPM). With no ports to restrict, the `isolated` profile then also starts under
+a systemd that cannot restrict them, such as the one of Ubuntu 24.04.
+
 `limits.logMiB` gives the application a journal of its own of that size. Its
 settings are a second file; without it the unit refuses to start:
 

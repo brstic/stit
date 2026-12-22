@@ -148,6 +148,49 @@ alone -p AppArmorProfile=stit-shop-web /usr/bin/python3 -I -S /srv/shop/code/alo
 [ "$(grep ': yes' "$work/with")" = "$(printf 'write uploads: yes\nread own code: yes\nconnect: yes')" ] || exit 1
 [ "$(grep -c ': no' "$work/with")" = 5 ] || exit 1
 
+echo "== a private network"
+# Without ports to restrict, the isolated profile runs on every systemd.
+mkdir "$work/alone"
+cat > "$work/alone/worker.yaml" <<'YAML'
+apiVersion: stit/v1
+kind: Workload
+metadata: {tenant: workshop, environment: production, name: shop-web}
+spec:
+  owner: shop-team
+  site: belgrade-dc
+  runtime: native
+  profile: isolated
+  imageDigest: sha256:aa11bb22cc33dd44ee55ff660718293a4b5c6d7e8f90a1b2c3d4e5f60718293a
+  sandbox:
+    require: [no_new_privs, rlimits, landlock, seccomp, private_network]
+    user: {uid: 2001, gid: 2001}
+    readOnly: [/usr, /lib, /lib64, /bin, /etc/ld.so.cache, /srv/shop/code]
+    readWrite: [/srv/shop/uploads]
+    execute: [/usr/bin/python3]
+    limits: {memoryMiB: 256, maxProcesses: 16}
+YAML
+cat > /srv/shop/code/alone_net.py <<'PY'
+import os, socket
+names = [l.split(":")[0].strip() for l in open("/proc/self/net/dev") if ":" in l]
+assert names == ["lo"], names
+for a in ("127.0.0.1", "10.0.5.10"):
+    try: socket.create_connection((a, 8443), 2); raise SystemExit("reached " + a)
+    except OSError as e: print(a, "refused", e)
+try: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("10.0.5.10", 53)); raise SystemExit("UDP leaves")
+except OSError as e: print("UDP refused", e)
+s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.bind("/srv/shop/uploads/in.sock"); os.chmod("/srv/shop/uploads/in.sock", 0o666); s.listen()
+c, _ = s.accept(); c.sendall(b"served over " + c.recv(64))
+PY
+curl -s -o /dev/null --max-time 3 http://10.0.5.10:8443/ || { echo "the comparison proves nothing"; exit 1; }
+"$stit" policy unit --tenant workshop --env production --exec "/usr/bin/python3 /srv/shop/code/alone_net.py" shop-web "$work/alone" > /etc/systemd/system/shop-alone.service
+systemctl daemon-reload
+systemctl start shop-alone.service
+for _ in $(seq 50); do [ -S /srv/shop/uploads/in.sock ] && break; sleep 0.1; done
+answer=$(python3 -c 'import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect("/srv/shop/uploads/in.sock"); s.sendall(b"a Unix socket"); print(s.recv(64).decode())') || true
+journalctl -u shop-alone --no-pager -o cat | tail -8
+[ "$answer" = "served over a Unix socket" ] || { echo "no answer over the socket: $answer"; exit 1; }
+rm -f /srv/shop/uploads/in.sock
+
 echo "== the log limit"
 cp "$work"/policy/10-workloads.yaml "$work/workloads"
 sed -i '/name: shop-web}/,/^---/s/logMiB: 100}/logMiB: 16}/' "$work"/policy/*.yaml

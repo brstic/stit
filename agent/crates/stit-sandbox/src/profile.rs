@@ -23,6 +23,8 @@ pub const REQ_LANDLOCK: &str = "landlock";
 pub const REQ_LANDLOCK_NET: &str = "landlock_net";
 pub const REQ_SECCOMP: &str = "seccomp";
 pub const REQ_NO_EXEC_MEMORY: &str = "no_exec_memory";
+/// A network of the workload's own that leads nowhere: loopback only.
+pub const REQ_PRIVATE_NETWORK: &str = "private_network";
 
 fn is_zero(n: &u64) -> bool {
     *n == 0
@@ -196,11 +198,13 @@ impl Profile {
     /// section under a plain `landlock` requirement is enforced where the
     /// kernel can and reported where it cannot, without blocking.)
     pub fn requires_net(&self) -> bool {
-        let lists_ports = self
-            .net
+        self.requires(REQ_LANDLOCK_NET) || (self.requires(REQ_LANDLOCK) && self.lists_ports())
+    }
+
+    fn lists_ports(&self) -> bool {
+        self.net
             .as_ref()
-            .is_some_and(|n| !n.connect_tcp_ports.is_empty() || !n.bind_tcp_ports.is_empty());
-        self.requires(REQ_LANDLOCK_NET) || (self.requires(REQ_LANDLOCK) && lists_ports)
+            .is_some_and(|n| !n.connect_tcp_ports.is_empty() || !n.bind_tcp_ports.is_empty())
     }
 
     /// Rejects profiles that cannot mean what they say.
@@ -271,6 +275,11 @@ impl Profile {
             self.deny_executable_memory,
             "\"denyExecutableMemory\"",
         )?;
+        if self.requires(REQ_PRIVATE_NETWORK) && self.lists_ports() {
+            return Err(format!(
+                "require lists {REQ_PRIVATE_NETWORK:?}, which leads nowhere, and \"net\" lists ports"
+            ));
+        }
         Ok(())
     }
 
@@ -534,6 +543,10 @@ mod tests {
             (r#"{"require":["landlock_net"],"fs":{}}"#, "\"net\" section"),
             (r#"{"require":["seccomp"]}"#, "\"seccomp\" section"),
             (r#"{"require":["no_exec_memory"]}"#, "denyExecutableMemory"),
+            (
+                r#"{"require":["private_network"],"net":{"bindTcpPorts":[80]}}"#,
+                "leads nowhere",
+            ),
         ] {
             let err = Profile::parse(doc.as_bytes()).unwrap_err();
             assert!(err.contains(needle), "{doc}: {err}");
