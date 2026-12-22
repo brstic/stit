@@ -159,3 +159,34 @@ long each took. The tests in this repository do these on one machine
 (`TestReplacingAGrantKey`, `TestRevokingAGrantKeyCutsItsFlows`,
 `TestT15ZoneOutageAccess`, `TestDatabaseFailoverLosesNothingConfirmed`); they do
 not tell how fast your people are. The new trust domain has no test.
+
+## The router of a site
+
+The connectors are the way in only if there is no other. On a Linux router
+between the segments of a site:
+
+```sh
+stit policy firewall --tenant workshop --env production --site belgrade-dc \
+  --connector 10.0.8.10 --connector 10.0.8.11 \
+  --out 192.0.2.10:7444 --out 192.0.2.20:7444 --out 192.0.2.5:8444 \
+  --host shop-web=10.0.3.21 policy/ > stit-site.nft
+nft -c -f stit-site.nft && nft -f stit-site.nft
+```
+
+`--out` names every relay and the control plane, as an address and a port.
+Read what the command says about workloads without a `--host`: they will be
+refused.
+
+- Load the file at boot too, after the router's other rules, and write it again
+  after every release that adds a service or changes a destination. Loading
+  replaces the earlier version at once.
+- Connections open at that moment stay open. `conntrack -D -p tcp --dport 5432`
+  ends those to a database, for example.
+- The router does not see traffic within a segment. Put the services in one
+  without other machines, or have the host agent and the hosts' own rules close
+  it there.
+- Only the listed services and the connectors are concerned. Other traffic is
+  decided by the router's other rules; administer a connector from its console,
+  since nobody can connect to it afterwards.
+- `nft list chain inet stit_site_belgrade_dc refuse` counts the refusals; the log
+  has them under `stit-site-deny`, at most ten a second.
