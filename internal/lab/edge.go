@@ -62,10 +62,11 @@ func (l *Lab) StartGateway(name string, backends map[string]gateway.Backend, sec
 		return nil, err
 	}
 	e.Addr = raw.Addr().String()
-	srv := &http.Server{Handler: e.Gateway, ConnContext: gateway.ConnContext, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
+	srv := &http.Server{Handler: e.Gateway, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
 		ErrorLog: slog.NewLogLogger(l.Log.Handler(), slog.LevelDebug)}
+	gateway.Configure(srv)
 	// TLS first, then the strict framing check on what the client really sent.
-	go srv.Serve(&gateway.Listener{Listener: tls.NewListener(raw, identity.ServerTLS(leaf.TLS, l.CA.Pool(), false, "http/1.1")), MaxHeaderBytes: 16 << 10, MaxConns: 1024})
+	go srv.Serve(&gateway.Listener{Listener: tls.NewListener(raw, identity.ServerTLS(leaf.TLS, l.CA.Pool(), false, "h2", "http/1.1")), MaxHeaderBytes: 16 << 10, MaxConns: 1024})
 	l.closers = append(l.closers, func() { srv.Close() })
 	return e, nil
 }

@@ -187,9 +187,7 @@ func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *s
 			return err
 		}
 		cert.Log = log
-		// HTTP/1.1 only: the strict listener is the judge of where a
-		// request starts and ends, and it judges HTTP/1.1 bytes.
-		ln = tls.NewListener(raw, &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"},
+		ln = tls.NewListener(raw, &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"},
 			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cert.Get(), nil }})
 	} else if len(gw.TrustedProxies) == 0 && !config.IsLoopback(cfg.Listen) {
 		return errors.New("listen: without tls the gateway must sit behind a TLS terminating proxy listed in trustedProxies")
@@ -200,12 +198,12 @@ func Gateway(ctx context.Context, cfg *config.Gateway, env config.Getenv, log *s
 	// The public side never continues a trace an outside caller sends.
 	tracer := newTracer("stit-gateway", cfg.Tracing, true)
 	defer tracer.Close()
-	g.Serve("public", &http.Server{
-		Handler: tracer.Middleware(gw), ConnContext: gateway.ConnContext,
+	srv := &http.Server{
+		Handler:           tracer.Middleware(gw),
 		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: cfg.MaxHeaderBytes,
-		// The strict listener speaks HTTP/1.1 on every connection.
-		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
-	}, &gateway.Listener{Listener: ln, MaxHeaderBytes: cfg.MaxHeaderBytes, MaxConns: cfg.MaxConns})
+	}
+	gateway.Configure(srv)
+	g.Serve("public", srv, &gateway.Listener{Listener: ln, MaxHeaderBytes: cfg.MaxHeaderBytes, MaxConns: cfg.MaxConns})
 	if err := g.ServeHealth(cfg.Health, &Health{Ready: pt.ready, Stats: withTraceStats(tracer, gw.Stats)}); err != nil {
 		return err
 	}

@@ -263,6 +263,28 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		x.refuse(status, code, "the request is not unambiguous HTTP/1.1")
 		return
 	}
+	if sc := http2Conn(r); sc != nil {
+		release, ok := sc.takeStream()
+		if !ok {
+			w.Header().Set("Retry-After", "1")
+			x.path = ""
+			x.refuse(http.StatusServiceUnavailable, "too_many_requests_open", "the gateway has no place for another request")
+			return
+		}
+		defer release()
+		if err := checkStream(r, sc.l.MaxHeaderBytes); err != nil {
+			var he *HeadError
+			errors.As(err, &he)
+			status := headStatus[he.Code]
+			if status == 0 {
+				status = http.StatusBadRequest
+			}
+			w.Header().Set("Connection", "close")
+			x.path = ""
+			x.refuse(status, he.Code, "the request is not unambiguous")
+			return
+		}
+	}
 	// A request that asks for another protocol leaves the connection in a
 	// state only that protocol defines; unless the upgrade happens, the
 	// connection ends with this response.

@@ -170,7 +170,7 @@ given here.
 | Upload to quarantine, archive limits, approval for publication | implemented | [quarantine.go](../internal/gateway/quarantine.go); `TestUploadsGoToQuarantine`, `TestArchiveExpansionIsMeasured` |
 | Without local authorisation: private routes are refused, only the static profile remains | implemented | The `policy_expired` branch in `ServeHTTP`; `TestStaticContentAndExpiredPolicy` |
 | Limits on response size and structure | implemented | `maxResponseBytes` and the response schema; `TestResponsesAreBounded` |
-| HTTP/2 and HTTP/3 on the public side | not implemented | `CheckHead` accepts only `HTTP/1.1`; ALPN is `http/1.1` |
+| HTTP/2 and HTTP/3 on the public side | partial | HTTP/2 over TLS: every request is written as the HTTP/1.1 head it stands for and judged by the same `CheckHead` ([http2.go](../internal/gateway/http2.go)), and requests open at the same time count against the connection limit; `TestHTTP2IsJudgedLikeHTTP1` (raw frames), `TestTheChosenProtocolIsTheOneSpoken`, `TestStreamsCountAgainstTheConnectionLimit`. WebSocket stays on HTTP/1.1. HTTP/3 does not exist |
 
 ## §5 What happens after an application is taken over
 
@@ -514,8 +514,9 @@ specification proposes:
   and the proof of key possession. HTTP/2 and mTLS apply on the connector →
   relay side. See [ADR 0003](adr/0003-reverse-tunnel.md) and
   [ADR 0004](adr/0004-proof-of-possession-grants.md).
-- **Public HTTP.** HTTP/1.1 only; an HTTP/2 attempt is refused with the code
-  `unsupported_http_version`.
+- **Public HTTP.** HTTP/1.1, and HTTP/2 where the gateway ends TLS itself. HTTP/2
+  in clear text is refused with the code `unsupported_http_version`. There is no
+  HTTP/3.
 - **The "ephemeral" profile.** In the policy it is called `ephemeral`. The
   machine has no network at all, so such a workload cannot list TCP ports.
 - **Field name at release.** The specification says "expected revision"; the

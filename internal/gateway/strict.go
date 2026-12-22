@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // HeadError is a refusal of a raw request head.
@@ -277,6 +279,10 @@ func framingOf(head []byte) framing {
 // A refused head is replaced by a marker request that only this listener can
 // produce; the gateway answers it with the refusal and closes the connection.
 // This keeps responses on a connection in order.
+//
+// A TLS connection on which the client chose HTTP/2 is passed on to the HTTP/2
+// server once its preface is seen; its requests are judged one by one by
+// checkStream.
 type Listener struct {
 	net.Listener
 	MaxHeaderBytes int
@@ -319,7 +325,9 @@ func (l *Listener) Accept() (net.Conn, error) {
 }
 
 const (
-	stHead = iota
+	stStart = iota
+	stPreface
+	stHead
 	stBody
 	stChunkSize
 	stChunkData
@@ -339,6 +347,9 @@ type strictConn struct {
 	remain int64
 	err    error
 	closed sync.Once
+
+	http2   bool
+	streams atomic.Int64
 }
 
 const rejectPrefix = "/.stit-rejected/"
@@ -361,6 +372,18 @@ func (c *strictConn) Read(p []byte) (int, error) {
 		}
 		if c.state == stDead {
 			return 0, c.err
+		}
+		if c.state == stStart {
+			c.state = stHead
+			if t, ok := c.Conn.(*tls.Conn); ok {
+				if err := t.Handshake(); err != nil {
+					c.state, c.err = stDead, err
+					return 0, err
+				}
+				if t.ConnectionState().NegotiatedProtocol == "h2" {
+					c.state = stPreface
+				}
+			}
 		}
 		if c.state == stOpaque {
 			if len(c.raw) > 0 {
@@ -385,6 +408,17 @@ func (c *strictConn) Read(p []byte) (int, error) {
 // step examines c.raw and reports whether it made progress.
 func (c *strictConn) step() bool {
 	switch c.state {
+	case stPreface:
+		// Anything else would reach the HTTP/1.1 parser unchecked.
+		n := min(len(c.raw), len(http2Preface))
+		if string(c.raw[:n]) != http2Preface[:n] {
+			return c.fail()
+		}
+		if n < len(http2Preface) {
+			return false
+		}
+		c.http2, c.state = true, stOpaque
+		return true
 	case stHead:
 		i := bytes.Index(c.raw, []byte("\r\n\r\n"))
 		if i < 0 {

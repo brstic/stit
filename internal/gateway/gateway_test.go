@@ -181,7 +181,8 @@ func newLab(t *testing.T, edit func(src string) string) *lab {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: l.gw, ConnContext: ConnContext, ReadHeaderTimeout: 500 * time.Millisecond, IdleTimeout: 2 * time.Second}
+	srv := &http.Server{Handler: l.gw, ReadHeaderTimeout: 500 * time.Millisecond, IdleTimeout: 2 * time.Second}
+	Configure(srv)
 	go srv.Serve(&Listener{Listener: ln, MaxHeaderBytes: 4096, MaxConns: 64})
 	t.Cleanup(func() { srv.Close() })
 	l.addr = ln.Addr().String()
