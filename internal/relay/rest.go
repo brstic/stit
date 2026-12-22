@@ -18,6 +18,15 @@ type watched struct {
 	eof   bool // the user ended their direction; a Close says nothing then
 	once  sync.Once
 	ended chan struct{}
+
+	// finished says that nothing more of the body will be sent. After a
+	// clean end on both sides everything has been, END_STREAM included.
+	finished chan struct{}
+	last     sync.Once
+}
+
+func watch(body io.ReadCloser) *watched {
+	return &watched{ReadCloser: body, ended: make(chan struct{}), finished: make(chan struct{})}
 }
 
 func (w *watched) Read(p []byte) (int, error) {
@@ -37,6 +46,7 @@ func (w *watched) Close() error {
 	if !eof {
 		w.once.Do(func() { close(w.ended) })
 	}
+	w.last.Do(func() { close(w.finished) })
 	return w.ReadCloser.Close()
 }
 

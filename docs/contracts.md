@@ -406,14 +406,28 @@ The client never supplies a destination. Once established:
 
 ### 6.3 Client → relay
 
-TLS 1.3, ALPN `http/1.1`. The client presents a self-signed
+TLS 1.3, ALPN `h2` or `http/1.1`. The client presents a self-signed
 certificate of the Ed25519 key its grant is bound to. Nothing in it is believed
 but the key: the relay requires its thumbprint to equal `cnf.jkt` (after the
 checks of the grant and the proof), so a grant and a proof caught on the way
 open nothing on another connection. `clients.allowKeyless: true` admits clients
 without a certificate while old ones are replaced. The client verifies the
 relay's chain to the pinned CA and a `spiffe://<trust-domain>/relay/…` URI
-SAN. One TLS connection carries one flow:
+SAN.
+
+Over **HTTP/2** every flow is a stream (RFC 9113 §8.5), up to 100 on one
+connection: `:method = CONNECT`, `:authority = <service>:443`, `stit-grant` and
+`stit-proof`. All of them need grants of the key the connection was made with.
+The relay takes no data before it has answered 200 (its initial window is 0),
+and a stream whose request is still being decided counts as open also after a
+reset. `END_STREAM` ends one direction and leaves the other open; a forced end is
+`RST_STREAM` with `CANCEL`. Streams that would be too many are refused with
+`REFUSED_STREAM`, and the client opens another connection. A connection that takes
+no data for 30 s is ended with all its flows. `stit connect` closes a connection
+with its last flow, and opens a new one for the next flow when the old one does
+not answer a `PING` within 3 s.
+
+Over **HTTP/1.1** one TLS connection carries one flow:
 
 ```
 CONNECT <service>:443 HTTP/1.1
@@ -423,8 +437,8 @@ Stit-Proof: <proof, audience = the grant's aud>
 
 ```
 
-The listener speaks HTTP/1.1 only (HTTP/2 is switched off on it), so the
-half-close of a flow is the TLS `close_notify`. `<service>` must match
+The half-close of such a flow is the TLS `close_notify`. In both, `<service>`
+must match
 `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?`, the port must be `443`, and each of the
 two headers must appear exactly once. The request head is limited to 32 KiB.
 
@@ -436,12 +450,14 @@ connector of the grant's tenant, environment and site, preferring those whose
 last hello reports the service available and spreading flows between them, and
 forwards the CONNECT of §6.2 with a new `stit-flow` id.
 
-Success: `HTTP/1.1 200 Connection Established` with a `Stit-Flow` header, then
-raw bytes both ways. A clean end of the service's side is passed on as
-`close_notify`; a forced end (revocation, expiry, lost lease) closes the
-connection abruptly, so the client can tell the two apart.
+Success: status 200 (`HTTP/1.1 200 Connection Established`) with a `Stit-Flow`
+header, then raw bytes both ways. A clean end of the service's side is passed on as
+`END_STREAM` or `close_notify`; a forced end (revocation, expiry, lost lease) as a
+reset of the stream or of the TCP connection, so the client can tell the two
+apart.
 
-Refusal: a status, `Stit-Reason`, `Connection: close`, no body.
+Refusal: a status, `Stit-Reason`, no body; over HTTP/1.1 also
+`Connection: close`.
 
 | Status | `Stit-Reason` | Raised by |
 |---|---|---|

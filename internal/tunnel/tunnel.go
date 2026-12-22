@@ -9,14 +9,17 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/brstic/stit/internal/grant"
+	"github.com/brstic/stit/internal/h2connect"
 	"github.com/brstic/stit/internal/identity"
 )
 
@@ -28,7 +31,8 @@ type Refused struct {
 
 func (e *Refused) Error() string { return fmt.Sprintf("tunnel: refused (%d %s)", e.Status, e.Reason) }
 
-// Dialer opens flows through one relay.
+// Dialer opens flows through one relay. Flows of one key share a connection
+// while there is one, if the relay speaks HTTP/2.
 type Dialer struct {
 	// Relay is host:port of the relay's client listener.
 	Relay string
@@ -39,13 +43,23 @@ type Dialer struct {
 	Timeout time.Duration
 	// Clock stamps proofs.
 	Clock func() time.Time
+	// HTTP1 keeps to HTTP/1.1, with a connection for every flow.
+	HTTP1 bool
+
+	mu     sync.Mutex
+	shared map[string]*h2connect.Conn // by public key
 }
 
 // Conn is an open flow. CloseWrite ends the user's direction only.
 type Conn struct {
-	*tls.Conn
-	r    *bufio.Reader
+	duplex
+	r    io.Reader
 	Flow string
+}
+
+type duplex interface {
+	net.Conn
+	CloseWrite() error
 }
 
 func (c *Conn) Read(p []byte) (int, error) { return c.r.Read(p) }
@@ -80,6 +94,26 @@ func (d *Dialer) Dial(ctx context.Context, service, grantCompact, audience strin
 	if err != nil {
 		return nil, err
 	}
+	headers := http.Header{"Stit-Grant": {grantCompact}, "Stit-Proof": {proof}}
+	d.mu.Lock()
+	known := d.shared[string(key.Public().(ed25519.PublicKey))]
+	d.mu.Unlock()
+	if known != nil && !known.Alive(aliveWait) {
+		// Its flows may recover; new ones do not wait for that.
+		d.forget(string(key.Public().(ed25519.PublicKey)), known)
+		known = nil
+	}
+	if known != nil {
+		c, err := open(ctx, known, service, headers)
+		if !errors.Is(err, h2connect.ErrUnavailable) && !errors.Is(err, io.ErrUnexpectedEOF) {
+			return c, err
+		}
+		// Full or gone: another connection, and a proof not used before.
+		if proof, err = grant.Prove(grantCompact, audience, key, now); err != nil {
+			return nil, err
+		}
+		headers.Set("Stit-Proof", proof)
+	}
 	var nd net.Dialer
 	raw, err := nd.DialContext(ctx, "tcp", d.Relay)
 	if err != nil {
@@ -90,12 +124,42 @@ func (d *Dialer) Dial(ctx context.Context, service, grantCompact, audience strin
 		raw.Close()
 		return nil, err
 	}
-	tc := tls.Client(raw, identity.ClientTLS(cert, d.Pool, d.TrustDomain, identity.RoleRelay, "", "http/1.1"))
+	protocols := []string{"h2", "http/1.1"}
+	if d.HTTP1 {
+		protocols = protocols[1:]
+	}
+	tc := tls.Client(raw, identity.ClientTLS(cert, d.Pool, d.TrustDomain, identity.RoleRelay, "", protocols...))
 	if err := tc.HandshakeContext(ctx); err != nil {
 		raw.Close()
 		return nil, err
 	}
 	deadline, _ := ctx.Deadline()
+	if tc.ConnectionState().NegotiatedProtocol == "h2" {
+		tc.SetWriteDeadline(deadline)
+		id := string(key.Public().(ed25519.PublicKey))
+		// Under the lock, so that a connection that ends at once is not
+		// remembered after it was forgotten.
+		d.mu.Lock()
+		var h *h2connect.Conn
+		h, err = h2connect.NewClient(tc, func() {
+			d.mu.Lock()
+			ended := h
+			d.mu.Unlock()
+			d.forget(id, ended)
+		})
+		if err != nil {
+			d.mu.Unlock()
+			tc.Close()
+			return nil, err
+		}
+		if d.shared == nil {
+			d.shared = map[string]*h2connect.Conn{}
+		}
+		d.shared[id] = h
+		d.mu.Unlock()
+		// Without a flow the connection ends by itself.
+		return open(ctx, h, service, headers)
+	}
 	tc.SetDeadline(deadline)
 	if _, err := io.WriteString(tc, "CONNECT "+service+":443 HTTP/1.1\r\nHost: "+service+":443\r\nStit-Grant: "+grantCompact+"\r\nStit-Proof: "+proof+"\r\n\r\n"); err != nil {
 		tc.Close()
@@ -112,5 +176,28 @@ func (d *Dialer) Dial(ctx context.Context, service, grantCompact, audience strin
 		return nil, &Refused{Status: resp.StatusCode, Reason: resp.Header.Get("Stit-Reason")}
 	}
 	tc.SetDeadline(time.Time{})
-	return &Conn{Conn: tc, r: br, Flow: resp.Header.Get("Stit-Flow")}, nil
+	return &Conn{duplex: tc, r: br, Flow: resp.Header.Get("Stit-Flow")}, nil
+}
+
+// aliveWait bounds the check of a connection that has been silent.
+const aliveWait = 3 * time.Second
+
+// forget keeps new flows away from a connection.
+func (d *Dialer) forget(id string, h *h2connect.Conn) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.shared[id] == h {
+		delete(d.shared, id)
+	}
+}
+
+func open(ctx context.Context, h *h2connect.Conn, service string, headers http.Header) (*Conn, error) {
+	s, status, answer, err := h.Connect(ctx, service+":443", headers)
+	if err != nil {
+		return nil, err
+	}
+	if s == nil {
+		return nil, &Refused{Status: status, Reason: answer.Get("Stit-Reason")}
+	}
+	return &Conn{duplex: s, r: s, Flow: answer.Get("Stit-Flow")}, nil
 }

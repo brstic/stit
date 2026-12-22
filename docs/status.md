@@ -100,7 +100,7 @@ given here.
 | Specification item | Status | Evidence or reason |
 |---|---|---|
 | Public gateway: Envoy, ext_authz, xDS | implemented | The gateway is its own Go process ([internal/gateway](../internal/gateway/), `cmd/stit-gateway`). An organisation that keeps Envoy at the edge uses `stit-extauthz` ([extauthz/](../extauthz/), a separate module): ext_authz over gRPC (over HTTP from stit-gateway itself, contracts §11a) and xDS (ADS) with listener, routes, clusters and certificate rendered from the signed policy. Tested against a real Envoy in CI (`TestEnvoyWithTheGatewayAsExtAuthz`, `TestEnvoyOverGRPC`, `TestEnvoyConfiguredByXDS`) and against the decision engine (`TestRenderedRoutesAgreeWithTheEngine`) |
-| Private access: HTTP/2 CONNECT over TLS 1.3 with mTLS | partial | Connector → relay is TLS 1.3, mTLS and HTTP/2 CONNECT ([internal/relay](../internal/relay/relay.go)). Client → relay is TLS 1.3 and HTTP/1.1 `CONNECT`; the client proves the key of its grant in the handshake too, with a self-signed certificate the relay compares with the grant ([internal/tunnel](../internal/tunnel/tunnel.go), `TestTheConnectionIsBoundToTheKeyOfTheGrant`). What is missing is HTTP/2 on that side. HTTP/2 there would lose something: a Go handler cannot end its own direction and go on reading, so a service that closes first would cut what the user is still sending |
+| Private access: HTTP/2 CONNECT over TLS 1.3 with mTLS | implemented | Both legs are TLS 1.3 and HTTP/2 CONNECT. Connector → relay is mTLS with certificates of the CA ([internal/relay](../internal/relay/relay.go)). Client → relay has one stream for each flow ([internal/h2connect](../internal/h2connect), [internal/tunnel](../internal/tunnel/tunnel.go)); the client's certificate is self-signed and proves the key of its grant, which the relay compares with the grant (`TestTheConnectionIsBoundToTheKeyOfTheGrant`). Each direction of a flow ends by itself and a forced end is a reset, over HTTP/2 and over the HTTP/1.1 kept for older clients (`TestTheUsersSideSpeaksBothProtocols`). The HTTP/2 layer is our own; it is tested against the client and the server of `golang.org/x/net`, with malformed and abusive peers and by fuzzing (`FuzzServer`), but nobody outside has reviewed it |
 | Agent and connector in Rust, unprivileged process | implemented | [agent/crates](../agent/crates/); the agent has `#![forbid(unsafe_code)]` and opens only the connection to the control plane |
 | A separate minimal privileged helper | implemented | `stit-sandbox` is a separate binary that changes uid/gid when started as root. [stit-nethelper](../agent/crates/stit-agent/src/nethelper.rs) alone holds `CAP_NET_ADMIN`; see §11 below. The probes still need a root agent |
 | Control API in Go | implemented | [internal/control](../internal/control/server.go) |
@@ -509,9 +509,8 @@ specification proposes:
 - **Service identity.** Instead of SPIRE, an organisation CA with a SPIFFE URI
   SAN is used ([internal/identity](../internal/identity/)).
 - **Client → relay.** The specification states HTTP/2 CONNECT with mTLS. The
-  code uses TLS 1.3 and HTTP/1.1 `CONNECT <service>:443`, one flow per TLS
-  connection. The client's certificate is self-signed and only shows the key of
-  the grant. HTTP/2 applies on the connector → relay side. See [ADR 0003](adr/0003-reverse-tunnel.md) and
+  client's certificate is not issued by an authority: it is self-signed and only
+  shows the key of the grant. See [ADR 0003](adr/0003-reverse-tunnel.md) and
   [ADR 0004](adr/0004-proof-of-possession-grants.md).
 - **Public HTTP.** HTTP/1.1, and HTTP/2 where the gateway ends TLS itself. HTTP/2
   in clear text is refused with the code `unsupported_http_version`. There is no

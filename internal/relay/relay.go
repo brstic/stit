@@ -37,6 +37,7 @@ import (
 	"golang.org/x/net/http2"
 
 	"github.com/brstic/stit/internal/grant"
+	"github.com/brstic/stit/internal/h2connect"
 	"github.com/brstic/stit/internal/identity"
 	"github.com/brstic/stit/internal/jose"
 	"github.com/brstic/stit/internal/strictjson"
@@ -455,7 +456,7 @@ var serviceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // ClientTLS is the configuration of the listener users connect to.
 func (r *Relay) ClientTLS() *tls.Config {
-	cfg := identity.ServerTLS(r.Cert, r.Pool, false, "http/1.1")
+	cfg := identity.ServerTLS(r.Cert, r.Pool, false, "h2", "http/1.1")
 	// Asked for here and judged in serveClient, against the grant: no
 	// authority issues certificates to users.
 	cfg.ClientAuth = tls.RequestClientCert
@@ -464,14 +465,21 @@ func (r *Relay) ClientTLS() *tls.Config {
 
 // ServeClients serves user connections on a TLS listener until it is closed.
 func (r *Relay) ServeClients(ln net.Listener) error {
+	streams := &h2connect.Server{
+		MaxStreams: maxStreams, HeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute,
+		Handler: func(s *h2connect.Stream) { r.serveClient(&streamAnswer{s: s}, s.Request()) },
+	}
 	srv := &http.Server{
 		Handler:           http.HandlerFunc(r.serveClient),
 		ReadHeaderTimeout: 10 * time.Second,
 		MaxHeaderBytes:    32 << 10,
 		ErrorLog:          slog.NewLogLogger(r.log().Handler(), slog.LevelDebug),
-		// HTTP/1.1 only: one TLS connection carries one flow, and its
-		// half-close is the TLS close_notify.
-		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
+		// Over HTTP/1.1 one TLS connection carries one flow, and its
+		// half-close is the TLS close_notify. The HTTP/2 server of the
+		// library has no half-close at all.
+		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){
+			"h2": func(_ *http.Server, c *tls.Conn, _ http.Handler) { streams.Serve(c) },
+		},
 	}
 	r.mu.Lock()
 	if r.closed {
@@ -530,7 +538,9 @@ func (r *Relay) track(c net.Conn, add bool) bool {
 func (r *Relay) refuse(w http.ResponseWriter, status int, reason string) {
 	r.count("refused:" + reason)
 	w.Header().Set("Stit-Reason", reason)
-	w.Header().Set("Connection", "close")
+	if _, h2 := w.(*streamAnswer); !h2 {
+		w.Header().Set("Connection", "close")
+	}
 	w.Header().Set("Content-Length", "0")
 	w.WriteHeader(status)
 }
@@ -614,7 +624,7 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	pr, pw := io.Pipe()
-	sent := &watched{ReadCloser: pr, ended: make(chan struct{})}
+	sent := watch(pr)
 	up, _ := http.NewRequestWithContext(ctx, http.MethodConnect, "https://"+service+".stit.invalid:443", sent)
 	up.Header.Set("stit-service", service)
 	up.Header.Set("stit-grant", compact)
@@ -639,13 +649,7 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 		r.refuse(w, resp.StatusCode, reason)
 		return
 	}
-	hj, ok := w.(http.Hijacker)
-	if !ok {
-		pw.Close()
-		r.refuse(w, http.StatusInternalServerError, ReasonBadRequest)
-		return
-	}
-	conn, rw, err := hj.Hijack()
+	conn, from, err := accept(w, flow)
 	if err != nil {
 		pw.Close()
 		return
@@ -656,11 +660,6 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer r.track(conn, false)
-	conn.SetDeadline(time.Time{})
-	if _, err := io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\nStit-Flow: "+flow+"\r\n\r\n"); err != nil {
-		pw.Close()
-		return
-	}
 	r.count("flows")
 	r.log().Info("flow opened", "flow", flow, "service", service, "tenant", claims.Tenant, "subject", claims.Subject, "connector", c.id.Name)
 
@@ -672,7 +671,7 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 	go func() {
 		// User to service. The end of the user's stream becomes the end of
 		// the request body (END_STREAM), which the connector turns into FIN.
-		err := turns.copy(ctx, pw, rw.Reader)
+		err := turns.copy(ctx, pw, from)
 		if err != nil {
 			pw.CloseWithError(err)
 		} else {
@@ -680,8 +679,8 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 		}
 		close(done)
 	}()
-	// Service to user. A clean end is passed on as a TLS close_notify; a
-	// reset (revocation, expiry, lost lease) ends the connection abruptly,
+	// Service to user. A clean end is passed on as END_STREAM or as a TLS
+	// close_notify; a cut (revocation, expiry, lost lease) as a reset,
 	// so the user's side can tell the two apart.
 	received := &rest{body: resp.Body}
 	go func() {
@@ -690,20 +689,26 @@ func (r *Relay) serveClient(w http.ResponseWriter, req *http.Request) {
 			if received.take() != nil {
 				// Cut: also for a user who does not read.
 				cancel()
-				conn.Close()
+				cut(conn)
 			}
 		case <-ctx.Done():
 		}
 	}()
 	err = turns.copy(ctx, conn, received)
 	if err == nil {
-		if tc, ok := conn.(*tls.Conn); ok {
-			tc.CloseWrite()
-		}
+		conn.CloseWrite()
 		select {
 		case <-done:
 		case <-ctx.Done():
 		}
+		// Returning resets what is not sent yet, and the transport may still
+		// be waiting for the service to take the last bytes.
+		select {
+		case <-sent.finished:
+		case <-ctx.Done():
+		}
+	} else {
+		cut(conn)
 	}
 	r.log().Info("flow closed", "flow", flow, "forced", err != nil)
 }

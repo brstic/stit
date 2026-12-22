@@ -189,7 +189,8 @@ sequenceDiagram
 3. `POST /v1/sessions` returns a grant for one service and one site, bound to
    the device key. The grant carries the name of the access rule (`pol`).
 4. The client opens a TLS connection to the relay and sends
-   `CONNECT <service>:443` over HTTP/1.1. One TLS connection carries one flow.
+   `CONNECT <service>:443` over HTTP/2, one stream for each flow. A client that
+   offers only HTTP/1.1 gets a TLS connection for each flow.
    The library [`tunnel.Pool`](../internal/tunnel/pool.go) moves through the
    zones in order when the refusal reason is the state of one relay or
    connector; it does not repeat the decision.
@@ -206,8 +207,9 @@ sequenceDiagram
    destination, or after an idle period. The connector never replays
    application bytes.
 
-Deviation from specification §3.1: client to relay uses HTTP/1.1 CONNECT over
-TLS 1.3, not HTTP/2, which is used between relay and connector. The client shows
+Both legs are HTTP/2 CONNECT over TLS 1.3. The client's leg has a small HTTP/2
+layer of its own ([internal/h2connect](../internal/h2connect)), because a handler
+of Go's server cannot end its own direction and go on reading. The client shows
 the key of its grant in the TLS handshake (a self-signed certificate) and the
 relay compares it with the grant; the identity itself is carried by the grant
 with proof of key possession.

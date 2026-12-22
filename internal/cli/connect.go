@@ -59,9 +59,7 @@ type forwarder struct {
 	grant    string
 	audience string
 	key      ed25519.PrivateKey
-	relays   []string
-	pool     *x509.CertPool
-	td       string
+	relays   []*tunnel.Dialer
 
 	next  atomic.Uint64
 	flows atomic.Int64
@@ -77,8 +75,12 @@ func newForwarder(e *Env, s *session, service string, key ed25519.PrivateKey, po
 	if len(relays) == 0 {
 		relays = strs(answer, "relays")
 	}
-	return &forwarder{e: e, service: service, grant: str(answer, "grant"), audience: str(answer, "audience"), key: key, pool: pool, td: s.profile.TrustDomain,
-		relays: relays, conns: map[net.Conn]struct{}{}, ended: make(chan string, 1)}
+	var dialers []*tunnel.Dialer
+	for _, r := range relays {
+		dialers = append(dialers, &tunnel.Dialer{Relay: r, Pool: pool, TrustDomain: s.profile.TrustDomain, Timeout: 15 * time.Second})
+	}
+	return &forwarder{e: e, service: service, grant: str(answer, "grant"), audience: str(answer, "audience"), key: key,
+		relays: dialers, conns: map[net.Conn]struct{}{}, ended: make(chan string, 1)}
 }
 
 // relayPool is the deployment CA, the only one a relay is believed under.
@@ -125,8 +127,7 @@ func (f *forwarder) dial(ctx context.Context) (*tunnel.Conn, error) {
 	start := int(f.next.Add(1))
 	var last error
 	for i := range f.relays {
-		d := &tunnel.Dialer{Relay: f.relays[(start+i)%len(f.relays)], Pool: f.pool, TrustDomain: f.td, Timeout: 15 * time.Second}
-		c, err := d.Dial(ctx, f.service, f.grant, f.audience, f.key)
+		c, err := f.relays[(start+i)%len(f.relays)].Dial(ctx, f.service, f.grant, f.audience, f.key)
 		if err == nil {
 			return c, nil
 		}

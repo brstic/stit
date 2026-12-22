@@ -98,10 +98,15 @@ func lose(t *testing.T, n int, wrap func(*tls.Conn) net.Conn) time.Duration {
 // square: without tunnelConn eight thousand streams took fifteen times as long.
 func TestLosingAConnectorWithManyFlows(t *testing.T) {
 	const n = 8000
-	plain := lose(t, n, func(c *tls.Conn) net.Conn { return c })
-	took := lose(t, n, func(c *tls.Conn) net.Conn { return &tunnelConn{Conn: c} })
-	t.Logf("%d streams ended after %v, on a plain connection after %v", n, took, plain)
-	if took > plain/2 {
-		t.Errorf("%d streams ended after %v, on a plain connection after %v", n, took, plain)
+	// Two times on the clock of a machine that may be busy with other tests:
+	// one clear difference in three is enough, without tunnelConn there is none.
+	for range 3 {
+		plain := lose(t, n, func(c *tls.Conn) net.Conn { return c })
+		took := lose(t, n, func(c *tls.Conn) net.Conn { return &tunnelConn{Conn: c} })
+		t.Logf("%d streams ended after %v, on a plain connection after %v", n, took, plain)
+		if took <= plain/2 {
+			return
+		}
 	}
+	t.Error("losing a connector takes as long as on a plain connection")
 }

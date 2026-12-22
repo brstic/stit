@@ -19,9 +19,10 @@ The connector at the private site dials out to every configured relay over TLS
 roles invert: the connector is the HTTP/2 server on that connection and the
 relay is the client. Each flow is one `CONNECT` stream.
 
-The client dials a relay over TLS 1.3 and sends an HTTP/1.1 `CONNECT` that
-names a **service**, with a grant and a proof of possession. One client
-connection carries one flow. The client never sends an address.
+The client dials a relay over TLS 1.3 and sends an HTTP/2 `CONNECT` that
+names a **service**, with a grant and a proof of possession. Flows of one key
+share a connection, one stream each. HTTP/1.1, with a connection for each flow,
+stays for clients that offer nothing else. The client never sends an address.
 
 The relay holds no policy and no destination addresses. It checks the grant
 and the proof without consuming them, picks a connector of the same tenant,
@@ -50,10 +51,17 @@ describes the state of one relay or one connector, never when it is a decision.
 - Only TCP is carried. There is no UDP path.
 - The connector consumes a grant use before it dials the destination. A
   destination that is down costs one use.
-- Deviation from the specification (§3.1): the client leg is HTTP/1.1 CONNECT,
-  not HTTP/2. TLS is mutual, but the client's certificate is self-signed: it
-  shows the key of the grant, which the relay compares with `cnf.jkt`. Who the
-  client is follows from the grant. HTTP/2 is used between relay and connector.
+- TLS is mutual on the client leg too, but the client's certificate is
+  self-signed: it shows the key of the grant, which the relay compares with
+  `cnf.jkt`. Who the client is follows from the grant.
+- The client leg does not use Go's HTTP/2 server. Its handler ends both
+  directions of a stream at once, so a service that finishes first would cut off
+  what the user is still sending. `internal/h2connect` holds the stream states
+  and the flow control for CONNECT, on the frames and the header compression of
+  `golang.org/x/net/http2`. It is code of our own that reads what an
+  unauthenticated peer sends, and has to be treated as such.
+- Flows that share a connection share its fate: a connection that takes no data
+  for 30 seconds is ended with all of them.
 
 ## Alternatives rejected
 
