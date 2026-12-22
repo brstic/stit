@@ -547,7 +547,9 @@ func TestRealRuntimesUnderTheIsolatedProfile(t *testing.T) {
 		memory                         int // as in the example policy
 		args                           func(file, addr string) []string
 	}{
-		{"php", "other", "shop.php", phpShop, false, 512, func(f, a string) []string { return []string{"-d", "opcache.lockfile_path=" + filepath.Join(filepath.Dir(filepath.Dir(f)), "data"), "-S", a, f} }},
+		{"php", "other", "shop.php", phpShop, false, 512, func(f, a string) []string {
+			return []string{"-d", "opcache.lockfile_path=" + filepath.Join(filepath.Dir(filepath.Dir(f)), "data"), "-S", a, f}
+		}},
 		{"node", "node", "shop.js", nodeShop, true, 768, func(f, _ string) []string { return []string{f} }},
 	} {
 		t.Run(r.program, func(t *testing.T) {
