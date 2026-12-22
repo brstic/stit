@@ -10,22 +10,30 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
-permissions:
-  contents: write   # create the release
-  id-token: write   # keyless Sigstore signing
+# The three jobs run on separate machines, and each has only what it needs.
+# Building runs code of every dependency, so that job can neither sign nor
+# write to the repository; the job that signs builds nothing.
+permissions: {}
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      sums: ${{ steps.sums.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # No caches: other workflows write them, and a release should not be
+      # made of what they left there.
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: agent
+          cache: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Build
         run: |
           set -euo pipefail
@@ -45,15 +53,49 @@ jobs:
           rustup target add x86_64-unknown-linux-musl
           (cd agent && cargo build --release --locked -p stit-sandbox --target x86_64-unknown-linux-musl)
           cp agent/target/x86_64-unknown-linux-musl/release/stit-sandbox dist/stit-sandbox-static
-          (cd dist && sha256sum * > SHA256SUMS)
       - name: SBOM
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
           path: .
           format: spdx-json
           output-file: dist/stit.spdx.json
           upload-artifact: false
-      - uses: sigstore/cosign-installer@v3
+      - name: Checksums
+        id: sums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum * > /tmp/SHA256SUMS
+          mv /tmp/SHA256SUMS .
+          echo "sha256=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      id-token: write   # keyless Sigstore signing, for minutes and for this run only
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned
+          path: dist
+      - name: The files are the ones that were built
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          set -euo pipefail
+          cd dist
+          echo "$SUMS  SHA256SUMS" | sha256sum --check --strict
+          sha256sum --check --strict SHA256SUMS
+          [ "$(ls | grep -vc '^SHA256SUMS$')" = "$(wc -l < SHA256SUMS)" ] || { echo "a file without a checksum"; exit 1; }
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
       - name: Sign (Sigstore, keyless)
         run: |
           set -euo pipefail
@@ -108,12 +150,31 @@ jobs:
             cat SHA256SUMS
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: stit-${{ github.ref_name }}-linux-amd64
+          path: dist
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write   # create the release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/RELEASE-VERIFY.md
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: stit-${{ github.ref_name }}-linux-amd64
           path: dist
       - name: GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file docs/RELEASE-VERIFY.md
