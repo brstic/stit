@@ -13,6 +13,10 @@
 //!   signatures against its own copy of the trusted keys, picks the chains
 //!   itself and refuses a revision older than the newest it has seen.
 //!
+//! With the bundle comes the newest signed revocation notice. A workload it
+//! voids loses the network (`netlayer::contain`), also when a later caller
+//! leaves the notice out.
+//!
 //! So whoever takes over the agent's account can have the current policy
 //! applied again, and nothing else.
 
@@ -25,13 +29,14 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use stit_core::bundle::{Reason, State, Verifier};
 use stit_core::clock::SharedClock;
-use stit_core::dsse::Envelope;
+use stit_core::dsse::{Envelope, TrustRoot};
 use stit_core::fsutil;
+use stit_core::revocation;
 use stit_runtime::config::{self, ConfigError, SignerSetConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::netlayer;
+use crate::netlayer::{self, Times};
 
 /// Largest request the helper reads.
 const MAX_REQUEST: u64 = 16 << 20;
@@ -54,6 +59,14 @@ pub struct Config {
     pub targets: Vec<String>,
     #[serde(rename = "bundleSigners")]
     pub bundle_signers: SignerSetConfig,
+    /// Keys of revocation notices. Without them a revocation closes a
+    /// workload's network only when the next bundle carries it.
+    #[serde(rename = "revocationSigners", default)]
+    pub revocation_signers: Option<SignerSetConfig>,
+    /// When a revoked workload was installed anew; an earlier revocation
+    /// closes its network no longer.
+    #[serde(default)]
+    pub reinstalled: Times,
     pub socket: PathBuf,
     /// The account the agent runs as; nobody else is heard.
     #[serde(rename = "allowUid")]
@@ -72,6 +85,17 @@ struct Seen {
     revision: i64,
     hash: String,
     epoch: i64,
+    /// The latest revocation of each workload.
+    #[serde(default)]
+    workloads: Times,
+}
+
+/// What the agent hands over: the bundle alone, or this.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    bundle: Envelope,
+    revocations: Envelope,
 }
 
 /// The helper's answer.
@@ -88,11 +112,15 @@ pub struct Answer {
     /// Workloads whose chain is not their own table.
     #[serde(default)]
     pub refused: Vec<String>,
+    /// Revoked workloads whose network is closed.
+    #[serde(default)]
+    pub contained: Vec<String>,
 }
 
 pub struct Helper {
     cfg: Config,
     verifier: Verifier,
+    revocations: Option<TrustRoot>,
     seen: Seen,
 }
 
@@ -111,6 +139,11 @@ impl Helper {
             return Err(ConfigError("targets must not be empty".into()));
         }
         let root = config::signer_set("bundleSigners", &cfg.bundle_signers)?;
+        let revocations = cfg
+            .revocation_signers
+            .as_ref()
+            .map(|s| config::signer_set("revocationSigners", s))
+            .transpose()?;
         let dir = cfg.state_dir.display();
         fsutil::create_private_dir(&cfg.state_dir)
             .map_err(|e| ConfigError(format!("state directory {dir}: {e}")))?;
@@ -133,6 +166,7 @@ impl Helper {
         Ok(Self {
             cfg,
             verifier,
+            revocations,
             seen,
         })
     }
@@ -150,7 +184,13 @@ impl Helper {
             return Err("caller_not_allowed".into());
         }
         let reason = |r: Reason| r.as_str().to_owned();
-        let e = Envelope::parse(raw).map_err(|_| reason(Reason::Malformed))?;
+        let (e, notice) = match serde_json::from_slice::<Request>(raw) {
+            Ok(r) => (r.bundle, Some(r.revocations)),
+            Err(_) => (
+                Envelope::parse(raw).map_err(|_| reason(Reason::Malformed))?,
+                None,
+            ),
+        };
         let m = if e.hash() == self.seen.hash {
             // The policy already in force, after a restart of either side.
             let m = self.verifier.authenticate(&e).map_err(reason)?;
@@ -168,12 +208,27 @@ impl Helper {
         };
         let content = m.parsed_content().map_err(|_| reason(Reason::Malformed))?;
 
+        let mut workloads = self.seen.workloads.clone();
+        let mut void = |set: Times| {
+            for (name, at) in set {
+                let t = workloads.entry(name).or_insert(at);
+                *t = at.max(*t);
+            }
+        };
+        void(m.revocations.workloads.clone());
+        if let (Some(n), Some(root)) = (notice, &self.revocations) {
+            let n = revocation::open_notice(&n, root, &self.cfg.tenant, &self.cfg.environment)
+                .map_err(|e| e.reason().to_owned())?;
+            void(n.set.workloads);
+        }
+
         // Remembered before it is applied: if nft fails the same bundle may
         // come again, an older one may not.
         let seen = Seen {
             revision: m.revision,
             hash: e.hash(),
             epoch: m.revocations.epoch,
+            workloads,
         };
         serde_json::to_vec(&seen)
             .map_err(io::Error::from)
@@ -182,8 +237,14 @@ impl Helper {
         self.seen = seen;
 
         let site = &self.cfg.site;
-        let (chains, refused) =
+        let (mut chains, mut refused) =
             netlayer::chains(content.workloads.iter().filter(|w| &w.site == site));
+        let contained = netlayer::contain(
+            &mut chains,
+            &self.seen.workloads,
+            &self.cfg.reinstalled,
+            &mut refused,
+        );
         let previous = netlayer::load_applied(&self.cfg.state_dir);
         let nft = self.cfg.nft.clone().unwrap_or_else(|| "nft".into());
         netlayer::apply(&nft, &netlayer::script(&chains, &previous), NFT_TIMEOUT)?;
@@ -196,6 +257,7 @@ impl Helper {
             revision: m.revision,
             tables: tables.len(),
             refused,
+            contained,
         })
     }
 }
@@ -255,12 +317,21 @@ pub async fn serve(l: UnixListener, mut helper: Helper, log: impl Fn(u32, &Answe
     }
 }
 
-/// The agent's side: hands the bundle over and returns the answer.
-pub async fn request(socket: &Path, bundle: &Envelope) -> Answer {
+/// The agent's side: hands the bundle and the newest revocation notice over
+/// and returns the answer.
+pub async fn request(socket: &Path, bundle: &Envelope, notice: Option<Envelope>) -> Answer {
+    let body = match notice {
+        None => bundle.to_json(),
+        Some(revocations) => serde_json::to_vec(&Request {
+            bundle: bundle.clone(),
+            revocations,
+        })
+        .unwrap_or_default(),
+    };
     let call = async {
         let mut s = UnixStream::connect(socket).await?;
         // A helper that refuses the caller answers without reading.
-        let sent = s.write_all(&bundle.to_json()).await;
+        let sent = s.write_all(&body).await;
         let _ = s.shutdown().await;
         let mut raw = Vec::new();
         let got = (&mut s).take(1 << 20).read_to_end(&mut raw).await;

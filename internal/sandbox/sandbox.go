@@ -7,6 +7,7 @@ package sandbox
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -227,7 +228,12 @@ func SystemdUnit(w *policy.Workload, execStart string, targets []EgressTarget) s
 	// Nothing outside the declared paths is reachable; code is read-only.
 	line("TemporaryFileSystem=/srv:ro /opt:ro /home:ro /root:ro /mnt:ro /media:ro")
 	if len(sb.ReadOnly) > 0 {
-		line("BindReadOnlyPaths=%s", strings.Join(sb.ReadOnly, " "))
+		ro := slices.Clone(sb.ReadOnly)
+		if i := slices.Index(ro, "/lib64"); i >= 0 {
+			// Only x86-64 has it, and one policy serves machines of both kinds.
+			ro[i] = "-/lib64"
+		}
+		line("BindReadOnlyPaths=%s", strings.Join(ro, " "))
 	}
 	if len(sb.ReadWrite) > 0 {
 		line("BindPaths=%s", strings.Join(sb.ReadWrite, " "))

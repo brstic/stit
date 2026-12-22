@@ -382,6 +382,21 @@ impl Signers {
         )
     }
 
+    /// A notice that voids what `workload` was issued up to `at`.
+    pub fn workload_notice(&self, epoch: i64, workload: &str, at: i64) -> Envelope {
+        let n = revocation::Notice {
+            tenant: TENANT.into(),
+            environment: ENVIRONMENT.into(),
+            issued_at: T0,
+            set: revocation::Set {
+                epoch,
+                workloads: [(workload.to_owned(), at)].into(),
+                ..Default::default()
+            },
+        };
+        revocation::seal_notice(&n, "revocation-1", &self.revocation).unwrap()
+    }
+
     /// A notice under the trusted key id, signed with a key nobody trusts.
     pub fn forged_notice(&self, epoch: i64, grants: &[&str]) -> Envelope {
         self.notice_envelope(TENANT, ENVIRONMENT, epoch, grants, &[], &self.stranger)

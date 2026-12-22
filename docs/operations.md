@@ -36,12 +36,19 @@ who can reach the hosts when STIT is down, and where the keys are.
 
 ```sh
 stit revoke subject --reason "stolen laptop" --wait 30s mila
-stit revoke workload --reason "taken over" --wait 30s shop-web   # back with a new certificate
+stit revoke workload --reason "taken over" --wait 30s shop-web
 ```
 
 `--wait` ends when every enforcement point has confirmed. Block the person at
 the identity provider too: otherwise they sign in again. Then remove the device
 (`stit device remove`).
+
+A revoked application also loses the network on its host where the agent applies
+the network layer; `network.applied` with the name in `contained` says so. Its
+processes keep running for whoever investigates. To bring it back, install it
+from a clean image, give it a new certificate, then write the time into
+`nethelper.json` as `"reinstalled": {"shop-web": <output of date +%s>}` and
+restart `stit-nethelper` and `stit-agent`.
 
 ## A grant key may have leaked
 

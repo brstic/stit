@@ -336,6 +336,12 @@ impl Node {
         self.dir.load()
     }
 
+    /// The newest accepted revocation notice as it was signed, if any.
+    pub fn notice_envelope(&self) -> Option<Envelope> {
+        let raw = std::fs::read(self.cfg.state_dir.join(NOTICE_NAME)).ok()?;
+        Envelope::parse(&raw).ok()
+    }
+
     pub fn bundle_hash(&self) -> String {
         self.lock().hash.clone()
     }
@@ -443,7 +449,7 @@ impl Node {
             &self.cfg.tenant,
             &self.cfg.environment,
         )?;
-        let changed = self.revocations.merge(&notice.set);
+        // Stored first: whoever sees the new list finds its notice on disk.
         let persist = {
             let mut inner = self.lock();
             let newer = notice.set.epoch > inner.notice_epoch;
@@ -454,14 +460,15 @@ impl Node {
         };
         if persist {
             if let Err(err) = fsutil::atomic_write(&self.cfg.state_dir, NOTICE_NAME, &e.to_json()) {
-                // The list in memory is already updated; only restart
-                // recovery is affected.
+                // The list in memory is updated all the same; a restart and
+                // the network helper are affected.
                 warn!(
                     "revocation notice could not be stored",
                     error = err.to_string()
                 );
             }
         }
+        let changed = self.revocations.merge(&notice.set);
         if changed {
             info!("revocations merged", epoch = self.revocations.epoch());
             self.bump();

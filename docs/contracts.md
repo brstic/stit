@@ -634,20 +634,33 @@ A host agent with `"network": {"apply": true}` (Linux) applies the chains of its
 workloads that left the bundle are deleted (their names are kept in
 `<stateDir>/nftables.applied.json` across restarts). A chain is applied only
 if its text defines exactly the workload's own table. Events:
-`network.applied` (`detail.tables`, `detail.revision`) and `network.refused`
+`network.applied` (`detail.tables`, `detail.revision`, `detail.contained`) and `network.refused`
 with reason `chain_not_owned`, `nft_failed`, `nft_timeout` or
 `nft_spawn_failed`, and with a helper also its reasons below. Host rules of an EgressPolicy (names, not addresses) are
 not in the chain; the egress proxy enforces them.
 
 With `"helper": "<socket>"` in `network` the agent does none of this itself
 and needs no `CAP_NET_ADMIN`: it hands the signed bundle to `stit-nethelper`.
-One connection carries one request: the DSSE bundle, end of stream, then the
-answer `{"ok", "reason", "revision", "tables", "refused"}`. The helper refuses
+One connection carries one request: the DSSE bundle, or `{"bundle",
+"revocations"}` with the newest signed notice (§5) beside it, end of stream, then
+the answer `{"ok", "reason", "revision", "tables", "refused", "contained"}`. The helper refuses
 with `caller_not_allowed` (the account the kernel reports is not `allowUid`),
 with the reasons of §4.1 when the bundle does not verify against its own
 `bundleSigners`, is older than the newest it has seen or has expired, and with
-the `nft_*` reasons. The agent reports `helper_unreachable` once per bundle and
+the `nft_*` reasons. A notice that does not verify against `revocationSigners` is
+refused with `revocation_*`. The agent reports `helper_unreachable` once per bundle and
 keeps asking.
+
+A workload that a revocation voids gets, in place of its chain, one that drops
+everything its account sends: open connections, answers to callers and loopback
+included. Its processes keep running, so that somebody can look at them; UNIX
+sockets are not packets and stay open. The helper remembers the revocation, so
+leaving the notice out later changes nothing. It ends when the host's
+configuration says that the application was installed anew after it:
+`"reinstalled": {"<workload>": <unix time>}` in `nethelper.json`, or in `network`
+of the agent that works without a helper, and a restart of that program. A chain
+without the line that names the account cannot be closed; the workload is then in
+`refused`.
 
 ### 7.4 Offline packages
 

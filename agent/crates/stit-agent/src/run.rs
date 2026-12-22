@@ -113,6 +113,10 @@ pub struct NetworkConfig {
     /// bundle over; without it the agent runs `nft` and needs CAP_NET_ADMIN.
     #[serde(default)]
     pub helper: Option<PathBuf>,
+    /// When a revoked workload was installed anew (without a helper, which
+    /// has its own): an earlier revocation closes its network no longer.
+    #[serde(default)]
+    pub reinstalled: netlayer::Times,
 }
 
 /// Operational knobs; every member has a default.
@@ -357,7 +361,7 @@ async fn apply_network(node: &Node, cfg: &NetworkConfig, state_dir: &Path) -> An
     };
     if let Some(socket) = &cfg.helper {
         return match node.bundle_envelope() {
-            Ok(Some(e)) => nethelper::request(socket, &e).await,
+            Ok(Some(e)) => nethelper::request(socket, &e, node.notice_envelope()).await,
             Ok(None) => failed("bundle_unreadable: no active bundle on disk".into()),
             Err(e) => failed(format!("bundle_unreadable: {e}")),
         };
@@ -367,8 +371,14 @@ async fn apply_network(node: &Node, cfg: &NetworkConfig, state_dir: &Path) -> An
         Err(reason) => return failed(reason.into()),
     };
     let site = &node.config().site;
-    let (chains, refused) =
+    let (mut chains, mut refused) =
         netlayer::chains(active.content.workloads.iter().filter(|w| &w.site == site));
+    let contained = netlayer::contain(
+        &mut chains,
+        &node.revocations().snapshot().workloads,
+        &cfg.reinstalled,
+        &mut refused,
+    );
     let script = netlayer::script(&chains, &netlayer::load_applied(state_dir));
     let nft = cfg.nft.clone().unwrap_or_else(|| PathBuf::from("nft"));
     let res = tokio::task::spawn_blocking(move || {
@@ -378,6 +388,7 @@ async fn apply_network(node: &Node, cfg: &NetworkConfig, state_dir: &Path) -> An
     .unwrap_or_else(|_| Err("nft_task_failed".into()));
     let mut answer = Answer {
         refused,
+        contained,
         revision: active.manifest.revision,
         ..Answer::default()
     };
@@ -396,7 +407,7 @@ async fn apply_network(node: &Node, cfg: &NetworkConfig, state_dir: &Path) -> An
 }
 
 /// Applies the nftables chains of this site's workloads whenever the active
-/// bundle changes. Each outcome is an event: `network.applied` with the
+/// bundle or the list of revoked workloads changes. Each outcome is an event: `network.applied` with the
 /// number of tables, or `network.refused` with the reason (a chain that is
 /// not the workload's own table, nft failing, or the helper refusing).
 async fn network_loop(
@@ -413,7 +424,11 @@ async fn network_loop(
     let mut done: Option<String> = None;
     let mut reported: Option<String> = None;
     loop {
-        let hash = node.bundle_hash();
+        let hash = format!(
+            "{} {:?}",
+            node.bundle_hash(),
+            node.revocations().snapshot().workloads
+        );
         let mut again = false;
         if done.as_deref() != Some(hash.as_str()) && node.policy().is_ok() {
             let answer = apply_network(&node, &cfg, &state_dir).await;
@@ -457,6 +472,9 @@ fn report_network(node: &Node, answer: &Answer) {
         ));
     }
     if answer.ok {
+        for name in &answer.contained {
+            warn!("a revoked workload has no network", workload = name.clone());
+        }
         info!(
             "network layer applied",
             tables = answer.tables,
@@ -468,6 +486,7 @@ fn report_network(node: &Node, answer: &Answer) {
             vec![
                 ("tables", answer.tables.into()),
                 ("revision", answer.revision.into()),
+                ("contained", answer.contained.clone().into()),
             ],
         ));
         return;

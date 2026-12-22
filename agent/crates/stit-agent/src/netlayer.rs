@@ -11,7 +11,7 @@
 //! sandbox decide for the process: a workload that opens a socket around the
 //! proxy still meets the chain.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -58,6 +58,51 @@ pub fn chains<'a>(workloads: impl IntoIterator<Item = &'a Workload>) -> (Vec<Cha
     }
     ok.sort_by(|a, b| a.table.cmp(&b.table));
     (ok, refused)
+}
+
+/// Workload name → Unix time.
+pub type Times = BTreeMap<String, i64>;
+
+/// Closes the network of revoked workloads: in place of its chain such a
+/// workload gets one that drops everything its account sends, answers on open
+/// connections and loopback included. The processes keep running, so that
+/// somebody can look at them. It lasts until whoever installs the application
+/// anew writes the time into `reinstalled`; a process cannot end it.
+///
+/// Returns the names that are closed. A chain that does not say whose it is
+/// stays as it was, and its name goes to `refused`.
+pub fn contain(
+    chains: &mut [Chain],
+    revoked: &Times,
+    reinstalled: &Times,
+    refused: &mut Vec<String>,
+) -> Vec<String> {
+    let mut closed = Vec::new();
+    for c in chains {
+        let Some(cutoff) = revoked.get(&c.workload) else {
+            continue;
+        };
+        if reinstalled.get(&c.workload).is_some_and(|at| at > cutoff) {
+            continue;
+        }
+        let uid = c.rules.lines().find_map(|l| {
+            let id = l
+                .trim()
+                .strip_prefix("meta skuid != ")?
+                .strip_suffix(" return")?;
+            id.parse::<u32>().ok()
+        });
+        let Some(uid) = uid else {
+            refused.push(c.workload.clone());
+            continue;
+        };
+        c.rules = format!(
+            "table inet {} {{\n  chain output {{\n    type filter hook output priority filter; policy accept;\n    meta skuid {uid} counter drop comment \"revoked\"\n  }}\n}}\n",
+            c.table
+        );
+        closed.push(c.workload.clone());
+    }
+    closed
 }
 
 /// The transaction: tables no longer wanted are removed, the wanted ones are
@@ -186,6 +231,32 @@ mod tests {
         assert_eq!(
             refused,
             vec!["report-worker".to_string(), "orders-api".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_revoked_workload_is_closed_until_it_is_installed_anew() {
+        let times = |t: i64| Times::from([("shop-web".to_string(), t)]);
+        let run = |revoked: &Times, reinstalled: &Times, rules: &str| {
+            let (mut ok, mut refused) = chains(&[w("shop-web", Some(rules))]);
+            let closed = contain(&mut ok, revoked, reinstalled, &mut refused);
+            (ok[0].rules.clone(), closed, refused)
+        };
+        let (rules, closed, refused) = run(&times(100), &Times::new(), SHOP);
+        assert!(rules.contains("meta skuid 2001 counter drop"), "{rules}");
+        assert_eq!((closed.len(), refused.len()), (1, 0));
+        // Installed in the same second or before: the certificate is void.
+        assert_eq!(run(&times(100), &times(100), SHOP).1.len(), 1);
+        for (revoked, reinstalled) in [(times(100), times(101)), (Times::new(), Times::new())] {
+            let (rules, closed, _) = run(&revoked, &reinstalled, SHOP);
+            assert_eq!((rules.as_str(), closed.len()), (SHOP, 0));
+        }
+        // Nobody's chain is not opened and not claimed to be closed.
+        let nobody = "table inet stit_shop_web {\n}\n";
+        let (rules, closed, refused) = run(&times(100), &Times::new(), nobody);
+        assert_eq!(
+            (rules.as_str(), closed.len(), refused.len()),
+            (nobody, 0, 1)
         );
     }
 

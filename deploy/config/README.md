@@ -34,7 +34,7 @@ with the schema owner's URL, one database of a cluster at a time; `seed`
 | `sqlproxy.yaml` | `stit-sqlproxy` | the SQL rule of a service (`spec.sql`) in front of PostgreSQL |
 | `connector.json` | `stit-connector` (Rust) | generate it, see below |
 | `agent.json` | `stit-agent` (Rust) | generate it, see below |
-| `nethelper.json` | `stit-nethelper` (Rust) | by hand; `bundleSigners` as in `agent.json` |
+| `nethelper.json` | `stit-nethelper` (Rust) | by hand; `bundleSigners` and `revocationSigners` as in `agent.json` |
 
 Validate a file before installing it:
 

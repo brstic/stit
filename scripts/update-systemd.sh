@@ -6,6 +6,7 @@ set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "needs root"; exit 2; }
 cd "$(dirname "$0")/.."
 stit=${STIT:?path of the stit program}
+case $(uname -m) in aarch64) arch=arm64 ;; *) arch=amd64 ;; esac
 work=$(mktemp -d)
 install -D -m 0755 "$stit" /usr/local/bin/stit
 mkdir -p /etc/stit /srv/stit-updates "$work/a" "$work/b"
@@ -26,7 +27,7 @@ release() { # version floor sequence body
   local dir="$work/$3"
   mkdir -p "$dir"
   printf '#!/bin/sh\n# %s\n%s\n' "$1" "$4" > "$dir/stit-demo-daemon"
-  "$stit" release manifest --version "$1" --floor "$2" --sequence "$3" -o "$dir/manifest.json" "$dir/stit-demo-daemon"
+  "$stit" release manifest --platform "linux-$arch" --version "$1" --floor "$2" --sequence "$3" -o "$dir/manifest.json" "$dir/stit-demo-daemon"
   "$stit" release sign --dir "$work/a" "$dir/manifest.json" > /dev/null
   "$stit" release sign --dir "$work/b" "$dir/manifest.json" > /dev/null
   cp "$dir"/* /srv/stit-updates/

@@ -151,6 +151,84 @@ fn a_workload_reaches_what_its_chain_lists_and_nothing_else() {
     assert!(!String::from_utf8_lossy(&tables.stdout).contains("stit_lab_web"));
 }
 
+/// A revoked workload: what it had open goes silent, nobody reaches it and it
+/// reaches nobody, while its process lives and other accounts notice nothing.
+#[test]
+fn a_revoked_workload_is_cut_off_with_its_process_alive() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let (Some(nft), true) = (nft(), root()) else {
+        eprintln!("SKIP: needs root and nft");
+        return;
+    };
+    let outside = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = outside.local_addr().unwrap().port();
+    let rules = format!(
+        "table inet stit_lab_web {{\n  chain output {{\n    type filter hook output priority filter; policy accept;\n    meta skuid != {UID} return\n  }}\n}}\n"
+    );
+    let ws = [workload(rules)];
+    let (mut chains, mut refused) = netlayer::chains(&ws);
+    netlayer::apply(
+        &nft,
+        &netlayer::script(&chains, &BTreeSet::new()),
+        Duration::from_secs(10),
+    )
+    .expect("apply");
+
+    // It holds a connection out, listens, and writes a line every 50 ms.
+    let mut app = Command::new("python3")
+        .args(["-c", "import socket,sys,time\nc=socket.create_connection(('127.0.0.1',int(sys.argv[1])))\nl=socket.create_server(('127.0.0.1',0))\nprint(l.getsockname()[1],flush=True)\nwhile True:\n  c.sendall(b'x'); time.sleep(0.05)"])
+        .arg(port.to_string())
+        .uid(UID)
+        .gid(UID)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (mut held, _) = outside.accept().unwrap();
+    let mut line = String::new();
+    BufReader::new(app.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let listens: u16 = line.trim().parse().unwrap();
+    held.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut buf = [0u8; 64];
+    let spoke = held.read(&mut buf).unwrap() > 0;
+    let reached = connects_as(None, "127.0.0.1", listens);
+
+    let revoked = netlayer::Times::from([("lab-web".to_string(), 100)]);
+    let closed = netlayer::contain(&mut chains, &revoked, &netlayer::Times::new(), &mut refused);
+    netlayer::apply(
+        &nft,
+        &netlayer::script(&chains, &BTreeSet::new()),
+        Duration::from_secs(10),
+    )
+    .expect("contain");
+    // What was already on its way is read; then nothing comes.
+    held.set_nonblocking(true).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    while matches!(held.read(&mut buf), Ok(n) if n > 0) {}
+    std::thread::sleep(Duration::from_millis(500));
+    let silent =
+        matches!(held.read(&mut buf), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock);
+    let _ = held.write(b"y");
+    let out = connects_as(Some(UID), "127.0.0.1", port);
+    let into = connects_as(None, "127.0.0.1", listens);
+    let others = connects_as(None, "127.0.0.1", port);
+    let alive = app.try_wait().unwrap().is_none();
+
+    let _ = app.kill();
+    let _ = app.wait();
+    let gone: BTreeSet<String> = ["stit_lab_web".to_string()].into();
+    netlayer::apply(&nft, &netlayer::script(&[], &gone), Duration::from_secs(10)).expect("remove");
+
+    assert!(spoke && reached, "no baseline");
+    assert_eq!(closed, ["lab-web"]);
+    assert!(silent, "the open connection still carries data");
+    assert!(!out, "it opens connections");
+    assert!(!into, "it is reached from outside");
+    assert!(others, "another account was cut off too");
+    assert!(alive, "the process ended");
+}
+
 /// The same through the shipped helper: a process without any privilege
 /// hands over the signed bundle and the kernel's table changes; the same
 /// bundle from another account changes nothing.

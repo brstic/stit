@@ -398,7 +398,9 @@ async fn the_network_layer_goes_through_the_helper() {
     std::fs::write(&nft, format!("#!/bin/sh\ncat >> {}\n", out.display())).unwrap();
     std::fs::set_permissions(&nft, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut web = workload("shop-web", SITE);
-    web["nftables"] = "table inet stit_shop_web {\n}\n".into();
+    web["nftables"] =
+        "table inet stit_shop_web {\n  chain output {\n    meta skuid != 2001 return\n  }\n}\n"
+            .into();
     let mut odd = workload("billing", SITE);
     odd["nftables"] = "table inet filter {\n}\n".into();
     w.offer(3, json!([web, odd]));
@@ -423,6 +425,7 @@ async fn the_network_layer_goes_through_the_helper() {
     let helper: nethelper::Config = serde_json::from_value(json!({
         "tenant": "workshop", "environment": "production", "site": SITE, "targets": [format!("site:{SITE}")],
         "bundleSigners": w.signers.trust_json()["bundleSigners"], "socket": socket,
+        "revocationSigners": w.signers.trust_json()["revocationSigners"],
         "allowUid": std::fs::metadata(&nft).unwrap().uid(), "stateDir": w.bin.path().join("helper"), "nft": nft,
     }))
     .unwrap();
@@ -434,6 +437,20 @@ async fn the_network_layer_goes_through_the_helper() {
     assert_eq!(events("network.refused", "helper_unreachable"), 1);
     let applied = std::fs::read_to_string(&out).unwrap();
     assert!(applied.contains("stit_shop_web") && !applied.contains("filter"));
+    assert!(!applied.contains("drop"));
+
+    // The application is revoked: the policy stays, its network closes.
+    w.control
+        .with(|s| s.notice = Some(w.signers.workload_notice(7, "shop-web", T0)));
+    eventually("the closed network", || {
+        w.control
+            .with(|s| s.events_of("network.applied"))
+            .iter()
+            .any(|e| e["detail"]["contained"] == json!(["shop-web"]))
+    })
+    .await;
+    let applied = std::fs::read_to_string(&out).unwrap();
+    assert!(applied.contains("meta skuid 2001 counter drop"));
     agent.shutdown().await;
     let _ = std::fs::remove_file(&socket);
 }

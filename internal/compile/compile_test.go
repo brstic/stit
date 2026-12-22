@@ -93,7 +93,7 @@ func TestSandboxArtefacts(t *testing.T) {
 
 	unit := sandbox.SystemdUnit(shop, "/usr/sbin/php-fpm --nodaemonize", EgressTargets(res.Set, "shop-web"))
 	for _, want := range []string{"User=2001", "NoNewPrivileges=yes", "ProtectSystem=strict", "MemoryMax=512M", "TasksMax=64", "CapabilityBoundingSet=\n",
-		"BindReadOnlyPaths=/usr /lib /lib64 /bin /etc/ssl /etc/ld.so.cache /srv/shop/code", "ReadWritePaths=/srv/shop/uploads /srv/shop/tmp",
+		"BindReadOnlyPaths=/usr /lib -/lib64 /bin /etc/ssl /etc/ld.so.cache /srv/shop/code", "ReadWritePaths=/srv/shop/uploads /srv/shop/tmp",
 		"NoExecPaths=/srv/shop/uploads /srv/shop/tmp", "IPAddressDeny=any", "IPAddressAllow=10.0.5.10\n", "IPAddressAllow=10.0.5.11\n", "WantedBy=multi-user.target", "+BPF_FRAMEWORK", "SocketBindAllow=tcp:9000", "InaccessiblePaths=-/run/docker.sock"} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("unit lacks %q", want)
