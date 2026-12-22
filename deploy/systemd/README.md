@@ -49,6 +49,21 @@ stit policy unit --tenant workshop --env production \
   > /etc/systemd/system/shop-web.service
 ```
 
+Where AppArmor runs, a profile of the same workload adds a layer that another
+part of the kernel keeps. It also refuses what the unit cannot: programs of the
+system the policy does not name, a shell among them.
+
+```sh
+stit policy unit --tenant workshop --env production --apparmor shop-web policy/ \
+  > /etc/apparmor.d/stit-shop-web
+apparmor_parser -r /etc/apparmor.d/stit-shop-web
+```
+
+Then write the unit with `--with-apparmor`; it does not start while the profile
+is not loaded. What an application needs beyond the policy's paths goes into
+`/etc/apparmor.d/local/stit-shop-web`. Prefer the policy: the other layers do not
+read that file.
+
 For a workload with `runtime: php-fpm`, `--php-fpm` writes the PHP-FPM
 configuration that goes with the unit: a master of its own with one pool, its own
 socket or port, the policy's directories as `open_basedir`, no functions that

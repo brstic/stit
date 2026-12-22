@@ -96,6 +96,49 @@ for want in MemoryMax=536870912 MemorySwapMax=0 TasksMax=64 CPUQuotaPerSecUSec=2
   systemctl show shop-web -p "${want%%=*}" | grep -qx "$want" || { echo "not in force: $want"; systemctl show shop-web -p "${want%%=*}"; exit 1; }
 done
 
+echo "== the AppArmor profile"
+"$stit" policy unit --tenant workshop --env production --apparmor shop-web "$work/policy" > /etc/apparmor.d/stit-shop-web
+apparmor_parser -r /etc/apparmor.d/stit-shop-web
+# With everything else in force as well.
+sed -i 's/^NoNewPrivileges=yes$/&\nAppArmorProfile=stit-shop-web/' /etc/systemd/system/shop-web.service
+diff <("$stit" policy unit --tenant workshop --env production --with-apparmor shop-web "$work/policy" | grep AppArmor) <(grep AppArmor /etc/systemd/system/shop-web.service)
+systemctl daemon-reload
+since=$(date '+%F %T'); sleep 1
+ok=yes; systemctl start shop-web.service || ok=no
+journalctl -u shop-web --since "$since" --no-pager -o cat
+[ $ok = yes ] || { journalctl -k --since "$since" --no-pager | grep -i apparmor | tail -20; exit 1; }
+# And alone: the same program with nothing but the account, without the
+# profile and with it. Everything it tries is allowed by file permissions.
+chown -R 2001:2001 /srv/shop/code
+cat > /srv/shop/code/alone.py <<'PY'
+import os, socket, subprocess, sys
+def upload():
+    p = "/srv/shop/uploads/tool"
+    open(p, "w").write("#!/bin/sh\nexit 0\n"); os.chmod(p, 0o700); subprocess.run([p], check=True)
+tries = {
+    "write uploads": lambda: open("/srv/shop/uploads/y", "w").write("x"),
+    "read own code": lambda: open("/srv/shop/code/alone.py").read(),
+    "connect": lambda: socket.create_connection(("10.0.5.10", 8443), 3).close(),
+    "write own code": lambda: open("/srv/shop/code/x", "w").write("x"),
+    "read another application": lambda: open("/srv/billing/secrets.env").read(),
+    "run an upload": upload,
+    "run a shell": lambda: subprocess.run(["/bin/sh", "-c", "true"], check=True),
+    "netlink": lambda: socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 0).close(),
+}
+out = []
+for name, f in tries.items():
+    try: f(); out.append(name + ": yes")
+    except OSError: out.append(name + ": no")
+print("profile", open("/proc/self/attr/current").read().split(" ")[0].strip() if sys.argv[1] == "without" else "in force")
+print("\n".join(out))
+PY
+alone() { systemd-run --quiet --wait --pipe --uid=2001 --gid=2001 "$@"; }
+alone /usr/bin/python3 -I -S /srv/shop/code/alone.py without | tee "$work/without"
+alone -p AppArmorProfile=stit-shop-web /usr/bin/python3 -I -S /srv/shop/code/alone.py with | tee "$work/with"
+[ "$(grep -c ': yes' "$work/without")" = 8 ] || { echo "the comparison proves nothing"; exit 1; }
+[ "$(grep ': yes' "$work/with")" = "$(printf 'write uploads: yes\nread own code: yes\nconnect: yes')" ] || exit 1
+[ "$(grep -c ': no' "$work/with")" = 5 ] || exit 1
+
 echo "== the shipped units"
 for b in $(grep -ho '/usr/local/bin/stit[a-z-]*' deploy/systemd/*.service | sort -u); do [ -e "$b" ] || install -m 0755 /bin/true "$b"; done
 install -m 0644 deploy/systemd/stit.sysusers.conf /usr/lib/sysusers.d/stit.conf
