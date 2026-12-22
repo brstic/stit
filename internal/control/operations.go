@@ -539,6 +539,6 @@ func (s *Server) revokeDelegation(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.hub.wake(c.p.Tenant + "/" + c.env)
+	s.wake(c.p.Tenant + "/" + c.env)
 	return accepted(map[string]any{"delegation": id, "ended": ended, "epoch": epoch})
 }

@@ -676,7 +676,7 @@ func (s *Server) unblock(tx store.Tx, subject string) error {
 
 func (s *Server) wakeTenant(tenant string) {
 	for _, env := range s.environmentsOf(tenant) {
-		s.hub.wake(tenant + "/" + env)
+		s.wake(tenant + "/" + env)
 	}
 }
 

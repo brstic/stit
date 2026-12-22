@@ -321,7 +321,7 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if epoch > held {
-		s.hub.wake(tenant + "/" + env)
+		s.wake(tenant + "/" + env)
 	}
 	s.Tick(ctx, tenant, env)
 	for _, m := range measured.sorted() {
@@ -352,12 +352,16 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 		}
 		return something
 	}
+	// Listening starts before looking: what happens in between is not lost.
+	wake := s.hub.wait(tenant + "/" + env)
 	if !fill() && req.Wait > 0 {
 		wait := time.Duration(req.Wait) * time.Second
 		if max := s.Config.LeaseTTL / 3; wait > max {
 			wait = max
 		}
-		wake := s.hub.wait(tenant + "/" + env)
+		if s.deaf.Load() {
+			wait = min(wait, deafWait)
+		}
 		timer := time.NewTimer(wait)
 		select {
 		case <-wake:

@@ -607,7 +607,7 @@ func (s *Server) containIncident(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.hub.wake(c.p.Tenant + "/" + c.env)
+	s.wake(c.p.Tenant + "/" + c.env)
 	return accepted(map[string]any{"incident": id, "action": b.Action, "service": b.Service, "endedSessions": ended, "epoch": epoch})
 }
 

@@ -392,6 +392,11 @@ func Control(ctx context.Context, cfg *config.Control, opt ControlOptions, log *
 			return nil
 		})
 	})
+	g.Go("signals of other replicas", func(ctx context.Context) error {
+		srv.ListenToReplicas(ctx)
+		<-ctx.Done()
+		return nil
+	})
 	if srv.Anchor != nil {
 		g.Go("audit checkpoints", func(ctx context.Context) error {
 			return Every(ctx, cfg.Audit.CheckpointInterval.Or(5*time.Minute), log, "audit checkpoint", func(ctx context.Context) error {

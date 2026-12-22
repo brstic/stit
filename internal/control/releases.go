@@ -281,7 +281,7 @@ func (s *Server) createRelease(c *reqCtx) (*response, error) {
 		}
 		return nil, err
 	}
-	s.hub.wake(c.p.Tenant + "/" + env)
+	s.wake(c.p.Tenant + "/" + env)
 	// With no instances there is nothing to wait for.
 	s.Tick(c.r.Context(), c.p.Tenant, env)
 	return accepted(rel)
@@ -400,7 +400,7 @@ func (s *Server) haltRelease(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.hub.wake(c.p.Tenant + "/" + c.env)
+	s.wake(c.p.Tenant + "/" + c.env)
 	return ok(rel)
 }
 
@@ -512,7 +512,7 @@ func (s *Server) tick(ctx context.Context, tenant, env string) bool {
 		s.Log.Error("rollout tick failed", "tenant", tenant, "environment", env, "error", err)
 	}
 	if changed && err == nil {
-		s.hub.wake(tenant + "/" + env)
+		s.wake(tenant + "/" + env)
 		return true
 	}
 	return false

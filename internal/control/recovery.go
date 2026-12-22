@@ -151,6 +151,6 @@ func (s *Server) reconcile(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.hub.wake(c.p.Tenant + "/" + c.env)
+	s.wake(c.p.Tenant + "/" + c.env)
 	return accepted(map[string]any{"epoch": epoch, "confirmations": "/v1/revocations?epoch=" + itoa(epoch)})
 }

@@ -28,8 +28,7 @@ const (
 //
 // Counts, profiles, restrictions, rules and the state of learning live in
 // the database, so every replica of the control plane counts the same
-// events and applies the same reactions. Only the list of latest findings
-// shown by GET /v1/anomalies is per replica; the trail has every finding.
+// events and applies the same reactions.
 type detectors struct {
 	mu     sync.Mutex
 	m      map[string]*anomaly.Detector
@@ -260,11 +259,28 @@ func (s *Server) getAnomalies(c *reqCtx) (*response, error) {
 	}
 	d := s.detector(c.r.Context(), c.p.Tenant, c.env)
 	now := s.now()
-	proposals := []anomaly.Proposal{}
+	proposals, findings := []anomaly.Proposal{}, []anomaly.Finding{}
 	if err := s.tx(c, func(tx store.Tx) error {
 		all, err := listEnv[anomaly.Proposal](tx, kindAnomalyProposal, c.env)
+		if err != nil {
+			return err
+		}
 		proposals = append(proposals, all...)
-		return err
+		// From the trail: it has what every replica found.
+		evs, err := tx.ListAudit(store.AuditQuery{ActionPrefix: "anomaly.finding", Limit: 500, Descending: true})
+		if err != nil {
+			return err
+		}
+		for _, e := range evs {
+			var d struct {
+				Environment string          `json:"environment"`
+				Finding     anomaly.Finding `json:"finding"`
+			}
+			if json.Unmarshal(e.Detail, &d) == nil && d.Environment == c.env && len(findings) < 100 {
+				findings = append(findings, d.Finding)
+			}
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -275,7 +291,7 @@ func (s *Server) getAnomalies(c *reqCtx) (*response, error) {
 		}
 	}
 	return ok(map[string]any{
-		"incident": d.Incident(), "findings": d.Findings(100), "restrictions": active, "rules": d.Rules(), "proposals": proposals,
+		"incident": d.Incident(), "findings": findings, "restrictions": active, "rules": d.Rules(), "proposals": proposals,
 		"limits": map[string]any{"maxRestrictionSeconds": int(anomaly.MaxRestriction / time.Second), "minPercent": anomaly.MinPercent, "automaticScopes": []anomaly.Scope{anomaly.Identity, anomaly.Process}},
 	})
 }

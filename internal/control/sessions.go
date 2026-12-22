@@ -336,7 +336,7 @@ func (s *Server) revokeSession(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.hub.wake(c.p.Tenant + "/" + c.env)
+	s.wake(c.p.Tenant + "/" + c.env)
 	return accepted(map[string]any{"session": sess.ID, "epoch": epoch, "confirmations": "/v1/revocations?epoch=" + itoa(epoch)})
 }
 
@@ -361,7 +361,7 @@ func (s *Server) revokeSubject(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.hub.wake(c.p.Tenant + "/" + c.env)
+	s.wake(c.p.Tenant + "/" + c.env)
 	return accepted(map[string]any{"subject": subject, "epoch": epoch, "confirmations": "/v1/revocations?epoch=" + itoa(epoch)})
 }
 
@@ -406,7 +406,7 @@ func (s *Server) revokeKey(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.hub.wake(c.p.Tenant + "/" + c.env)
+	s.wake(c.p.Tenant + "/" + c.env)
 	return accepted(map[string]any{"key": kid, "epoch": epoch, "confirmations": "/v1/revocations?epoch=" + itoa(epoch)})
 }
 
@@ -439,7 +439,7 @@ func (s *Server) revokeWorkload(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.hub.wake(c.p.Tenant + "/" + c.env)
+	s.wake(c.p.Tenant + "/" + c.env)
 	return accepted(map[string]any{"workload": name, "epoch": epoch, "confirmations": "/v1/revocations?epoch=" + itoa(epoch)})
 }
 

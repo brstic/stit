@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/brstic/stit/internal/audit"
@@ -161,6 +162,11 @@ type Server struct {
 	Clock func() time.Time
 	Log   *slog.Logger
 
+	// self names this replica among those that share the store.
+	self string
+	// deaf is set while signals of other replicas may be missed.
+	deaf atomic.Bool
+
 	hub       hub
 	engines   engineCache
 	anomalies detectors
@@ -172,7 +178,7 @@ type Server struct {
 // New prepares a server.
 func New(cfg Config, st store.Store, auth authn.Authenticator, k Keys, cosigner Cosigner) *Server {
 	cfg.defaults()
-	s := &Server{Config: cfg, Store: st, Auth: auth, Keys: k, Cosigner: cosigner, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s := &Server{self: grant.NewID(), Config: cfg, Store: st, Auth: auth, Keys: k, Cosigner: cosigner, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	s.Peer = func(r *http.Request) (identity.ID, error) {
 		if r.TLS == nil {
 			return identity.ID{}, errors.New("control: the instance API requires mutual TLS")
@@ -553,6 +559,54 @@ func (h *hub) wake(key string) {
 		close(c)
 		delete(h.ch, key)
 	}
+}
+
+// wakeAll is for the moment after which a signal may have been missed.
+func (h *hub) wakeAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, c := range h.ch {
+		close(c)
+	}
+	h.ch = nil
+}
+
+// wake tells the instances waiting here and at every other replica that there
+// is something new for them.
+func (s *Server) wake(key string) {
+	s.hub.wake(key)
+	w, ok := s.Store.(store.Waker)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(store.Urgent(context.Background()), 2*time.Second)
+	defer cancel()
+	if err := w.Announce(ctx, s.self, key); err != nil {
+		s.Log.Warn("the other replicas were not told; their instances notice when they ask again", "error", err)
+	}
+}
+
+// deafWait is how long an instance is held while signals may be missed.
+const deafWait = 2 * time.Second
+
+// ListenToReplicas wakes instances waiting here for what happens at other
+// replicas, until ctx ends. Whoever runs one replica alone needs it not.
+func (s *Server) ListenToReplicas(ctx context.Context) {
+	w, ok := s.Store.(store.Waker)
+	if !ok {
+		return
+	}
+	s.deaf.Store(true)
+	w.Listen(ctx, s.self, s.hub.wake, func(up bool) {
+		if s.deaf.Swap(!up) == up {
+			if up {
+				s.Log.Info("signals of other replicas arrive")
+			} else {
+				s.Log.Warn("signals of other replicas do not arrive; instances are held for seconds only")
+			}
+			s.hub.wakeAll()
+		}
+	})
 }
 
 // ---- compiled policy cache -------------------------------------------------

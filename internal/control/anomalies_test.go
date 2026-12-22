@@ -188,7 +188,7 @@ func sharedCounts(t *testing.T, mem store.Store) {
 	probe(b)
 	vb := b.Do("ana", "GET", "/v1/anomalies", nil)
 	va := a.Do("ana", "GET", "/v1/anomalies", nil)
-	if len(vb.Body["findings"].([]any)) != 1 || len(va.Body["restrictions"].([]any)) != 1 {
+	if len(vb.Body["findings"].([]any)) != 1 || len(va.Body["findings"].([]any)) != 1 || len(va.Body["restrictions"].([]any)) != 1 {
 		t.Fatalf("the finding over both replicas: b=%s a=%s", vb.Raw, va.Raw)
 	}
 	// Further refusals in the same minute, on either replica, do not fire
